@@ -190,12 +190,14 @@ class MultiGraph(Graph):
             key = self.new_edge_key(u, v)
         if v in self._adj[u]:
             keydict = self._adj[u][v]
-            datadict = keydict.get(key, self.edge_attr_dict_factory())
+            datadict = keydict.get(key)
+            if datadict is None:
+                datadict = self._new_edge_attr_dict()
             datadict.update(attr)
             keydict[key] = datadict
         else:
             # selfloops work this way without special treatment
-            datadict = self.edge_attr_dict_factory()
+            datadict = self._new_edge_attr_dict()
             datadict.update(attr)
             keydict = self.edge_key_dict_factory()
             keydict[key] = datadict
@@ -607,6 +609,7 @@ class MultiGraph(Graph):
 
         """
         G = self.__class__()
+        self._copy_edge_attr_factory_to(G)
         G.graph.update(self.graph)
         G.add_nodes_from((n, d.copy()) for n, d in self._node.items())
         G.add_edges_from(

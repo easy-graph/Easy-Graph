@@ -165,7 +165,8 @@ setuptools.setup(
     long_description_content_type="text/markdown",
     url="https://github.com/easy-graph/Easy-Graph",
     packages=setuptools.find_packages(),
-    package_data={"easygraph": ["_torch_compatibility.json"]},
+    package_data={"easygraph": ["_torch_compatibility.json"],
+                  "easygraph.gpu._arena": ["native/*.cu", "native/*.h", "native/common/*.h"]},
     classifiers=[
         "Programming Language :: Python :: 3.8",
         "Programming Language :: Python :: 3.9",

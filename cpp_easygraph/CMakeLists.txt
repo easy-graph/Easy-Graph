@@ -6,6 +6,7 @@ file(GLOB SOURCES
     classes/*.cpp
     common/*.cpp
     functions/*/*.cpp
+    runtime/*.cpp
     cpp_easygraph.cpp
 )
 
@@ -15,21 +16,29 @@ option(EASYGRAPH_ENABLE_OPENMP "Enable OpenMP acceleration (auto-detect)" ON)
 option(EASYGRAPH_ENABLE_GPU "EASYGRAPH_ENABLE_GPU" OFF)
 
 if (EASYGRAPH_ENABLE_GPU)
+    find_package(CUDAToolkit REQUIRED)
+    find_package(Threads REQUIRED)
 
     pybind11_add_module(cpp_easygraph
         ${SOURCES}
         $<TARGET_OBJECTS:gpu_easygraph>
     )
 
-    set_property(TARGET cpp_easygraph PROPERTY CUDA_ARCHITECTURES all)
+    if (CMAKE_CUDA_ARCHITECTURES)
+        set_property(TARGET cpp_easygraph PROPERTY CUDA_ARCHITECTURES ${CMAKE_CUDA_ARCHITECTURES})
+    endif()
 
     target_compile_definitions(cpp_easygraph
         PRIVATE EASYGRAPH_ENABLE_GPU
     )
 
     target_link_libraries(cpp_easygraph
-        PRIVATE cudart_static
+        PRIVATE CUDA::cudart_static CUDA::cublas CUDA::cusparse Threads::Threads
     )
+
+    if (EGMGPU_ENABLE_NCCL)
+        target_link_libraries(cpp_easygraph PRIVATE EGMGPU::NCCL)
+    endif()
 
 else()
     pybind11_add_module(cpp_easygraph

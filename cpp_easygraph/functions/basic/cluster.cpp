@@ -1,7 +1,11 @@
 #include "cluster.h"
+#include <algorithm>
 #include "../../classes/graph.h"
 #include "../../classes/directed_graph.h"
 #include "../../common/utils.h"
+#ifdef EASYGRAPH_ENABLE_GPU
+#include <gpu_easygraph.h>
+#endif
 
 inline weight_t wt(adj_dict_factory& adj, node_t u, node_t v, std::string weight, weight_t max_weight = 1) {
 	auto& attr = adj[u][v];
@@ -295,4 +299,103 @@ py::object clustering(py::object G, py::object nodes, py::object weight) {
 		return clusterc[nodes];
 	}
 	return clusterc;
+}
+
+py::object _clustering_gpu_native(py::object G) {
+#ifdef EASYGRAPH_ENABLE_GPU
+    Graph& G_ = G.cast<Graph&>();
+    const bool directed = G.attr("is_directed")().cast<bool>();
+    G_.gen_CSR();
+    auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
+    std::vector<double> cc_values;
+    double kernel_seconds = 0.0;
+    int gpu_r = gpu_easygraph::EG_GPU_SUCC;
+    if (directed && csr_graph->undirected_projection != nullptr) {
+        const auto& projection = *csr_graph->undirected_projection;
+        gpu_r = gpu_easygraph::clustering_forward(
+            projection.forward_V,
+            projection.forward_E,
+            projection.degree,
+            cc_values,
+            &kernel_seconds
+        );
+    } else {
+        gpu_r = gpu_easygraph::clustering(
+            csr_graph->V,
+            csr_graph->E,
+            directed,
+            cc_values,
+            &kernel_seconds
+        );
+    }
+    if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
+        py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
+    }
+
+    py::dict out;
+    py::dict values;
+    const std::vector<node_t>& nodes = csr_graph->nodes;
+    const int n = std::min((int)nodes.size(), (int)cc_values.size());
+    for (int i = 0; i < n; ++i) {
+        node_t internal_id = nodes[i];
+        values[G_.id_to_node[py::cast(internal_id)]] = py::float_(cc_values[i]);
+    }
+    out["values"] = values;
+    out["kernel_seconds"] = py::float_(kernel_seconds);
+    return out;
+#else
+    py::dict out;
+    out["values"] = py::dict();
+    out["kernel_seconds"] = py::float_(0.0);
+    return out;
+#endif
+}
+
+py::object _clustering_gpu_native_dense(py::object G) {
+#ifdef EASYGRAPH_ENABLE_GPU
+    Graph& G_ = G.cast<Graph&>();
+    const bool directed = G.attr("is_directed")().cast<bool>();
+    G_.gen_CSR();
+    auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
+    std::vector<double> cc_values;
+    double kernel_seconds = 0.0;
+    int gpu_r = gpu_easygraph::EG_GPU_SUCC;
+    if (directed && csr_graph->undirected_projection != nullptr) {
+        const auto& projection = *csr_graph->undirected_projection;
+        gpu_r = gpu_easygraph::clustering_forward(
+            projection.forward_V,
+            projection.forward_E,
+            projection.degree,
+            cc_values,
+            &kernel_seconds
+        );
+    } else {
+        gpu_r = gpu_easygraph::clustering(
+            csr_graph->V,
+            csr_graph->E,
+            directed,
+            cc_values,
+            &kernel_seconds
+        );
+    }
+    if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
+        py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
+    }
+
+    py::dict out;
+    py::array_t<double> values_dense(cc_values.size());
+    if (!cc_values.empty()) {
+        std::copy(cc_values.begin(), cc_values.end(), values_dense.mutable_data());
+    }
+    out["values_dense"] = values_dense;
+    out["kernel_seconds"] = py::float_(kernel_seconds);
+    return out;
+#else
+    py::dict out;
+    out["values_dense"] = py::list();
+    out["kernel_seconds"] = py::float_(0.0);
+    return out;
+#endif
 }

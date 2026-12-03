@@ -10,6 +10,7 @@
 
 #include "centrality.h"
 #ifdef EASYGRAPH_ENABLE_GPU
+#include <cstdlib>
 #include <gpu_easygraph.h>
 #endif
 
@@ -371,6 +372,7 @@ py::object py_sources, py::object normalized, py::object endpoints) {
         G_.gen_CSR(weight_to_string(weight));
     }
     auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
     std::vector<int>& E = csr_graph->E;
     std::vector<int>& V = csr_graph->V;
     std::vector<double> *W_p = weight.is_none() ? &(csr_graph->unweighted_W)
@@ -378,16 +380,20 @@ py::object py_sources, py::object normalized, py::object endpoints) {
     auto sources = G_.gen_CSR_sources(py_sources);
     std::vector<double> BC;
     bool is_directed = G.attr("is_directed")().cast<bool>();
+    double kernel_seconds = 0.0;
     int gpu_r = gpu_easygraph::betweenness_centrality(V, E, *W_p, *sources,
         is_directed, normalized.cast<py::bool_>(),
-        endpoints.cast<py::bool_>(), BC);
+        endpoints.cast<py::bool_>(), weight.is_none(), BC, &kernel_seconds);
     if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
         // the code below will throw an exception
         py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
     }
     py::array::ShapeContainer ret_shape{(int)BC.size()};
     py::array_t<double> ret(ret_shape, BC.data());
-    return ret;
+    py::dict out;
+    out["values_dense"] = ret;
+    out["kernel_seconds"] = py::float_(kernel_seconds);
+    return out;
 }
 #endif
 
@@ -395,10 +401,15 @@ py::object py_sources, py::object normalized, py::object endpoints) {
 py::object betweenness_centrality(py::object G, py::object weight, py::object cutoff, py::object sources,
 py::object normalized, py::object endpoints) {
 #ifdef EASYGRAPH_ENABLE_GPU
-    return invoke_gpu_betweenness_centrality(G, weight, sources, normalized, endpoints);
-#else
-    return invoke_cpp_betweenness_centrality(G, weight, cutoff, sources, normalized, endpoints);
+    const char* enable_gpu = std::getenv("EASYGRAPH_ENABLE_GPU");
+    if (enable_gpu != nullptr) {
+        std::string flag(enable_gpu);
+        if (flag == "1" || flag == "TRUE" || flag == "true" || flag == "ON" || flag == "on" || flag == "YES" || flag == "yes") {
+            return invoke_gpu_betweenness_centrality(G, weight, sources, normalized, endpoints);
+        }
+    }
 #endif
+    return invoke_cpp_betweenness_centrality(G, weight, cutoff, sources, normalized, endpoints);
 }
 
 // void betweenness_dijkstra(const Graph_L& G_l, const int &S, std::vector<double>& bc, double cutoff) {

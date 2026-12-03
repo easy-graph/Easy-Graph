@@ -13,6 +13,8 @@
 
 namespace py = pybind11;
 
+namespace {
+
 class CSRMatrix {
 public:
     std::vector<int> indptr;   // size rows+1
@@ -135,6 +137,8 @@ static std::vector<double> katz_centrality_omp(const CSRMatrix& A,
 
     return x;
 }
+
+}  // namespace
 
 py::object cpp_katz_centrality(py::object G,
                               py::object py_alpha,

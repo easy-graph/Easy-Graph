@@ -5,6 +5,7 @@ import numpy as np
 
 from easygraph.utils.decorators import hybrid
 from easygraph.utils.decorators import not_implemented_for
+from easygraph.utils.gpu_runtime import *
 from easygraph.utils.misc import split
 from easygraph.utils.misc import split_len
 
@@ -498,8 +499,10 @@ def clustering(G, nodes=None, weight=None, n_workers=None):
 
     Returns
     -------
-    out : float, or dictionary
-       Clustering coefficient at specified nodes
+    out : float, or collections.abc.Mapping
+       Clustering coefficient at specified nodes. The GPU bulk-result path may
+       return an immutable dense-backed mapping; ``dict(out)`` materializes an
+       independently mutable dictionary.
 
     Examples
     --------
@@ -527,6 +530,12 @@ def clustering(G, nodes=None, weight=None, n_workers=None):
         .. [4] Clustering in complex directed networks by G. Fagiolo,
            Physical Review E, 76(2), 026107 (2007).
     """
+
+    gpu_result = _clustering_gpu_runtime_dispatch(G, nodes=nodes, weight=weight)
+    if gpu_result is not None:
+        if nodes in G:
+            return gpu_result[nodes]
+        return gpu_result
 
     if G.is_directed():
         if weight is not None:
@@ -557,3 +566,37 @@ def clustering(G, nodes=None, weight=None, n_workers=None):
         # Return the value of the sole entry in the dictionary.
         return clusterc[nodes]
     return clusterc
+
+
+def _clustering_gpu_runtime_dispatch(G, nodes=None, weight=None):
+    # The current GPU path uses triangle count on an undirected projection.
+    # Ordinary directed and weighted calls retain their established CPU
+    # semantics.  A directed immutable bulk graph is the exception when it
+    # carries an explicit logical-undirected projection: the native LCC path
+    # consumes that validated projection without materializing Python
+    # adjacency dictionaries.
+    bulk_projection = (
+        getattr(G, "_eggpu_bulk_csr", False)
+        and getattr(G, "undirected_projection", None) is not None
+    )
+    if (
+        not gpu_runtime_enabled()
+        or weight is not None
+        or (G.is_directed() and not bulk_projection)
+    ):
+        return None
+
+    try:
+        from easygraph.utils import gpu_eggpu_backend as eggpu_backend
+
+        if eggpu_backend.eggpu_backend_enabled():
+            values = eggpu_backend.clustering(G)
+            if nodes is None:
+                return values
+            if nodes in G:
+                return {nodes: values.get(nodes, 0.0)}
+            return {node: values.get(node, 0.0) for node in nodes}
+    except Exception:
+        if gpu_strict_errors() or getattr(G, "_eggpu_bulk_csr", False):
+            raise
+    return None

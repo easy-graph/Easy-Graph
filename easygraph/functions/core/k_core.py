@@ -1,6 +1,7 @@
 import easygraph as eg
 
 from easygraph.utils import *
+from easygraph.utils.gpu_runtime import *
 
 
 __all__ = [
@@ -19,30 +20,17 @@ if TYPE_CHECKING:
 
 @hybrid("cpp_k_core")
 def k_core(G: "Graph") -> Union["Graph", List]:
+    """Return unweighted core numbers in the graph's node-index order.
+
+    Each value is the largest k for which its vertex belongs to a k-core.
+    Edge weight attributes do not affect the degree used for decomposition.
     """
-    Returns the k-core of G.
-
-    A k-core is a maximal subgraph that contains nodes of degree k or more.
-
-    Parameters
-    ----------
-    G : EasyGraph graph
-      A graph or directed graph
-    k : int, optional
-      The order of the core.  If not specified return the main core.
-    return_graph : bool, optional
-        If True, return the k-core as a graph.  If False, return a list of nodes.
-
-    Returns
-    -------
-    G : EasyGraph graph, if return_graph is True, else a list of nodes
-      The k-core subgraph
-    """
-    # Create a shallow copy of the input graph
-    H = G.copy()
+    gpu_result = _k_core_gpu_runtime_dispatch(G)
+    if gpu_result is not None:
+        return gpu_result
 
     # Initialize a dictionary to store the degrees of the nodes
-    degrees = dict(G.degree())
+    degrees = dict(G.degree(weight=None))
     # Sort nodes by degree.
     nodes = sorted(degrees, key=degrees.get)
     bin_boundaries = [0]
@@ -58,6 +46,10 @@ def k_core(G: "Graph") -> Union["Graph", List]:
     for v in nodes:
         for u in nbrs[v]:
             if core[u] > core[v]:
+                if v not in nbrs[u]:
+                    # Directed/non-symmetric neighbor lists can miss reverse edges.
+                    # Skip this update to avoid invalid list.remove and preserve stability.
+                    continue
                 nbrs[u].remove(v)
                 pos = node_pos[u]
                 bin_start = bin_boundaries[core[u]]
@@ -70,3 +62,17 @@ def k_core(G: "Graph") -> Union["Graph", List]:
     for i in range(len(ret)):
         ret[i] = core[G.index2node[i]]
     return ret
+
+
+def _k_core_gpu_runtime_dispatch(G):
+    if not gpu_runtime_enabled():
+        return None
+    try:
+        from easygraph.utils import gpu_eggpu_backend as eggpu_backend
+
+        if eggpu_backend.eggpu_backend_enabled():
+            return eggpu_backend.k_core(G)
+    except Exception:
+        if gpu_strict_errors() or getattr(G, "_eggpu_bulk_csr", False):
+            raise
+    return None

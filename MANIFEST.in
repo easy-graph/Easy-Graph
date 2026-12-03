@@ -1,4 +1,4 @@
-include README.md
+include README.md NOTICE
 include CMakeLists.txt
 include scripts/wheel_smoke.py
 include scripts/check_pytorch_support.py
@@ -6,3 +6,10 @@ include scripts/PYTHON_RELEASE.md
 recursive-include scripts/tests *.py
 include easygraph/_torch_compatibility.json
 recursive-include cpp_easygraph *
+
+recursive-include gpu_easygraph *.h *.cuh *.cu *.cpp *.inc CMakeLists.txt
+include docs/gpu/README.md
+recursive-include scripts/gpu *.py
+
+recursive-include easygraph/gpu/_arena/native *.cu *.h *.cuh
+recursive-include tests/gpu *.py

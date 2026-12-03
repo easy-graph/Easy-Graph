@@ -1,5 +1,6 @@
 from easygraph.utils import *
 from easygraph.utils.decorators import *
+from easygraph.utils.gpu_runtime import *
 
 
 __all__ = [
@@ -67,11 +68,22 @@ def betweenness_centrality(
     Returns
     -------
 
-    nodes : dictionary
-       Dictionary of nodes with betweenness centrality as the value.
+    scores : list of float
+       Betweenness score for every node, ordered by the graph's internal node
+       order (``G.index2node``).
 
     >>> betweenness_centrality(G,weight="weight")
     """
+
+    gpu_result = _betweenness_centrality_gpu_runtime_dispatch(
+        G,
+        weight=weight,
+        sources=sources,
+        normalized=normalized,
+        endpoints=endpoints,
+    )
+    if gpu_result is not None:
+        return gpu_result
 
     import functools
 
@@ -133,6 +145,37 @@ def betweenness_centrality(
     for i in range(len(ret)):
         ret[i] = betweenness[G.index2node[i]]
     return ret
+
+
+def _betweenness_centrality_gpu_runtime_dispatch(
+    G,
+    weight=None,
+    sources=None,
+    normalized=True,
+    endpoints=False,
+):
+    if not gpu_runtime_enabled():
+        return None
+    try:
+        from easygraph.utils import gpu_eggpu_backend as eggpu_backend
+
+        if eggpu_backend.eggpu_backend_enabled():
+            values = eggpu_backend.betweenness_centrality(
+                G,
+                weight=weight,
+                sources=sources,
+                normalized=normalized,
+                endpoints=endpoints,
+            )
+            if hasattr(values, "tolist"):
+                values = values.tolist()
+            if isinstance(values, dict):
+                return [float(values[G.index2node[i]]) for i in range(len(G))]
+            return [float(value) for value in values]
+    except Exception:
+        if gpu_strict_errors():
+            raise
+    return None
 
 
 def _rescale(betweenness, n, normalized, directed=False, endpoints=False):

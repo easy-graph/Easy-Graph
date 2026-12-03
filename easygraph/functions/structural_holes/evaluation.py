@@ -1,9 +1,26 @@
 import math
 
 from easygraph.utils import *
+from easygraph.utils.gpu_runtime import gpu_runtime_enabled
+from easygraph.utils.gpu_runtime import gpu_strict_errors
 
 
 __all__ = ["effective_size", "efficiency", "constraint", "hierarchy"]
+
+
+def _structural_holes_gpu_runtime_dispatch(metric, G, nodes=None, weight=None):
+    if not gpu_runtime_enabled():
+        return None
+    try:
+        from easygraph.utils import gpu_eggpu_backend as eggpu_backend
+
+        if not eggpu_backend.eggpu_backend_enabled():
+            return None
+        return getattr(eggpu_backend, metric)(G, nodes=nodes, weight=weight)
+    except Exception:
+        if gpu_strict_errors():
+            raise
+        return None
 
 
 def mutual_weight(G, u, v, weight=None):
@@ -68,7 +85,7 @@ def effective_size_borgatti_parallel(nodes, G, weight):
         E = G.ego_subgraph(node)
         E.remove_node(node)
         if E.size() == 0:
-            ret.append([node, 1.0])
+            ret.append([node, float(len(E))])
         else:
             ret.append([node, len(E) - (2 * E.size()) / len(E)])
     return ret
@@ -96,8 +113,10 @@ def effective_size(G, nodes=None, weight=None, n_workers=None):
         The key for edge weight. If *None*, `G` will be regarded as unweighted graph.
     Returns
     -------
-    effective_size : dict
-        The Effective Size of node in `nodes`.
+    effective_size : collections.abc.Mapping
+        The Effective Size of each node in `nodes`. GPU execution may return
+        an immutable dense-backed mapping; ``dict(effective_size)`` creates an
+        independently mutable dictionary.
     Examples
     --------
     >>> effective_size(G,
@@ -109,6 +128,12 @@ def effective_size(G, nodes=None, weight=None, n_workers=None):
     .. [1] Burt R S. Structural holes: The social structure of competition[M].
        Harvard university press, 2009.
     """
+    gpu_result = _structural_holes_gpu_runtime_dispatch(
+        "effective_size", G, nodes=nodes, weight=weight
+    )
+    if gpu_result is not None:
+        return gpu_result
+
     sum_nmw_rec.clear()
     max_nmw_rec.clear()
     effective_size = {}
@@ -144,7 +169,7 @@ def effective_size(G, nodes=None, weight=None, n_workers=None):
                 E = G.ego_subgraph(v)
                 E.remove_node(v)
                 if E.size() == 0:
-                    effective_size[v] = 1.0
+                    effective_size[v] = float(len(E))
                 else:
                     effective_size[v] = len(E) - (2 * E.size()) / len(E)
     else:
@@ -190,8 +215,9 @@ def efficiency(G, nodes=None, weight=None, n_workers=None):
         The key for edge weight. If *None*, `G` will be regarded as unweighted graph.
     Returns
     -------
-    efficiency : dict
-        The Efficiency of node in `nodes`.
+    efficiency : collections.abc.Mapping
+        The Efficiency of each node in `nodes`. GPU execution may return an
+        immutable dense-backed mapping.
     Examples
     --------
     >>> efficiency(G,
@@ -203,9 +229,18 @@ def efficiency(G, nodes=None, weight=None, n_workers=None):
     .. [1] Burt R S. Structural holes: The social structure of competition[M].
        Harvard university press, 2009.
     """
+    gpu_result = _structural_holes_gpu_runtime_dispatch(
+        "efficiency", G, nodes=nodes, weight=weight
+    )
+    if gpu_result is not None:
+        return gpu_result
+
     e_size = effective_size(G, nodes=nodes, weight=weight, n_workers=n_workers)
     degree = G.degree(weight=weight)
-    efficiency = {n: v / degree[n] for n, v in e_size.items()}
+    efficiency = {
+        n: (float("nan") if degree[n] == 0 else v / degree[n])
+        for n, v in e_size.items()
+    }
     return efficiency
 
 
@@ -238,8 +273,9 @@ def constraint(G, nodes=None, weight=None, n_workers=None):
         None if not using only one worker.
     Returns
     -------
-    constraint : dict
-        The Constraint of node in `nodes`.
+    constraint : collections.abc.Mapping
+        The Constraint of each node in `nodes`. GPU execution may return an
+        immutable dense-backed mapping.
     Examples
     --------
     >>> constraint(G,
@@ -252,6 +288,12 @@ def constraint(G, nodes=None, weight=None, n_workers=None):
     .. [1] Burt R S. Structural holes: The social structure of competition[M].
        Harvard university press, 2009.
     """
+    gpu_result = _structural_holes_gpu_runtime_dispatch(
+        "constraint", G, nodes=nodes, weight=weight
+    )
+    if gpu_result is not None:
+        return gpu_result
+
     sum_nmw_rec.clear()
     max_nmw_rec.clear()
     local_constraint_rec.clear()
@@ -350,8 +392,9 @@ def hierarchy(G, nodes=None, weight=None, n_workers=None):
     weight : dict, optional (default: None)
     Returns
     -------
-    hierarchy : dict
-        the hierarchy of nodes in the graph
+    hierarchy : collections.abc.Mapping
+        The hierarchy of nodes in the graph. GPU execution may return an
+        immutable dense-backed mapping.
     Examples
     --------
     Returns the hierarchy of nodes in the graph G
@@ -360,6 +403,12 @@ def hierarchy(G, nodes=None, weight=None, n_workers=None):
     ---------
     https://m.book118.com/html/2019/0318/5320024122002021.shtm
     """
+    gpu_result = _structural_holes_gpu_runtime_dispatch(
+        "hierarchy", G, nodes=nodes, weight=weight
+    )
+    if gpu_result is not None:
+        return gpu_result
+
     sum_nmw_rec.clear()
     max_nmw_rec.clear()
     local_constraint_rec.clear()

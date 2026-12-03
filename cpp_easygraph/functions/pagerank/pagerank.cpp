@@ -12,6 +12,9 @@
 #include "../../classes/graph.h"
 #include "../../common/utils.h"
 #include "../../classes/linkgraph.h"
+#ifdef EASYGRAPH_ENABLE_GPU
+#include <gpu_easygraph.h>
+#endif
 
 namespace py = pybind11;
 
@@ -116,4 +119,105 @@ py::object _pagerank(py::object G, double alpha, int max_iterator, double thresh
     py::list res_lst;
     for (int i = 1; i <= N; ++i) res_lst.append(oldPR[i]);
     return res_lst;
+}
+
+py::object _pagerank_gpu_native(py::object G, double alpha, int max_iterator, double threshold, py::object weight) {
+#ifdef EASYGRAPH_ENABLE_GPU
+    Graph& G_ = G.cast<Graph&>();
+    std::string weight_key = weight_to_string(weight);
+    if (weight.is_none()) {
+        G_.gen_CSR();
+    } else {
+        G_.gen_CSR(weight_key);
+    }
+    auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
+    std::vector<int>& V = csr_graph->V;
+    std::vector<int>& E = csr_graph->E;
+    std::vector<double>* W_p = weight.is_none()
+        ? &(csr_graph->unweighted_W)
+        : csr_graph->W_map.find(weight_key)->second.get();
+
+    std::vector<double> pr_values;
+    double kernel_seconds = 0.0;
+    int gpu_r = gpu_easygraph::pagerank(
+        V,
+        E,
+        *W_p,
+        alpha,
+        max_iterator,
+        threshold,
+        pr_values,
+        &kernel_seconds
+    );
+    if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
+        py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
+    }
+
+    py::dict result;
+    py::dict values;
+    const std::vector<node_t>& nodes = csr_graph->nodes;
+    const int n = std::min((int)nodes.size(), (int)pr_values.size());
+    for (int i = 0; i < n; ++i) {
+        node_t internal_id = nodes[i];
+        values[G_.id_to_node[py::cast(internal_id)]] = py::float_(pr_values[i]);
+    }
+    result["values"] = values;
+    result["kernel_seconds"] = py::float_(kernel_seconds);
+    return result;
+#else
+    py::dict result;
+    result["values"] = _pagerank(G, alpha, max_iterator, threshold, weight);
+    result["kernel_seconds"] = py::float_(0.0);
+    return result;
+#endif
+}
+
+py::object _pagerank_gpu_native_dense(py::object G, double alpha, int max_iterator, double threshold, py::object weight) {
+#ifdef EASYGRAPH_ENABLE_GPU
+    Graph& G_ = G.cast<Graph&>();
+    std::string weight_key = weight_to_string(weight);
+    if (weight.is_none()) {
+        G_.gen_CSR();
+    } else {
+        G_.gen_CSR(weight_key);
+    }
+    auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
+    std::vector<int>& V = csr_graph->V;
+    std::vector<int>& E = csr_graph->E;
+    std::vector<double>* W_p = weight.is_none()
+        ? &(csr_graph->unweighted_W)
+        : csr_graph->W_map.find(weight_key)->second.get();
+
+    std::vector<double> pr_values;
+    double kernel_seconds = 0.0;
+    int gpu_r = gpu_easygraph::pagerank(
+        V,
+        E,
+        *W_p,
+        alpha,
+        max_iterator,
+        threshold,
+        pr_values,
+        &kernel_seconds
+    );
+    if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
+        py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
+    }
+
+    py::dict result;
+    py::array_t<double> values_dense(pr_values.size());
+    if (!pr_values.empty()) {
+        std::copy(pr_values.begin(), pr_values.end(), values_dense.mutable_data());
+    }
+    result["values_dense"] = values_dense;
+    result["kernel_seconds"] = py::float_(kernel_seconds);
+    return result;
+#else
+    py::dict result;
+    result["values_dense"] = py::list();
+    result["kernel_seconds"] = py::float_(0.0);
+    return result;
+#endif
 }

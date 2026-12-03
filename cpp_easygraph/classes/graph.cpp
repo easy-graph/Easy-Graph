@@ -2,6 +2,7 @@
 #include "linkgraph.h"
 #include "../common/utils.h"
 
+#include <limits>
 
 Graph::Graph() {
     this->id = 0;
@@ -716,17 +717,36 @@ void Graph::drop_cache() {
 }
 
 std::shared_ptr<CSRGraph> Graph::gen_CSR(const std::string& weight) {
+    std::unique_lock<std::mutex> weight_guard;
     if (csr_graph != nullptr) {
+        weight_guard = std::unique_lock<std::mutex>(csr_graph->weights_mutex);
+    }
+    if (csr_graph != nullptr) {
+        if (csr_graph->implicit_unit_weights) {
+            throw std::runtime_error(
+                "weighted operations require a bulk CSR artifact with explicit "
+                "edge weights; this topology-only artifact stores implicit unit weights"
+            );
+        }
         if (csr_graph->W_map.find(weight) == csr_graph->W_map.end()) {
             auto W = std::make_shared<std::vector<double>>();
+            W->reserve(csr_graph->E.size());
 
-            // According to C++ Standard, the iteration order of a unordered contrainer will
-            // not change without rehashing which only happens during a insert.
-            for (node_t n : csr_graph->nodes) {
+            // CSR rows are stored sorted by destination index.  Build the
+            // weight vector in exactly the same order instead of relying on
+            // unordered_map iteration order.
+            for (int idx = 0; idx < static_cast<int>(csr_graph->nodes.size()); ++idx) {
+                node_t n = csr_graph->nodes[idx];
                 // if n is not in adj, this way can raise an exception
                 const auto& n_adjs = adj.find(n)->second;
 
-                for (auto adj_it = n_adjs.begin(); adj_it != n_adjs.end(); ++adj_it) {
+                for (int edge_pos = csr_graph->V[idx]; edge_pos < csr_graph->V[idx + 1]; ++edge_pos) {
+                    node_t dst = csr_graph->nodes[csr_graph->E[edge_pos]];
+                    auto adj_it = n_adjs.find(dst);
+                    if (adj_it == n_adjs.end()) {
+                        W->push_back(1.0);
+                        continue;
+                    }
                     const edge_attr_dict_factory& edge_attr = adj_it->second;
                     auto edge_it = edge_attr.find(weight);
                     weight_t w = edge_it != edge_attr.end() ? edge_it->second : 1.0;
@@ -748,6 +768,10 @@ std::shared_ptr<CSRGraph> Graph::gen_CSR(const std::string& weight) {
         }
 
         std::sort(nodes.begin(), nodes.end());
+        if (nodes.size() >= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            throw py::value_error(
+                "node count exceeds the signed 32-bit EGGPU CSR limit");
+        }
 
         std::unordered_map<node_t, int>& node2idx = csr_graph->node2idx;
 
@@ -760,26 +784,42 @@ std::shared_ptr<CSRGraph> Graph::gen_CSR(const std::string& weight) {
         auto W = std::make_shared<std::vector<double>>();
 
         for (int idx = 0; idx < nodes.size(); ++idx) {
-            V.push_back(E.size());
+            V.push_back(static_cast<int>(E.size()));
 
             node_t n = nodes[idx];
 
             // if n is not in adj, this way can raise an exception
             const auto& n_adjs = adj.find(n)->second;
 
+            std::vector<std::pair<int, weight_t>> row_entries;
+            row_entries.reserve(n_adjs.size());
             for (auto adj_it = n_adjs.begin(); adj_it != n_adjs.end(); ++adj_it) {
                 const edge_attr_dict_factory& edge_attr = adj_it->second;
                 auto edge_it = edge_attr.find(weight);
                 weight_t w = edge_it != edge_attr.end() ? edge_it->second : 1.0;
 
-                W->push_back(w);
-                E.push_back(node2idx[adj_it->first]);
+                row_entries.emplace_back(node2idx[adj_it->first], w);
+            }
+            std::sort(row_entries.begin(), row_entries.end(),
+                      [](const std::pair<int, weight_t>& a, const std::pair<int, weight_t>& b) {
+                          return a.first < b.first;
+                      });
+            if (row_entries.size() >=
+                static_cast<std::size_t>(std::numeric_limits<int>::max()) -
+                    E.size()) {
+                throw py::value_error(
+                    "adjacency entry count exceeds the signed 32-bit EGGPU CSR limit");
+            }
+            for (const auto& entry : row_entries) {
+                E.push_back(entry.first);
+                W->push_back(entry.second);
             }
         }
 
-        V.push_back(E.size());
+        V.push_back(static_cast<int>(E.size()));
 
         csr_graph->W_map[weight] = W;
+        csr_graph->node_count = static_cast<std::int64_t>(nodes.size());
     }
 
     return csr_graph;
@@ -787,7 +827,8 @@ std::shared_ptr<CSRGraph> Graph::gen_CSR(const std::string& weight) {
 
 std::shared_ptr<CSRGraph> Graph::gen_CSR() {
     if (csr_graph != nullptr) {
-        if (csr_graph->unweighted_W.size() != csr_graph->E.size()) {
+        if (!csr_graph->implicit_unit_weights &&
+            csr_graph->unweighted_W.size() != csr_graph->E.size()) {
             csr_graph->unweighted_W = std::vector<double>(csr_graph->E.size(), 1.0);
         }
     } else {
@@ -801,6 +842,10 @@ std::shared_ptr<CSRGraph> Graph::gen_CSR() {
         }
 
         std::sort(nodes.begin(), nodes.end());
+        if (nodes.size() >= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            throw py::value_error(
+                "node count exceeds the signed 32-bit EGGPU CSR limit");
+        }
 
         std::unordered_map<node_t, int>& node2idx = csr_graph->node2idx;
 
@@ -812,22 +857,33 @@ std::shared_ptr<CSRGraph> Graph::gen_CSR() {
         std::vector<int>& E = csr_graph->E;
 
         for (int idx = 0; idx < nodes.size(); ++idx) {
-            V.push_back(E.size());
+            V.push_back(static_cast<int>(E.size()));
 
             node_t n = nodes[idx];
 
             // if n is not in adj, this way can raise an exception
             const auto& n_adjs = adj.find(n)->second;
 
+            std::vector<int> row_entries;
+            row_entries.reserve(n_adjs.size());
             for (auto adj_it = n_adjs.begin(); adj_it != n_adjs.end(); ++adj_it) {
-                const edge_attr_dict_factory& edge_attr = adj_it->second;
-
-                E.push_back(node2idx[adj_it->first]);
+                row_entries.push_back(node2idx[adj_it->first]);
+            }
+            std::sort(row_entries.begin(), row_entries.end());
+            if (row_entries.size() >=
+                static_cast<std::size_t>(std::numeric_limits<int>::max()) -
+                    E.size()) {
+                throw py::value_error(
+                    "adjacency entry count exceeds the signed 32-bit EGGPU CSR limit");
+            }
+            for (int dst_idx : row_entries) {
+                E.push_back(dst_idx);
             }
         }
 
-        V.push_back(E.size());
+        V.push_back(static_cast<int>(E.size()));
         csr_graph->unweighted_W = std::vector<double>(E.size(), 1.0);
+        csr_graph->node_count = static_cast<std::int64_t>(nodes.size());
     }
 
     return csr_graph;
@@ -839,6 +895,15 @@ std::shared_ptr<std::vector<int>> Graph::gen_CSR_sources(const py::object& py_so
     if (py_sources.is_none()) {
         for (int i = 0; i < csr_graph->V.size() - 1; ++i) {
             sources->push_back(i);
+        }
+    } else if (csr_graph->contiguous_zero_based) {
+        const std::int64_t n = static_cast<std::int64_t>(csr_graph->V.size()) - 1;
+        for (auto it = py_sources.begin(); it != py_sources.end(); ++it) {
+            std::int64_t source = py::cast<std::int64_t>(*it);
+            if (source < 0 || source >= n) {
+                throw py::value_error("source node should exist in the graph");
+            }
+            sources->push_back(static_cast<int>(source));
         }
     } else {
         for (auto it = py_sources.begin(); it != py_sources.end(); ++it) {

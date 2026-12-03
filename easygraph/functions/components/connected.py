@@ -1,4 +1,5 @@
 from easygraph.utils.decorators import *
+from easygraph.utils.gpu_runtime import *
 
 
 __all__ = [
@@ -73,6 +74,15 @@ def connected_components(G):
     >>> connected_components(G)
 
     """
+    gpu_components = _connected_components_gpu_runtime_dispatch(G)
+    if gpu_components is not None:
+        return gpu_components
+    return _connected_components_python(G)
+
+
+def _connected_components_python(G):
+    """Generate component sets for the CPU path after backend dispatch."""
+
     seen = set()
     for v in G:
         if v not in seen:
@@ -158,3 +168,18 @@ def _plain_bfs(G, source):
                 yield v
                 seen.add(v)
                 nextlevel.update(G_adj[v])
+
+
+def _connected_components_gpu_runtime_dispatch(G):
+    if not gpu_runtime_enabled():
+        return None
+
+    try:
+        from easygraph.utils import gpu_eggpu_backend as eggpu_backend
+
+        if eggpu_backend.eggpu_backend_enabled():
+            return eggpu_backend.connected_components(G, directed=False)
+    except Exception:
+        if gpu_strict_errors() or getattr(G, "_eggpu_bulk_csr", False):
+            raise
+    return None

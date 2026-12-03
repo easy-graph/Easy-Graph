@@ -1,5 +1,11 @@
 import copy
 import warnings
+import weakref
+from easygraph.classes._state_tracking import notify as _notify_state_mutation
+from easygraph.classes._edge_attr_factory import (
+    _FactoryTrackedMixin,
+    bind_factory_mapping,
+)
 
 from copy import deepcopy
 from typing import Dict
@@ -12,6 +18,81 @@ import easygraph.convert as convert
 from easygraph._optional import require_torch
 from easygraph.utils.exception import EasyGraphError
 from easygraph.utils.sparse import sparse_dropout
+
+
+class _CacheAwareEdgeAttrDict(dict):
+    """Edge attributes that invalidate graph-derived state on mutation.
+
+    EasyGraph exposes edge attribute dictionaries through ``G[u][v]``.  A
+    plain dict lets callers change a weight without going through a graph
+    mutation method, so cached degree/CSR/GPU state can otherwise outlive the
+    value from which it was built.
+    """
+
+    def __init__(self, owner, *args, **kwargs):
+        self._owner_ref = weakref.ref(owner) if owner is not None else None
+        dict.__init__(self, *args, **kwargs)
+
+    def _invalidate(self, keys=None):
+        owner = self._owner_ref() if self._owner_ref is not None else None
+        if owner is not None:
+            owner._clear_cache()
+            _notify_state_mutation(owner, self, keys)
+
+    def __setitem__(self, key, value):
+        dict.__setitem__(self, key, value)
+        self._invalidate((key,))
+
+    def __delitem__(self, key):
+        dict.__delitem__(self, key)
+        self._invalidate((key,))
+
+    def clear(self):
+        if self:
+            keys=tuple(self)
+            dict.clear(self)
+            self._invalidate(keys)
+
+    def pop(self, key, *args):
+        existed = key in self
+        value = dict.pop(self, key, *args)
+        if existed:
+            self._invalidate((key,))
+        return value
+
+    def popitem(self):
+        value = dict.popitem(self)
+        self._invalidate((value[0],))
+        return value
+
+    def setdefault(self, key, default=None):
+        if key in self:
+            return dict.__getitem__(self, key)
+        value = dict.setdefault(self, key, default)
+        self._invalidate((key,))
+        return value
+
+    def update(self, *args, **kwargs):
+        if args or kwargs:
+            changes=dict(*args, **kwargs)
+            dict.update(self, changes)
+            self._invalidate(changes)
+
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
+    def __deepcopy__(self, memo):
+        result = type(self)(None)
+        memo[id(self)] = result
+        for key, value in self.items():
+            dict.__setitem__(result, copy.deepcopy(key, memo), copy.deepcopy(value, memo))
+        return result
+
+    def __reduce_ex__(self, protocol):
+        # Restore contents before Graph.__setstate__ binds the new owner.
+        # The weak owner is process-local and is never serialized.
+        return (type(self), (None,), None, None, iter(self.items()))
 
 
 class Graph:
@@ -78,6 +159,10 @@ class Graph:
         self.extra_selfloop = extra_selfloop
         self._ndata = self.gnn_data_dict_factory()
         self.cache = {}
+        # Monotonic correctness token for graph-derived host/device state.
+        # All supported public topology and edge-attribute mutations reach
+        # _clear_cache(), including mutations through G[u][v].
+        self._mutation_generation = 0
         self._node_index = self.node_index_dict()
         self.cflag = 0
         self._id = 0
@@ -100,7 +185,134 @@ class Graph:
 
     def __getitem__(self, node):
         # return list(self._adj[node].keys())
+        self._materialize_lazy_edges()
         return self._adj[node]
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        # Lazy edge arrays are authoritative graph data; preserve them while
+        # dropping process-local EGGPU handles and prepared representations.
+        state["cache"] = {
+            key: value for key, value in self.cache.items()
+            if not (isinstance(key, str) and key.startswith("__eggpu"))
+        }
+        return state
+
+    def __copy__(self):
+        # Sharing owner-bound edge dictionaries would direct invalidation to
+        # the original graph. Use the public structural-copy contract.
+        self._materialize_lazy_edges()
+        return self.copy()
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        rebound = {}
+        owner = weakref.ref(self)
+        multigraph = self.is_multigraph()
+        for adjacency in (self._adj, getattr(self, "_pred", {})):
+            for neighbours in adjacency.values():
+                for endpoint, data in list(neighbours.items()):
+                    entries = data if multigraph else {endpoint: data}
+                    for key, attrs in list(entries.items()):
+                        identity = id(attrs)
+                        if identity not in rebound:
+                            if isinstance(attrs, _CacheAwareEdgeAttrDict):
+                                attrs._owner_ref = owner
+                                rebound[identity] = attrs
+                            elif isinstance(attrs, _FactoryTrackedMixin):
+                                attrs._bind_owner(self)
+                                rebound[identity] = attrs
+                            else:
+                                rebound[identity] = self._new_edge_attr_dict(attrs)
+                        if multigraph:
+                            data[key] = rebound[identity]
+                        else:
+                            neighbours[endpoint] = rebound[identity]
+
+    def _new_edge_attr_dict(self, data=None):
+        """Create an owner-bound edge attribute mapping."""
+        if isinstance(data, _FactoryTrackedMixin) and data._has_owner(self):
+            return data
+        if isinstance(data, _CacheAwareEdgeAttrDict):
+            owner = data._owner_ref() if data._owner_ref is not None else None
+            if owner is self:
+                return data
+            data = dict(data)
+        if data is None:
+            data = {}
+        factory = self.edge_attr_dict_factory
+        if factory is dict:
+            return _CacheAwareEdgeAttrDict(self, data)
+        attrs = bind_factory_mapping(factory(), self)
+        if data:
+            attrs.update(data)
+        return attrs
+
+    def _copy_edge_attr_factory_to(self, graph):
+        """Preserve an explicitly configured instance factory on copies."""
+        if 'edge_attr_dict_factory' in self.__dict__:
+            factory = self.__dict__['edge_attr_dict_factory']
+            if getattr(factory, '__self__', None) is self:
+                factory = factory.__func__.__get__(graph, type(graph))
+            graph.edge_attr_dict_factory = factory
+
+    def _materialize_lazy_edges(self):
+        if self.cache.get("_lazy_edges") is None:
+            self._materialize_lazy_edge_arrays()
+        lazy_edges = self.cache.get("_lazy_edges")
+        if lazy_edges is None:
+            return
+        adj = self.adjlist_outer_dict_factory()
+        for node in self._node:
+            adj[node] = self.adjlist_inner_dict_factory()
+        for edge in lazy_edges:
+            if len(edge) < 3:
+                continue
+            u, v, data = edge
+            if u not in self._node:
+                self._node_index[u] = self._id
+                self._id += 1
+                self._node[u] = self.node_attr_dict_factory()
+                adj[u] = self.adjlist_inner_dict_factory()
+            if v not in self._node:
+                self._node_index[v] = self._id
+                self._id += 1
+                self._node[v] = self.node_attr_dict_factory()
+                adj[v] = self.adjlist_inner_dict_factory()
+            datadict = self._new_edge_attr_dict(data)
+            adj[u][v] = datadict
+            adj[v][u] = datadict
+        self._adj = adj
+        self.cache.pop("_lazy_edges", None)
+
+    def _materialize_lazy_edge_arrays(self):
+        lazy_arrays = self.cache.get("_lazy_edge_arrays")
+        if lazy_arrays is None:
+            return None
+        try:
+            src_idx, dst_idx, weights, weight_key = lazy_arrays
+            idx_to_node = self.index2node
+            edge_list = []
+            for su, sv, w in zip(src_idx, dst_idx, weights):
+                iu = int(su)
+                iv = int(sv)
+                if iu not in idx_to_node or iv not in idx_to_node:
+                    continue
+                edge_list.append(
+                    (idx_to_node[iu], idx_to_node[iv], {weight_key: float(w)})
+                )
+        except Exception:
+            edge_list = []
+        self.cache["_lazy_edges"] = edge_list
+        self.cache.pop("_lazy_edge_arrays", None)
+        # Public edge attributes are mutable. Publish their authoritative
+        # adjacency before exposing them: cache invalidation must not discard
+        # the only copy of a lazy tree's topology or weights.
+        self._materialize_lazy_edges()
+        edge_list = [(u, v, self._adj[u][v]) for u, v, _ in edge_list]
+        self.cache["edges"] = edge_list
+        self.cache["edge"] = edge_list
+        return edge_list
 
     @property
     def ndata(self):
@@ -111,6 +323,7 @@ class Graph:
         """
         Return the adjacency matrix
         """
+        self._materialize_lazy_edges()
         return self._adj
 
     @property
@@ -129,6 +342,13 @@ class Graph:
         """
         Return an edge list
         """
+        if self.cache.get("_lazy_edges") != None:
+            edges = self.cache["_lazy_edges"]
+            self._materialize_lazy_edges()
+            self.cache["edges"] = [(u, v, self._adj[u][v]) for u, v, _ in edges]
+            return self.cache["edges"]
+        if self.cache.get("_lazy_edge_arrays") != None:
+            return self._materialize_lazy_edge_arrays()
         if self.cache.get("edges") != None:
             return self.cache["edges"]
         edge_lst = list()
@@ -405,8 +625,9 @@ class Graph:
         >>> G.degree(weight='weight_1')
 
         """
-        if self.cache.get("degree") != None:
-            return self.cache["degree"]
+        cache_key = ("degree", weight)
+        if cache_key in self.cache:
+            return self.cache[cache_key]
         degree = dict()
         for u, v, d in self.edges:
             if u in degree:
@@ -422,7 +643,7 @@ class Graph:
         for node in self.nodes:
             if node not in degree:
                 degree[node] = 0
-        self.cache["degree"] = degree
+        self.cache[cache_key] = degree
         return degree
 
     def order(self):
@@ -472,6 +693,9 @@ class Graph:
         >>> G.size(weight='weight')
 
         """
+        lazy_edge_count = self.cache.get("_lazy_edge_count")
+        if lazy_edge_count is not None and weight is None:
+            return int(lazy_edge_count)
         if self.cache.get("size") != None:
             return self.cache["size"]
         s = sum(d for v, d in self.degree(weight=weight).items())
@@ -558,8 +782,11 @@ class Graph:
         1
 
         """
+        if u is None and self.cache.get("_lazy_edge_count") is not None:
+            return int(self.cache["_lazy_edge_count"])
         if u is None:
             return int(self.size())
+        self._materialize_lazy_edges()
         if v in self._adj[u]:
             return 1
         return 0
@@ -653,6 +880,7 @@ class Graph:
         ...     print(neighbor)
 
         """
+        self._materialize_lazy_edges()
         try:
             return iter(self._adj[node])
         except KeyError:
@@ -691,6 +919,7 @@ class Graph:
         ... })
 
         """
+        self._materialize_lazy_edges()
         if "node_attr" in node_attr:
             node_attr = node_attr.get("node_attr")
         self._add_one_node(node_for_adding, node_attr)
@@ -735,6 +964,7 @@ class Graph:
         ... ])
 
         """
+        self._materialize_lazy_edges()
         if not len(nodes_attr) == 0:  # Nodes attributes included in input
             assert len(nodes_for_adding) == len(
                 nodes_attr
@@ -794,6 +1024,7 @@ class Graph:
         11
 
         """
+        self._materialize_lazy_edges()
         for n in nodes_for_adding:
             try:
                 newnode = n not in self._node
@@ -860,6 +1091,7 @@ class Graph:
         ... })
 
         """
+        self._materialize_lazy_edges()
         if "edge_attr" in edge_attr:
             edge_attr = edge_attr.get("edge_attr")
         self._add_one_edge(u_of_edge, v_of_edge, edge_attr)
@@ -883,6 +1115,7 @@ class Graph:
         >>> G.add_weighted_edge( 1 , 3 , 1.0)
 
         """
+        self._materialize_lazy_edges()
         self._add_one_edge(u_of_edge, v_of_edge, edge_attr={"weight": weight})
         self._clear_cache()
 
@@ -920,6 +1153,7 @@ class Graph:
         ... ])
 
         """
+        self._materialize_lazy_edges()
         if edges_attr is None:
             edges_attr = []
         if not len(edges_attr) == 0:  # Edges attributes included in input
@@ -977,6 +1211,7 @@ class Graph:
         >>> G.add_edges_from([(1, 2), (2, 3)], weight=3)
         >>> G.add_edges_from([(3, 4), (1, 4)], label="WN2898")
         """
+        self._materialize_lazy_edges()
         for e in ebunch_to_add:
             ne = len(e)
             if ne == 3:
@@ -996,7 +1231,9 @@ class Graph:
                     raise ValueError("None cannot be a node")
                 self._adj[v] = self.adjlist_inner_dict_factory()
                 self._node[v] = self.node_attr_dict_factory()
-            datadict = self._adj[u].get(v, self.edge_attr_dict_factory())
+            datadict = self._adj[u].get(v)
+            if datadict is None:
+                datadict = self._new_edge_attr_dict()
             datadict.update(attr)
             datadict.update(dd)
             self._adj[u][v] = datadict
@@ -1033,6 +1270,7 @@ class Graph:
         >>> G = eg.Graph()  # or DiGraph, MultiGraph, MultiDiGraph, etc
         >>> G.add_weighted_edges_from([(0, 1, 3.0), (1, 2, 7.5)])
         """
+        self._materialize_lazy_edges()
         self.add_edges_from(((u, v, {weight: d}) for u, v, d in ebunch_to_add), **attr)
 
     def add_weighted_edges_from(self, ebunch_to_add, weight="weight", **attr):
@@ -1065,6 +1303,7 @@ class Graph:
         >>> G = eg.Graph()  # or DiGraph, MultiGraph, MultiDiGraph, etc
         >>> G.add_weighted_edges_from([(0, 1, 3.0), (1, 2, 7.5)])
         """
+        self._materialize_lazy_edges()
         self.add_edges_from(((u, v, {weight: d}) for u, v, d in ebunch_to_add), **attr)
 
     def add_edges_from_file(self, file, weighted=False):
@@ -1156,6 +1395,7 @@ class Graph:
                 del adj[n]
             except KeyError:
                 pass
+        self._clear_cache()
 
     def _add_one_edge(self, u_of_edge, v_of_edge, edge_attr: dict = {}):
         u, v = u_of_edge, v_of_edge
@@ -1165,7 +1405,9 @@ class Graph:
         if v not in self._node:
             self._add_one_node(v)
         # add the edge
-        datadict = self._adj[u].get(v, self.edge_attr_dict_factory())
+        datadict = self._adj[u].get(v)
+        if datadict is None:
+            datadict = self._new_edge_attr_dict()
         datadict.update(edge_attr)
         self._adj[u][v] = datadict
         self._adj[v][u] = datadict
@@ -1321,6 +1563,7 @@ class Graph:
 
         """
         assert u != None and v != None, "Nodes can not be None."
+        self._materialize_lazy_edges()
         try:
             return v in self._adj[u]
         except KeyError:
@@ -1360,6 +1603,7 @@ class Graph:
 
         """
         G = self.__class__()
+        self._copy_edge_attr_factory_to(G)
         G.graph.update(self.graph)
         for node, node_attr in self._node.items():
             G.add_node(node, **node_attr)
@@ -1484,7 +1728,9 @@ class Graph:
 
     def _clear_cache(self):
         r"""Clear the cache."""
+        self._mutation_generation = getattr(self, "_mutation_generation", 0) + 1
         self.cache = {}
+        _notify_state_mutation(self)
 
     def to_directed_class(self):
         """Returns the class to use for empty directed copies.
@@ -1563,6 +1809,8 @@ class Graph:
 
 try:
     import cpp_easygraph
+    if not hasattr(cpp_easygraph, "Graph"):
+        raise ImportError("cpp_easygraph extension is not built")
 
     class GraphC(cpp_easygraph.Graph):
         cflag = 1

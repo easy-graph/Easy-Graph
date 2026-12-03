@@ -15,6 +15,8 @@
 
 namespace py = pybind11;
 
+namespace {
+
 class CSRMatrix {
 public:
     std::vector<int> indptr;
@@ -146,6 +148,8 @@ CSRMatrix build_transpose_matrix_smart(Graph& graph, const std::vector<node_t>& 
     }
     return At;
 }
+
+}  // namespace
 
 py::object cpp_eigenvector_centrality(
     py::object G,

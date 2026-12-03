@@ -1,11 +1,15 @@
-#include "mst.h"
 #ifdef _OPENMP
 #include <omp.h>
 #endif
+#include "mst.h"
+
 #include <cmath>
 
 #include "../../classes/graph.h"
 #include "../../common/utils.h"
+#ifdef EASYGRAPH_ENABLE_GPU
+#include <gpu_easygraph.h>
+#endif
 
 UnionFind::UnionFind() {}
 
@@ -168,6 +172,234 @@ py::object prim_mst_edges(py::object G, py::object minimum, py::object weight, p
         }
     }
     return res;
+}
+
+#ifdef EASYGRAPH_ENABLE_GPU
+static int run_native_gpu_mst(
+    const std::shared_ptr<CSRGraph>& csr_graph,
+    const py::object& weight,
+    const std::string& weight_key,
+    std::vector<int>& mst_src,
+    std::vector<int>& mst_dst,
+    std::vector<double>& mst_weight,
+    double* kernel_seconds
+) {
+    const auto& projection = csr_graph->undirected_projection;
+    if (projection) {
+        static const std::vector<double> unit_weights;
+        const std::vector<double>* weights = &unit_weights;
+        if (!weight.is_none()) {
+            if (projection->lower_W.size() != projection->lower_E.size() ||
+                projection->weight_key != weight_key) {
+                return gpu_easygraph::EG_UNSUPPORTED_GRAPH;
+            }
+            weights = &projection->lower_W;
+        }
+        return gpu_easygraph::mst_single_incidence(
+            projection->lower_V,
+            projection->lower_E,
+            *weights,
+            mst_src,
+            mst_dst,
+            mst_weight,
+            kernel_seconds
+        );
+    }
+
+    std::vector<double>* weights = weight.is_none()
+        ? &(csr_graph->unweighted_W)
+        : csr_graph->W_map.find(weight_key)->second.get();
+    return gpu_easygraph::mst(
+        csr_graph->V,
+        csr_graph->E,
+        *weights,
+        mst_src,
+        mst_dst,
+        mst_weight,
+        kernel_seconds
+    );
+}
+#endif
+
+py::object _mst_gpu_native(py::object G, py::object weight) {
+#ifdef EASYGRAPH_ENABLE_GPU
+    Graph& G_ = G.cast<Graph&>();
+    std::string weight_key = weight_to_string(weight);
+    if (weight.is_none()) {
+        G_.gen_CSR();
+    } else {
+        G_.gen_CSR(weight_key);
+    }
+    auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
+    std::vector<int> mst_src;
+    std::vector<int> mst_dst;
+    std::vector<double> mst_weight;
+    double kernel_seconds = 0.0;
+    int gpu_r = run_native_gpu_mst(
+        csr_graph,
+        weight,
+        weight_key,
+        mst_src,
+        mst_dst,
+        mst_weight,
+        &kernel_seconds
+    );
+    if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
+        py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
+    }
+
+    py::list edges;
+    const std::vector<node_t>& nodes = csr_graph->nodes;
+    const int limit = std::min({(int)mst_src.size(), (int)mst_dst.size(), (int)mst_weight.size()});
+    for (int i = 0; i < limit; ++i) {
+        int su = mst_src[i];
+        int sv = mst_dst[i];
+        if (su < 0 || sv < 0 || su >= (int)nodes.size() || sv >= (int)nodes.size()) continue;
+        node_t id_u = nodes[su];
+        node_t id_v = nodes[sv];
+        edges.append(py::make_tuple(
+            G_.id_to_node[py::cast(id_u)],
+            G_.id_to_node[py::cast(id_v)],
+            py::float_(mst_weight[i])
+        ));
+    }
+    py::dict out;
+    out["edges"] = edges;
+    out["kernel_seconds"] = py::float_(kernel_seconds);
+    return out;
+#else
+    py::dict out;
+    out["edges"] = py::list();
+    out["kernel_seconds"] = py::float_(0.0);
+    return out;
+#endif
+}
+
+py::object _mst_gpu_native_index_edges(py::object G, py::object weight) {
+#ifdef EASYGRAPH_ENABLE_GPU
+    Graph& G_ = G.cast<Graph&>();
+    std::string weight_key = weight_to_string(weight);
+    if (weight.is_none()) {
+        G_.gen_CSR();
+    } else {
+        G_.gen_CSR(weight_key);
+    }
+    auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
+    std::vector<int> mst_src;
+    std::vector<int> mst_dst;
+    std::vector<double> mst_weight;
+    double kernel_seconds = 0.0;
+    int gpu_r = run_native_gpu_mst(
+        csr_graph,
+        weight,
+        weight_key,
+        mst_src,
+        mst_dst,
+        mst_weight,
+        &kernel_seconds
+    );
+    if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
+        py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
+    }
+
+    py::dict out;
+    py::list index_edges;
+    const int limit = std::min({(int)mst_src.size(), (int)mst_dst.size(), (int)mst_weight.size()});
+    for (int i = 0; i < limit; ++i) {
+        index_edges.append(py::make_tuple(
+            py::int_(mst_src[i]),
+            py::int_(mst_dst[i]),
+            py::float_(mst_weight[i])
+        ));
+    }
+    out["index_edges"] = index_edges;
+    out["kernel_seconds"] = py::float_(kernel_seconds);
+    return out;
+#else
+    py::dict out;
+    out["index_edges"] = py::list();
+    out["kernel_seconds"] = py::float_(0.0);
+    return out;
+#endif
+}
+
+py::object _mst_gpu_native_tree(py::object G, py::object weight) {
+#ifdef EASYGRAPH_ENABLE_GPU
+    Graph& G_ = G.cast<Graph&>();
+    std::string weight_key = weight_to_string(weight);
+    if (weight.is_none()) {
+        G_.gen_CSR();
+    } else {
+        G_.gen_CSR(weight_key);
+    }
+    auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
+    std::vector<int> mst_src;
+    std::vector<int> mst_dst;
+    std::vector<double> mst_weight;
+    double kernel_seconds = 0.0;
+    int gpu_r = run_native_gpu_mst(
+        csr_graph,
+        weight,
+        weight_key,
+        mst_src,
+        mst_dst,
+        mst_weight,
+        &kernel_seconds
+    );
+    if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
+        py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
+    }
+
+    py::object tree = py::module_::import("easygraph").attr("Graph")();
+    py::dict node_dict;
+    py::dict node_index;
+    const int n = csr_graph->contiguous_zero_based
+        ? static_cast<int>(csr_graph->node_count)
+        : static_cast<int>(csr_graph->nodes.size());
+    if (!csr_graph->contiguous_zero_based) {
+        const std::vector<node_t>& nodes = csr_graph->nodes;
+        for (int i = 0; i < n; ++i) {
+            node_t internal_id = nodes[i];
+            py::object node = G_.id_to_node[py::cast(internal_id)];
+            node_dict[node] = py::dict();
+            node_index[node] = py::int_(i);
+        }
+    }
+
+    const int limit = std::min({(int)mst_src.size(), (int)mst_dst.size(), (int)mst_weight.size()});
+    py::array_t<int> src_arr(limit);
+    py::array_t<int> dst_arr(limit);
+    py::array_t<double> weight_arr(limit);
+    int* src_data = src_arr.mutable_data();
+    int* dst_data = dst_arr.mutable_data();
+    double* weight_data = weight_arr.mutable_data();
+    for (int i = 0; i < limit; ++i) {
+        src_data[i] = mst_src[i];
+        dst_data[i] = mst_dst[i];
+        weight_data[i] = mst_weight[i];
+    }
+
+    tree.attr("_node") = node_dict;
+    tree.attr("_adj") = py::dict();
+    tree.attr("_node_index") = node_index;
+    tree.attr("_id") = py::int_(n);
+    py::dict cache;
+    cache["_lazy_edge_arrays"] = py::make_tuple(src_arr, dst_arr, weight_arr, weight);
+    tree.attr("cache") = cache;
+
+    py::dict out;
+    out["tree"] = tree;
+    out["kernel_seconds"] = py::float_(kernel_seconds);
+    return out;
+#else
+    py::dict out;
+    out["tree"] = py::none();
+    out["kernel_seconds"] = py::float_(0.0);
+    return out;
+#endif
 }
 
 struct CompactEdge {

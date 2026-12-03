@@ -1,17 +1,36 @@
 from easygraph.utils import *
 from easygraph.utils.decorators import *
+from easygraph.utils.gpu_runtime import *
 
 
 __all__ = [
+    "BFS",
+    "bfs",
     "Dijkstra",
     "Floyd",
     "Prim",
     "Kruskal",
     "Spfa",
     "single_source_bfs",
+    "multi_source_bfs",
     "single_source_dijkstra",
     "multi_source_dijkstra",
+    "BellmanFord",
+    "single_source_bellman_ford",
+    "multi_source_bellman_ford",
 ]
+
+
+@not_implemented_for("multigraph")
+def BFS(G, node, target=None):
+    """Returns unweighted shortest path lengths from one source node."""
+    return single_source_bfs(G, node, target=target)
+
+
+@not_implemented_for("multigraph")
+def bfs(G, source, target=None):
+    """Alias for :func:`single_source_bfs`."""
+    return single_source_bfs(G, source, target=target)
 
 
 @hybrid("cpp_spfa")
@@ -42,6 +61,12 @@ def Dijkstra(G, node, weight="weight"):
 
     """
     return single_source_dijkstra(G, node, weight=weight)
+
+
+@not_implemented_for("multigraph")
+def BellmanFord(G, node, weight="weight"):
+    """Returns Bellman-Ford shortest path lengths from one source node."""
+    return single_source_bellman_ford(G, node, weight=weight)
 
 
 @not_implemented_for("multigraph")
@@ -191,6 +216,19 @@ def Kruskal(G, weight="weight"):
 
 @not_implemented_for("multigraph")
 def single_source_bfs(G, source, target=None):
+    """Return a source-to-node hop-distance mapping.
+
+    GPU execution may return an immutable dense-backed mapping. Use
+    ``dict(result)`` when an independently mutable dictionary is required.
+    """
+    gpu_result = _path_gpu_runtime_dispatch(
+        "single_source_bfs",
+        G,
+        source=source,
+        target=target,
+    )
+    if gpu_result is not None:
+        return gpu_result
     nextlevel = {source: 0}
     return dict(_single_source_bfs(G.adj, nextlevel, target=target))
 
@@ -215,7 +253,38 @@ def _single_source_bfs(adj, firstlevel, target=None):
 
 
 @not_implemented_for("multigraph")
+def multi_source_bfs(G, sources, target=None):
+    """Return a source-to-distance-mapping result.
+
+    GPU execution may return immutable dense-backed mappings.
+    """
+    gpu_result = _path_gpu_runtime_dispatch(
+        "multi_source_bfs",
+        G,
+        sources=sources,
+        target=target,
+    )
+    if gpu_result is not None:
+        return gpu_result
+    return {source: single_source_bfs(G, source, target=target) for source in sources}
+
+
+@not_implemented_for("multigraph")
 def single_source_dijkstra(G, source, weight="weight", target=None):
+    """Return weighted distances from ``source`` as a node-value mapping.
+
+    GPU execution may return an immutable dense-backed mapping. Use
+    ``dict(result)`` when an independently mutable dictionary is required.
+    """
+    gpu_result = _path_gpu_runtime_dispatch(
+        "single_source_dijkstra",
+        G,
+        source=source,
+        weight=weight,
+        target=target,
+    )
+    if gpu_result is not None:
+        return gpu_result
     from heapq import heappop
     from heapq import heappush
 
@@ -254,6 +323,118 @@ def single_source_dijkstra(G, source, weight="weight", target=None):
 @not_implemented_for("multigraph")
 @hybrid("cpp_dijkstra_multisource")
 def multi_source_dijkstra(G, sources, weight="weight", target=None):
+    """Return a source-to-distance-mapping result.
+
+    GPU execution may return immutable dense-backed mappings.
+    """
+    gpu_result = _multi_source_dijkstra_gpu_runtime_dispatch(
+        G,
+        sources=sources,
+        weight=weight,
+        target=target,
+    )
+    if gpu_result is not None:
+        return gpu_result
     return {
         source: single_source_dijkstra(G, source, weight, target) for source in sources
     }
+
+
+@not_implemented_for("multigraph")
+def single_source_bellman_ford(G, source, weight="weight", target=None):
+    """Return Bellman--Ford distances as a node-value mapping.
+
+    GPU execution may return an immutable dense-backed mapping.
+    """
+    gpu_result = _path_gpu_runtime_dispatch(
+        "single_source_bellman_ford",
+        G,
+        source=source,
+        weight=weight,
+        target=target,
+    )
+    if gpu_result is not None:
+        return gpu_result
+    return _single_source_bellman_ford_cpu(G, source, weight=weight, target=target)
+
+
+@not_implemented_for("multigraph")
+def multi_source_bellman_ford(G, sources, weight="weight", target=None):
+    """Return a source-to-Bellman--Ford-distance-mapping result.
+
+    GPU execution may return immutable dense-backed mappings.
+    """
+    gpu_result = _path_gpu_runtime_dispatch(
+        "multi_source_bellman_ford",
+        G,
+        sources=sources,
+        weight=weight,
+        target=target,
+    )
+    if gpu_result is not None:
+        return gpu_result
+    return {
+        source: _single_source_bellman_ford_cpu(G, source, weight=weight, target=target)
+        for source in sources
+    }
+
+
+def _single_source_bellman_ford_cpu(G, source, weight="weight", target=None):
+    adj = G.adj
+    if source not in adj:
+        raise EasyGraphError("source node should exist in the graph")
+    nodes = list(G)
+    dist = {source: 0.0}
+    for _ in range(max(0, len(nodes) - 1)):
+        changed = False
+        for u in nodes:
+            du = dist.get(u)
+            if du is None:
+                continue
+            for v in adj[u]:
+                data = adj[u][v]
+                cost = 1 if weight is None else data.get(weight, 1)
+                nd = du + cost
+                if nd < dist.get(v, float("inf")):
+                    dist[v] = nd
+                    changed = True
+        if not changed:
+            break
+
+    for u in nodes:
+        du = dist.get(u)
+        if du is None:
+            continue
+        for v in adj[u]:
+            data = adj[u][v]
+            cost = 1 if weight is None else data.get(weight, 1)
+            if du + cost < dist.get(v, float("inf")):
+                raise EasyGraphError("Negative weight cycle detected")
+    if target is not None and target in dist:
+        return {target: dist[target]}
+    return dist
+
+
+def _multi_source_dijkstra_gpu_runtime_dispatch(G, sources, weight="weight", target=None):
+    return _path_gpu_runtime_dispatch(
+        "multi_source_dijkstra",
+        G,
+        sources=sources,
+        weight=weight,
+        target=target,
+    )
+
+
+def _path_gpu_runtime_dispatch(name, G, **kwargs):
+    if not gpu_runtime_enabled():
+        return None
+    try:
+        from easygraph.utils import gpu_eggpu_backend as eggpu_backend
+
+        if not eggpu_backend.eggpu_backend_enabled():
+            return None
+        return getattr(eggpu_backend, name)(G, **kwargs)
+    except Exception:
+        if gpu_strict_errors() or getattr(G, "_eggpu_bulk_csr", False):
+            raise
+        return None

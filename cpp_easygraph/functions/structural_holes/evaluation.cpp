@@ -6,6 +6,8 @@
 #include <cmath>
 #include <algorithm>
 #include <string>
+#include <chrono>
+#include <stdexcept>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -17,6 +19,10 @@
 #include "../../classes/graph.h"
 #include "../../classes/directed_graph.h"
 #include "../../common/utils.h"
+
+#ifdef EASYGRAPH_ENABLE_GPU
+static void ensure_reverse_csr(const std::shared_ptr<CSRGraph>& csr_graph);
+#endif
 
 struct pair_hash {
     template <class T1, class T2>
@@ -34,8 +40,102 @@ enum norm_t {
     max
 };
 
+weight_t mutual_weight(Graph& G, node_t u, node_t v, std::string weight) {
+    weight_t a_uv = 0, a_vu = 0;
+    if (G.adj.count(u) && G.adj[u].count(v)) {
+        edge_attr_dict_factory& guv = G.adj[u][v];
+        a_uv = guv.count(weight) ? guv[weight] : 1;
+    }
+    if (G.adj.count(v) && G.adj[v].count(u)) {
+        edge_attr_dict_factory& gvu = G.adj[v][u];
+        a_vu = gvu.count(weight) ? gvu[weight] : 1;
+    }
+    return a_uv + a_vu;
+}
+
+weight_t directed_mutual_weight(DiGraph& G, node_t u, node_t v, std::string weight) {
+    weight_t a_uv = 0, a_vu = 0;
+    if (G.adj.count(u) && G.adj[u].count(v)) {
+        edge_attr_dict_factory& guv = G.adj[u][v];
+        a_uv = guv.count(weight) ? guv[weight] : 1;
+    }
+    if (G.adj.count(v) && G.adj[v].count(u)) {
+        edge_attr_dict_factory& gvu = G.adj[v][u];
+        a_vu = gvu.count(weight) ? gvu[weight] : 1;
+    }
+    return a_uv + a_vu;
+}
+
+weight_t normalized_mutual_weight(Graph& G, node_t u, node_t v, std::string weight, norm_t norm, rec_type& nmw_rec) {
+    std::pair<node_t, node_t> edge = std::make_pair(u, v);
+    if (nmw_rec.count(edge)) return nmw_rec[edge];
+
+    weight_t scale = 0;
+    for (auto& w : G.adj[u]) {
+        weight_t temp_weight = mutual_weight(G, u, w.first, weight);
+        scale = (norm == sum) ? (scale + temp_weight) : std::max(scale, temp_weight);
+    }
+    weight_t nmw = scale ? (mutual_weight(G, u, v, weight) / scale) : 0;
+    nmw_rec[edge] = nmw;
+    return nmw;
+}
+
+weight_t directed_normalized_mutual_weight(DiGraph& G, node_t u, node_t v, std::string weight, norm_t norm, rec_type& nmw_rec) {
+    std::pair<node_t, node_t> edge = std::make_pair(u, v);
+    if (nmw_rec.count(edge)) return nmw_rec[edge];
+
+    weight_t scale = 0;
+    for (auto& w : G.adj[u]) {
+        weight_t temp_weight = directed_mutual_weight(G, u, w.first, weight);
+        scale = (norm == sum) ? (scale + temp_weight) : std::max(scale, temp_weight);
+    }
+    for (auto& w : G.pred[u]) {
+        weight_t temp_weight = directed_mutual_weight(G, u, w.first, weight);
+        scale = (norm == sum) ? (scale + temp_weight) : std::max(scale, temp_weight);
+    }
+    weight_t nmw = scale ? (directed_mutual_weight(G, u, v, weight) / scale) : 0;
+    nmw_rec[edge] = nmw;
+    return nmw;
+}
+
+weight_t local_constraint(Graph& G, node_t u, node_t v, std::string weight, rec_type& local_constraint_rec, rec_type& sum_nmw_rec) {
+    std::pair<node_t, node_t> edge = std::make_pair(u, v);
+    if (local_constraint_rec.count(edge)) return local_constraint_rec[edge];
+
+    weight_t direct = normalized_mutual_weight(G, u, v, weight, sum, sum_nmw_rec);
+    weight_t indirect = 0;
+    for (auto& w : G.adj[u]) {
+        if (w.first == v) continue;
+        indirect += normalized_mutual_weight(G, u, w.first, weight, sum, sum_nmw_rec) *
+                    normalized_mutual_weight(G, w.first, v, weight, sum, sum_nmw_rec);
+    }
+    weight_t result = pow((direct + indirect), 2);
+    local_constraint_rec[edge] = result;
+    return result;
+}
+
+weight_t directed_local_constraint(DiGraph& G, node_t u, node_t v, std::string weight, rec_type& local_constraint_rec, rec_type& sum_nmw_rec) {
+    std::pair<node_t, node_t> edge = std::make_pair(u, v);
+    if (local_constraint_rec.count(edge)) return local_constraint_rec[edge];
+
+    weight_t direct = directed_normalized_mutual_weight(G, u, v, weight, sum, sum_nmw_rec);
+    weight_t indirect = 0;
+    std::unordered_set<node_t> neighbors;
+    for (const auto& n : G.adj[v]) neighbors.insert(n.first);
+    for (const auto& n : G.pred[v]) neighbors.insert(n.first);
+
+    for (const auto& n : neighbors) {
+        if (n == v) continue;
+        indirect += directed_normalized_mutual_weight(G, u, n, weight, sum, sum_nmw_rec) *
+                    directed_normalized_mutual_weight(G, n, v, weight, sum, sum_nmw_rec);
+    }
+    weight_t result = pow((direct + indirect), 2);
+    local_constraint_rec[edge] = result;
+    return result;
+}
+
 void preprocess_graph_for_constraint(
-    Graph& G, 
+    Graph& G,
     std::string weight_key,
     std::unordered_map<node_t, std::unordered_map<node_t, double>>& weighted_adj,
     std::unordered_map<node_t, double>& strength
@@ -64,7 +164,7 @@ py::object invoke_cpp_constraint(py::object G, py::object nodes, py::object weig
     }
     py::list nodes_list = py::list(nodes);
     int nodes_list_len = py::len(nodes_list);
-    
+
     Graph& G_ref = G.cast<Graph&>();
     std::vector<node_t> node_ids(nodes_list_len);
     for (int i = 0; i < nodes_list_len; i++) {
@@ -82,7 +182,7 @@ py::object invoke_cpp_constraint(py::object G, py::object nodes, py::object weig
         #pragma omp parallel for schedule(dynamic)
         for (int i = 0; i < nodes_list_len; i++) {
             node_t u = node_ids[i];
-            
+
             auto str_it = strength.find(u);
             if (str_it == strength.end() || str_it->second == 0.0) {
                 constraint_results[i] = Py_NAN;
@@ -102,7 +202,7 @@ py::object invoke_cpp_constraint(py::object G, py::object nodes, py::object weig
                 node_t j = neighbor.first;
                 double w_uj = neighbor.second;
                 double p_uj = w_uj / u_strength;
-                
+
                 contrib[j] += p_uj;
             }
 
@@ -151,6 +251,7 @@ static py::object invoke_gpu_constraint(py::object G, py::object nodes, py::obje
         G_.gen_CSR(weight_to_string(weight));
     }
     auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
     auto coo_graph = G_.transfer_csr_to_coo(csr_graph);
     std::vector<int>& V = csr_graph->V;
     std::vector<int>& E = csr_graph->E;
@@ -176,7 +277,12 @@ static py::object invoke_gpu_constraint(py::object G, py::object nodes, py::obje
         std::fill(node_mask.begin(), node_mask.end(), 1);
     }
 
-    int gpu_r = gpu_easygraph::constraint(V, E, row, col, num_nodes, *W_p, is_directed, node_mask, constraint_results);
+    if (is_directed) ensure_reverse_csr(csr_graph);
+    const std::vector<int>& in_V = is_directed ? csr_graph->reverse_V : V;
+    const std::vector<int>& in_E = is_directed ? csr_graph->reverse_E : E;
+    int gpu_r = gpu_easygraph::constraint(
+        V, E, in_V, in_E, row, col, num_nodes, *W_p, is_directed,
+        node_mask, constraint_results);
     if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
         py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
     }
@@ -234,7 +340,7 @@ inline weight_t compute_directed_mutual_weight(const DiGraph& G, node_t u, node_
 }
 
 std::vector<double> compute_redundancy_core(py::object G_obj, const std::vector<node_t>& target_nodes, const std::string& weight_key, bool is_directed) {
-    
+
     // Cast to C++ objects once to avoid Python API overhead
     const Graph* G_ptr = nullptr;
     const DiGraph* DiG_ptr = nullptr;
@@ -263,7 +369,7 @@ std::vector<double> compute_redundancy_core(py::object G_obj, const std::vector<
     // Deduplicate nodes
     std::sort(all_nodes_vec.begin(), all_nodes_vec.end());
     all_nodes_vec.erase(std::unique(all_nodes_vec.begin(), all_nodes_vec.end()), all_nodes_vec.end());
-    
+
     // Ensure vector size covers target nodes
     if (!target_nodes.empty()) {
         node_t max_target = *std::max_element(target_nodes.begin(), target_nodes.end());
@@ -315,7 +421,7 @@ std::vector<double> compute_redundancy_core(py::object G_obj, const std::vector<
         #pragma omp parallel for schedule(dynamic)
         for (int i = 0; i < (int)target_nodes.size(); i++) {
             node_t v_id = target_nodes[i];
-            
+
             if (G_ptr->adj.find(v_id) == G_ptr->adj.end() || G_ptr->adj.at(v_id).empty()) {
                 results[i] = NAN;
                 continue;
@@ -355,9 +461,9 @@ std::vector<double> compute_redundancy_core(py::object G_obj, const std::vector<
         for (int i = 0; i < target_nodes.size(); i++) {
             node_t v_id = target_nodes[i];
 
-            bool has_neighbors = (DiG_ptr->adj.count(v_id) && !DiG_ptr->adj.at(v_id).empty()) || 
+            bool has_neighbors = (DiG_ptr->adj.count(v_id) && !DiG_ptr->adj.at(v_id).empty()) ||
                                  (DiG_ptr->pred.count(v_id) && !DiG_ptr->pred.at(v_id).empty());
-            
+
             if (!has_neighbors) {
                 results[i] = NAN;
                 continue;
@@ -387,7 +493,7 @@ std::vector<double> compute_redundancy_core(py::object G_obj, const std::vector<
                     for (const auto& w_id : common_candidates) {
                         if (u_id == w_id) continue;
                         weight_t mw_uw = compute_directed_mutual_weight(*DiG_ptr, u_id, w_id, weight_key);
-                        if (mw_uw == 0) continue; 
+                        if (mw_uw == 0) continue;
                         weight_t mw_vw = compute_directed_mutual_weight(*DiG_ptr, v_id, w_id, weight_key);
 
                         double p_iq = (scale_v_sum > 0) ? (mw_vw / scale_v_sum) : 0;
@@ -408,7 +514,7 @@ std::vector<double> compute_redundancy_core(py::object G_obj, const std::vector<
                     for (const auto& w_id : common_candidates) {
                         if (u_id == w_id) continue;
                         weight_t mw_uw = compute_directed_mutual_weight(*DiG_ptr, u_id, w_id, weight_key);
-                        if (mw_uw == 0) continue; 
+                        if (mw_uw == 0) continue;
                         weight_t mw_vw = compute_directed_mutual_weight(*DiG_ptr, v_id, w_id, weight_key);
 
                         double p_iq = (scale_v_sum > 0) ? (mw_vw / scale_v_sum) : 0;
@@ -428,14 +534,14 @@ std::vector<double> compute_redundancy_core(py::object G_obj, const std::vector<
 py::object invoke_cpp_effective_size(py::object G, py::object nodes, py::object weight) {
     std::string weight_key = weight.is_none() ? "" : weight.cast<std::string>();
     bool is_directed = G.attr("is_directed")().cast<bool>();
-    
+
     if (nodes.is_none()) nodes = G.attr("nodes");
     py::list nodes_list = py::list(nodes);
     int len = py::len(nodes_list);
     std::vector<node_t> target_ids(len);
 
     if (py::hasattr(G, "node_to_id")) {
-        py::object node_to_id = G.attr("node_to_id"); 
+        py::object node_to_id = G.attr("node_to_id");
         for (int i = 0; i < len; i++) {
             target_ids[i] = node_to_id[nodes_list[i]].cast<node_t>();
         }
@@ -446,7 +552,7 @@ py::object invoke_cpp_effective_size(py::object G, py::object nodes, py::object 
     }
 
     std::vector<double> results = compute_redundancy_core(G, target_ids, weight_key, is_directed);
-    
+
     py::array::ShapeContainer ret_shape{ (long)results.size() };
     return py::array_t<double>(ret_shape, results.data());
 }
@@ -461,6 +567,7 @@ static py::object invoke_gpu_effective_size(py::object G, py::object nodes, py::
         G_.gen_CSR(weight_to_string(weight));
     }
     auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
     auto coo_graph = G_.transfer_csr_to_coo(csr_graph);
 
     std::vector<int>& V = csr_graph->V;
@@ -489,7 +596,12 @@ static py::object invoke_gpu_effective_size(py::object G, py::object nodes, py::
         std::fill(node_mask.begin(), node_mask.end(), 1);
     }
 
-    int gpu_r = gpu_easygraph::effective_size(V, E, row, col, num_nodes, *W_p, is_directed, node_mask, effective_size_results);
+    if (is_directed) ensure_reverse_csr(csr_graph);
+    const std::vector<int>& in_V = is_directed ? csr_graph->reverse_V : V;
+    const std::vector<int>& in_E = is_directed ? csr_graph->reverse_E : E;
+    int gpu_r = gpu_easygraph::effective_size(
+        V, E, in_V, in_E, row, col, num_nodes, *W_p, is_directed,
+        node_mask, effective_size_results);
 
     if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
         py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
@@ -520,6 +632,7 @@ static py::object invoke_gpu_efficiency(py::object G, py::object nodes, py::obje
         G_.gen_CSR(weight_to_string(weight));
     }
     auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
     auto coo_graph = G_.transfer_csr_to_coo(csr_graph);
 
     std::vector<int>& V = csr_graph->V;
@@ -548,7 +661,12 @@ static py::object invoke_gpu_efficiency(py::object G, py::object nodes, py::obje
         std::fill(node_mask.begin(), node_mask.end(), 1);
     }
 
-    int gpu_r = gpu_easygraph::effective_size(V, E, row, col, num_nodes, *W_p, is_directed, node_mask, effective_size_results);
+    if (is_directed) ensure_reverse_csr(csr_graph);
+    const std::vector<int>& in_V = is_directed ? csr_graph->reverse_V : V;
+    const std::vector<int>& in_E = is_directed ? csr_graph->reverse_E : E;
+    int gpu_r = gpu_easygraph::effective_size(
+        V, E, in_V, in_E, row, col, num_nodes, *W_p, is_directed,
+        node_mask, effective_size_results);
 
     if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
         py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
@@ -571,19 +689,19 @@ static py::object invoke_gpu_efficiency(py::object G, py::object nodes, py::obje
 
     py::dict efficiency_dict;
     for (auto item : effective_size_dict) {
-        int node = py::reinterpret_borrow<py::int_>(item.first).cast<int>();
-        double eff_size = py::reinterpret_borrow<py::float_>(item.second).cast<double>();
+        py::object node = py::reinterpret_borrow<py::object>(item.first);
+        double eff_size = py::reinterpret_borrow<py::object>(item.second).cast<double>();
 
-        if (!degree.contains(py::cast(node))) {
+        if (!degree.contains(node)) {
             continue;
         }
 
-        double node_degree = py::reinterpret_borrow<py::float_>(degree[py::cast(node)]).cast<double>();
+        double node_degree = py::reinterpret_borrow<py::object>(degree[node]).cast<double>();
         if (node_degree == 0.0) {
-            efficiency_dict[py::cast(node)] = py::cast(Py_NAN);
+            efficiency_dict[node] = py::cast(Py_NAN);
         } else {
             double efficiency_value = eff_size / node_degree;
-            efficiency_dict[py::cast(node)] = py::cast(efficiency_value);
+            efficiency_dict[node] = py::cast(efficiency_value);
         }
     }
 
@@ -595,7 +713,7 @@ static py::object invoke_gpu_efficiency(py::object G, py::object nodes, py::obje
 py::object invoke_cpp_efficiency(py::object G, py::object nodes, py::object weight, py::object n_workers) {
     std::string weight_key = weight.is_none() ? "" : weight.cast<std::string>();
     bool is_directed = G.attr("is_directed")().cast<bool>();
-    
+
     // Parsing Nodes
     if (nodes.is_none()) nodes = G.attr("nodes");
     py::list nodes_list = py::list(nodes);
@@ -603,7 +721,7 @@ py::object invoke_cpp_efficiency(py::object G, py::object nodes, py::object weig
     std::vector<node_t> target_ids(len);
 
     if (py::hasattr(G, "node_to_id")) {
-        py::object node_to_id = G.attr("node_to_id"); 
+        py::object node_to_id = G.attr("node_to_id");
         for (int i = 0; i < len; i++) {
             target_ids[i] = node_to_id[nodes_list[i]].cast<node_t>();
         }
@@ -627,7 +745,7 @@ py::object invoke_cpp_efficiency(py::object G, py::object nodes, py::object weig
     #pragma omp parallel for schedule(static)
     for (int i = 0; i < len; ++i) {
         double es = eff_sizes[i];
-        
+
         // Propagate NAN from core
         if (std::isnan(es)) {
             efficiency_results[i] = NAN;
@@ -647,7 +765,7 @@ py::object invoke_cpp_efficiency(py::object G, py::object nodes, py::object weig
         if (degree > 0) {
             efficiency_results[i] = es / degree;
         } else {
-            efficiency_results[i] = NAN; 
+            efficiency_results[i] = NAN;
         }
     }
 
@@ -663,110 +781,180 @@ py::object efficiency(py::object G, py::object nodes, py::object weight, py::obj
 #endif
 }
 
-py::object invoke_cpp_hierarchy(py::object G, py::object nodes, py::object weight, py::object n_workers) {
-    std::string weight_key = weight_to_string(weight);
+void hierarchy_parallel(Graph* G, std::vector<node_t>* nodes, std::string weight, std::unordered_map<node_t, weight_t>* ret) {
+    rec_type local_constraint_rec, sum_nmw_rec;
+    for (node_t v : *nodes) {
+        int n = G->adj[v].size(); // len(G.ego_subgraph(v)) - 1
+        weight_t C = 0;
+        std::unordered_map<node_t, weight_t> c;
+        for (const auto& w_pair : G->adj[v]) {
+            node_t w = w_pair.first;
+            C += local_constraint(*G, v, w, weight, local_constraint_rec, sum_nmw_rec);
+            c[w] = local_constraint(*G, v, w, weight, local_constraint_rec, sum_nmw_rec);
+        }
+        if (n > 1) {
+            weight_t sum = 0;
+            for (const auto& w_pair : G->adj[v]) {
+                node_t w = w_pair.first;
+                sum += c[w] / C * n * log(c[w] / C * n) / (n * log(n));
+            }
+            (*ret)[v] = sum;
+        }
+        else {
+            (*ret)[v] = 0;
+        }
+    }
+}
 
+inline std::vector<std::vector<node_t> > split_len(const std::vector<node_t>& nodes, int step) {
+    std::vector<std::vector<node_t> > ret;
+    for (int i = 0; i < nodes.size();i += step) {
+        ret.emplace_back(nodes.begin() + i, (i + step > nodes.size()) ? nodes.end() : nodes.begin() + i + step);
+    }
+    if (ret.back().size() * 3 < step) {
+        ret[ret.size() - 2].insert(ret[ret.size() - 2].end(), ret.back().begin(), ret.back().end());
+        ret.pop_back();
+    }
+    return ret;
+}
+
+inline std::vector<std::vector<node_t> > split(const std::vector<node_t>& nodes, int n) {
+    std::vector<std::vector<node_t> > ret;
+    int length = nodes.size();
+    int step = length / n + 1;
+    for (int i = 0;i < length;i += step) {
+        ret.emplace_back(nodes.begin() + i, i + step > length ? nodes.end() : nodes.begin() + i + step);
+    }
+    return ret;
+}
+
+py::object invoke_cpp_hierarchy(py::object G, py::object nodes, py::object weight, py::object n_workers) {
+    rec_type local_constraint_rec, sum_nmw_rec;
+    std::string weight_key = weight_to_string(weight);
     if (nodes.is_none()) {
         nodes = G.attr("nodes");
     }
     py::list nodes_list = py::list(nodes);
     int nodes_list_len = py::len(nodes_list);
-    
-    Graph& G_ref = G.cast<Graph&>();
-    std::vector<node_t> node_ids(nodes_list_len);
-    for (int i = 0; i < nodes_list_len; i++) {
-        node_ids[i] = G_ref.node_to_id[nodes_list[i]].cast<node_t>();
-    }
+    py::dict hierarchy = py::dict();
 
-    std::unordered_map<node_t, std::unordered_map<node_t, double>> weighted_adj;
-    std::unordered_map<node_t, double> strength;
-    preprocess_graph_for_constraint(G_ref, weight_key, weighted_adj, strength);
-
-    std::vector<double> hierarchy_results(nodes_list_len, 0.0);
-
-    // Release GIL for parallel computation
-    {
-        py::gil_scoped_release release;
-        
-        #pragma omp parallel for schedule(dynamic)
+    if(G.attr("is_directed")().cast<bool>()){
+        DiGraph& G_ = G.cast<DiGraph&>();
         for (int i = 0; i < nodes_list_len; i++) {
-            node_t u = node_ids[i];
-            
-            // Validate node strength
-            auto str_it = strength.find(u);
-            if (str_it == strength.end() || str_it->second == 0.0) continue;
-            double u_strength = str_it->second;
+            py::object v = nodes_list[i];
+            weight_t C = 0;
+            std::map<node_t, weight_t> c;
 
-            auto& neighbors_u = weighted_adj[u];
-            int N = neighbors_u.size();
-            if (N <= 1) continue; 
+            py::list successors_of_v = py::list(G.attr("successors")(v));
+            py::list predecessors_of_v = py::list(G.attr("predecessors")(v));
 
-            // Calculate dyadic constraint components
-            std::unordered_map<node_t, double> contrib; 
-
-            // Direct 
-            for (auto& neighbor : neighbors_u) {
-                node_t j = neighbor.first;
-                double p_uj = neighbor.second / u_strength;
-                contrib[j] += p_uj;
+            std::set<node_t> neighbors_of_v;
+            for (const auto& w : successors_of_v) {
+                neighbors_of_v.insert(G_.node_to_id[w].cast<node_t>());
+            }
+            for (const auto& w : predecessors_of_v) {
+                neighbors_of_v.insert(G_.node_to_id[w].cast<node_t>());
             }
 
-            // Indirect
-            for (auto& neighbor_j : neighbors_u) {
-                node_t q = neighbor_j.first; 
-                double p_uq = neighbor_j.second / u_strength;
+            for (const auto& w_id : neighbors_of_v) {
+                node_t v_id = G_.node_to_id[v].cast<node_t>();
 
-                auto q_it = weighted_adj.find(q);
-                if (q_it != weighted_adj.end()) {
-                    double q_strength = strength[q];
-                    for (auto& neighbor_k : q_it->second) {
-                        node_t j = neighbor_k.first;
-                        if (j == u) continue;
+                C += directed_local_constraint(G_, v_id, w_id, weight_key, local_constraint_rec, sum_nmw_rec);
+                c[w_id] = directed_local_constraint(G_, v_id, w_id, weight_key, local_constraint_rec, sum_nmw_rec);
+            }
+            int n = neighbors_of_v.size();
 
-                        // Check if closed triad exists
-                        if (weighted_adj[u].count(j)) {
-                            double p_qj = neighbor_k.second / q_strength;
-                            contrib[j] += p_uq * p_qj;
-                        }
+            if (n > 1) {
+                weight_t hierarchy_sum = 0;
+                for (const auto& w_id : neighbors_of_v) {
+                    hierarchy_sum += c[w_id] / C * n * log(c[w_id] / C * n) / (n * log(n));
+                }
+                hierarchy[v] = hierarchy_sum;
+            }
+
+            if (!hierarchy.contains(v)) {
+                hierarchy[v] = 0;
+            }
+        }
+
+    }else{
+        Graph& G_ = G.cast<Graph&>();
+        if (!n_workers.is_none()) {
+            std::vector<node_t> node_ids;
+            int n_workers_num = n_workers.cast<unsigned>();
+            for (int i = 0;i < py::len(nodes_list);i++) {
+                py::object node = nodes_list[i];
+                node_ids.push_back(G_.node_to_id[node].cast<node_t>());
+            }
+            std::shuffle(node_ids.begin(), node_ids.end(), std::random_device());
+            std::vector<std::vector<node_t> > split_nodes;
+            if (node_ids.size() > n_workers_num * 30000) {
+                split_nodes = split_len(node_ids, 30000);
+            }
+            else {
+                split_nodes = split(node_ids, n_workers_num);
+            }
+            while (split_nodes.size() < n_workers_num) {
+                split_nodes.push_back(std::vector<node_t>());
+            }
+            std::vector<std::unordered_map<node_t, weight_t> > rets(n_workers_num);
+            Py_BEGIN_ALLOW_THREADS
+
+                std::vector<std::thread> threads;
+                for (int i = 0;i < n_workers_num; i++) {
+                    threads.push_back(std::thread(hierarchy_parallel, &G_, &split_nodes[i], weight_key, &rets[i]));
+                }
+                for (int i = 0;i < n_workers_num;i++) {
+                    threads[i].join();
+                }
+
+            Py_END_ALLOW_THREADS
+
+            for (int i = 1;i < rets.size();i++) {
+                rets[0].insert(rets[i].begin(), rets[i].end());
+            }
+            for (const auto& hierarchy_pair : rets[0]) {
+                py::object node = G_.id_to_node[py::cast(hierarchy_pair.first)];
+                hierarchy[node] = hierarchy_pair.second;
+            }
+        }
+        else {
+            for (int i = 0; i < nodes_list_len; i++) {
+                py::object v = nodes_list[i];
+                py::object E = G.attr("ego_subgraph")(v);
+
+                int n = py::len(E) - 1;
+
+                weight_t C = 0;
+                std::map<node_t, weight_t> c;
+                py::list neighbors_of_v = py::list(G.attr("neighbors")(v));
+                int neighbors_of_v_len = py::len(neighbors_of_v);
+                for (int j = 0; j < neighbors_of_v_len; j++) {
+                    py::object w = neighbors_of_v[j];
+                    node_t v_id = G_.node_to_id[v].cast<node_t>();
+                    node_t w_id = G_.node_to_id[w].cast<node_t>();
+                    C += local_constraint(G_, v_id, w_id, weight_key, local_constraint_rec, sum_nmw_rec);
+                    c[w_id] = local_constraint(G_, v_id, w_id, weight_key, local_constraint_rec, sum_nmw_rec);
+                }
+                if (n > 1) {
+                    weight_t hierarchy_sum = 0;
+                    int neighbors_of_v_len = py::len(neighbors_of_v);
+                    for (int k = 0; k < neighbors_of_v_len; k++) {
+                        py::object w = neighbors_of_v[k];
+                        node_t w_id = G_.node_to_id[w].cast<node_t>();
+                        hierarchy_sum += c[w_id] / C * n * log(c[w_id] / C * n) / (n * log(n));
                     }
+                    hierarchy[v] = hierarchy_sum;
                 }
-            }
-
-            // Compute Hierarchy score
-            double C_total = 0.0;
-            std::unordered_map<node_t, double> C_j; 
-
-            for (auto& neighbor : neighbors_u) {
-                node_t j = neighbor.first;
-                if (contrib.count(j)) {
-                    double val = std::pow(contrib[j], 2); 
-                    C_j[j] = val;
-                    C_total += val;
+                if (!hierarchy.contains(v)) {
+                    hierarchy[v] = 0;
                 }
-            }
-
-            if (C_total > 0) {
-                double hierarchy_sum = 0.0;
-                double denominator = N * std::log(N);
-
-                for (auto& item : C_j) {
-                    double c_val = item.second;
-                    if (c_val > 0) {
-                        double p_i = c_val / C_total;
-                        double term = p_i * N;
-                        if (term > 0) {
-                            hierarchy_sum += term * std::log(term);
-                        }
-                    }
-                }
-                hierarchy_results[i] = hierarchy_sum / denominator;
             }
         }
     }
 
-    py::array::ShapeContainer ret_shape{nodes_list_len};
-    py::array_t<double> ret(ret_shape, hierarchy_results.data());
-    return ret;
+
+    return hierarchy;
 }
 
 #ifdef EASYGRAPH_ENABLE_GPU
@@ -778,6 +966,7 @@ static py::object invoke_gpu_hierarchy(py::object G, py::object nodes, py::objec
         G_.gen_CSR(weight_to_string(weight));
     }
     auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
     auto coo_graph = G_.transfer_csr_to_coo(csr_graph);
     std::vector<int>& V = csr_graph->V;
     std::vector<int>& E = csr_graph->E;
@@ -802,7 +991,12 @@ static py::object invoke_gpu_hierarchy(py::object G, py::object nodes, py::objec
         std::fill(node_mask.begin(), node_mask.end(), 1);
     }
 
-    int gpu_r = gpu_easygraph::hierarchy(V, E, row, col, num_nodes, *W_p, is_directed, node_mask, hierarchy_results);
+    if (is_directed) ensure_reverse_csr(csr_graph);
+    const std::vector<int>& in_V = is_directed ? csr_graph->reverse_V : V;
+    const std::vector<int>& in_E = is_directed ? csr_graph->reverse_E : E;
+    int gpu_r = gpu_easygraph::hierarchy(
+        V, E, in_V, in_E, row, col, num_nodes, *W_p, is_directed,
+        node_mask, hierarchy_results);
     if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
         py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
     }
@@ -815,6 +1009,216 @@ static py::object invoke_gpu_hierarchy(py::object G, py::object nodes, py::objec
         hierarchy_dict[node_name] = py::cast(hierarchy_results[idx]);
     }
     return hierarchy_dict;
+}
+
+using gpu_structural_fn = int (*)(
+    const std::vector<int>&,
+    const std::vector<int>&,
+    const std::vector<int>&,
+    const std::vector<int>&,
+    const std::vector<int>&,
+    const std::vector<int>&,
+    int,
+    const std::vector<double>&,
+    bool,
+    std::vector<int>&,
+    std::vector<double>&,
+    double*
+);
+
+static void ensure_reverse_csr(const std::shared_ptr<CSRGraph>& csr_graph) {
+    std::lock_guard<std::mutex> guard(csr_graph->reverse_mutex);
+    if (csr_graph->reverse_ready) return;
+
+    const int num_nodes = csr_graph->contiguous_zero_based
+        ? static_cast<int>(csr_graph->node_count)
+        : static_cast<int>(csr_graph->node2idx.size());
+    const std::vector<int>& V = csr_graph->V;
+    const std::vector<int>& E = csr_graph->E;
+    std::vector<int>& reverse_V = csr_graph->reverse_V;
+    std::vector<int>& reverse_E = csr_graph->reverse_E;
+    reverse_V.assign(static_cast<std::size_t>(num_nodes) + 1, 0);
+    reverse_E.assign(E.size(), 0);
+
+    for (int target : E) {
+        if (target < 0 || target >= num_nodes) {
+            throw std::runtime_error("CSR target is outside the node-id domain");
+        }
+        ++reverse_V[static_cast<std::size_t>(target) + 1];
+    }
+    for (int node = 0; node < num_nodes; ++node) {
+        reverse_V[static_cast<std::size_t>(node) + 1] +=
+            reverse_V[static_cast<std::size_t>(node)];
+    }
+    std::vector<int> cursor = reverse_V;
+    for (int source = 0; source < num_nodes; ++source) {
+        for (int edge = V[source]; edge < V[source + 1]; ++edge) {
+            const int target = E[edge];
+            reverse_E[cursor[target]++] = source;
+        }
+    }
+    csr_graph->reverse_ready = true;
+}
+
+static py::dict invoke_gpu_structural_dense(
+    py::object G,
+    py::object nodes,
+    py::object weight,
+    gpu_structural_fn fn
+) {
+    Graph& G_ = G.cast<Graph&>();
+    if (weight.is_none()) {
+        G_.gen_CSR();
+    } else {
+        G_.gen_CSR(weight_to_string(weight));
+    }
+
+    auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
+    std::vector<int>& V = csr_graph->V;
+    std::vector<int>& E = csr_graph->E;
+    std::vector<int> empty_int;
+    std::vector<double> empty_weight;
+    const std::vector<int>* row = &empty_int;
+    const std::vector<int>* col = &empty_int;
+    const std::vector<double>* W_p = &empty_weight;
+    if (!weight.is_none()) {
+        auto coo_graph = (
+            csr_graph->contiguous_zero_based &&
+            G_.coo_graph != nullptr &&
+            G_.coo_graph->row.size() == csr_graph->E.size()
+        ) ? G_.coo_graph : G_.transfer_csr_to_coo(csr_graph);
+        if (csr_graph->contiguous_zero_based) {
+            G_.coo_graph = coo_graph;
+        }
+        row = &coo_graph->row;
+        col = &coo_graph->col;
+        auto weight_it = coo_graph->W_map.find(weight_to_string(weight));
+        if (weight_it == coo_graph->W_map.end()) {
+            throw py::key_error("weight key is not present in the graph CSR");
+        }
+        W_p = weight_it->second.get();
+    }
+    std::unordered_map<node_t, int>& node2idx = csr_graph->node2idx;
+    const bool contiguous_zero_based = csr_graph->contiguous_zero_based;
+    int num_nodes = contiguous_zero_based
+        ? static_cast<int>(csr_graph->node_count)
+        : static_cast<int>(node2idx.size());
+    bool is_directed = G.attr("is_directed")().cast<bool>();
+
+    std::vector<int> node_mask(num_nodes, 0);
+    if (!nodes.is_none()) {
+        py::list nodes_list = py::list(nodes);
+        for (auto node : nodes_list) {
+            int index = -1;
+            if (contiguous_zero_based) {
+                std::int64_t value = py::cast<std::int64_t>(node);
+                if (value >= 0 && value < num_nodes) {
+                    index = static_cast<int>(value);
+                }
+            } else {
+                node_t node_id = G_.node_to_id[node].cast<node_t>();
+                auto it = node2idx.find(node_id);
+                if (it != node2idx.end()) index = it->second;
+            }
+            if (index < 0) {
+                throw py::key_error("node is not present in the graph CSR index");
+            }
+            node_mask[index] = 1;
+        }
+    } else {
+        std::fill(node_mask.begin(), node_mask.end(), 1);
+    }
+
+    std::vector<double> results(num_nodes, 0.0);
+    double kernel_seconds = 0.0;
+    int gpu_r = gpu_easygraph::EG_GPU_DEVICE_ERR;
+    const auto& projection = csr_graph->undirected_projection;
+    const bool use_ego_edge_statistics =
+        is_directed &&
+        contiguous_zero_based &&
+        csr_graph->simple_sorted_topology &&
+        weight.is_none() &&
+        nodes.is_none() &&
+        projection != nullptr &&
+        projection->forward_V.size() == V.size() &&
+        projection->degree.size() == static_cast<std::size_t>(num_nodes);
+    if (use_ego_edge_statistics) {
+        if (fn == gpu_easygraph::effective_size) {
+            gpu_r = gpu_easygraph::effective_size_ego_edge_statistics(
+                V,
+                E,
+                projection->forward_V,
+                projection->forward_E,
+                projection->degree,
+                csr_graph->cache_id,
+                results,
+                &kernel_seconds);
+        } else if (fn == gpu_easygraph::constraint) {
+            gpu_r = gpu_easygraph::constraint_ego_edge_statistics(
+                V,
+                E,
+                projection->forward_V,
+                projection->forward_E,
+                projection->degree,
+                csr_graph->cache_id,
+                results,
+                &kernel_seconds);
+        } else if (fn == gpu_easygraph::hierarchy) {
+            gpu_r = gpu_easygraph::hierarchy_ego_edge_statistics(
+                V,
+                E,
+                projection->forward_V,
+                projection->forward_E,
+                projection->degree,
+                csr_graph->cache_id,
+                results,
+                &kernel_seconds);
+        }
+    } else {
+        if (is_directed) {
+            ensure_reverse_csr(csr_graph);
+        }
+        const std::vector<int>& in_V =
+            is_directed ? csr_graph->reverse_V : V;
+        const std::vector<int>& in_E =
+            is_directed ? csr_graph->reverse_E : E;
+        gpu_r = fn(
+            V,
+            E,
+            in_V,
+            in_E,
+            *row,
+            *col,
+            num_nodes,
+            *W_p,
+            is_directed,
+            node_mask,
+            results,
+            &kernel_seconds
+        );
+    }
+    if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
+        py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
+    }
+
+    py::array::ShapeContainer ret_shape{(int)results.size()};
+    py::dict out;
+    out["values_dense"] = py::array_t<double>(ret_shape, results.data());
+    out["kernel_seconds"] = kernel_seconds;
+    return out;
+}
+
+py::object gpu_constraint_dense(py::object G, py::object nodes, py::object weight) {
+    return invoke_gpu_structural_dense(G, nodes, weight, gpu_easygraph::constraint);
+}
+
+py::object gpu_effective_size_dense(py::object G, py::object nodes, py::object weight) {
+    return invoke_gpu_structural_dense(G, nodes, weight, gpu_easygraph::effective_size);
+}
+
+py::object gpu_hierarchy_dense(py::object G, py::object nodes, py::object weight) {
+    return invoke_gpu_structural_dense(G, nodes, weight, gpu_easygraph::hierarchy);
 }
 #endif
 

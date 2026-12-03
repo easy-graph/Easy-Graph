@@ -22,6 +22,8 @@ std::string err_code_detail(
             return "EasyGraph GPU: gpu unkonw error";
         case EG_UNSUPPORTED_GRAPH:
             return "EasyGraph GPU: unsupported graph type";
+        case EG_GPU_NEGATIVE_CYCLE:
+            return "EasyGraph GPU: negative weight cycle detected";
         default:
             break;
     }

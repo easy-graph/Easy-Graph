@@ -47,7 +47,9 @@ int cuda_closeness_centrality (
     _IN_ int len_E,
     _IN_ int len_sources,
     _IN_ int warp_size,
-    _OUT_ double* CC
+    _IN_ bool unweighted,
+    _OUT_ double* CC,
+    _OUT_ double* kernel_seconds = nullptr
 );
 
 } // namespace gpu_easygraph

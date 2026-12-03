@@ -1,6 +1,7 @@
 import easygraph as eg
 
 from easygraph.utils.decorators import *
+from easygraph.utils.gpu_runtime import *
 
 
 __all__ = [
@@ -60,6 +61,15 @@ def strongly_connected_components(G):
        Information Processing Letters 49(1): 9-14, (1994)..
 
     """
+    gpu_components = _strongly_connected_components_gpu_runtime_dispatch(G)
+    if gpu_components is not None:
+        return gpu_components
+    return _strongly_connected_components_python(G)
+
+
+def _strongly_connected_components_python(G):
+    """Generate SCC sets for the CPU path after backend dispatch."""
+
     preorder = {}
     lowlink = {}
     scc_found = set()
@@ -242,3 +252,18 @@ def condensation(G, scc=None):
             incoming_info[edge[1]].add(edge[0])
     C.graph["incoming_info"] = incoming_info
     return C
+
+
+def _strongly_connected_components_gpu_runtime_dispatch(G):
+    if not gpu_runtime_enabled():
+        return None
+
+    try:
+        from easygraph.utils import gpu_eggpu_backend as eggpu_backend
+
+        if eggpu_backend.eggpu_backend_enabled():
+            return eggpu_backend.connected_components(G, directed=True)
+    except Exception:
+        if gpu_strict_errors():
+            raise
+    return None

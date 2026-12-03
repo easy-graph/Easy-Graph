@@ -1,11 +1,16 @@
 #include "connected.h"
 
+#include <algorithm>
+#include <unordered_map>
 #include <pybind11/stl.h>
 
 #include "../../classes/graph.h"
 #include "../../classes/directed_graph.h"
 #include "../../common/utils.h"
 #include "time.h"
+#ifdef EASYGRAPH_ENABLE_GPU
+#include <gpu_easygraph.h>
+#endif
 
 #define gmin(x, y) x = x < y? x: y
 
@@ -59,7 +64,6 @@ py::object connected_component_undirected(py::object G) {
     std::vector<int> rank_node(N+5, 0);
     std::vector<int> color(N+5, 0);
     std::vector<int> head_res(N+5, 0);
-    std::vector<bool> has_edge(N+5, false);
 
 
     py::list nodes_list = py::list(G.attr("nodes"));
@@ -70,14 +74,11 @@ py::object connected_component_undirected(py::object G) {
 
     for (graph_edge& edge : G_._get_edges()) {
         node_t u = edge.u, v = edge.v;
-        has_edge[u] = true; has_edge[v] = true;
         _union_node(u, v, parent, rank_node);
     }
 
     int Tot = 0;
 	for(int i = 1; i < N + 1; ++i) {
-        if (!has_edge[i])
-            continue;
 		int fx = _getfa(i, parent);
 		if(fx == i){
 			color[++Tot] = fx;
@@ -89,13 +90,13 @@ py::object connected_component_undirected(py::object G) {
         _add_edge_res(fx, i, E_res, head_res, &edge_number_res);
     }
 
-    py::dict ret = py::dict();
+    py::list ret = py::list();
     for (int i = 1; i <= Tot; ++i) {
-        py::list tmp = py::list();
+        py::set tmp;
         for(int p = head_res[color[i]]; p; p = E_res[p].next){
-            tmp.append(py::cast(E_res[p].toward));
+            tmp.add(G_.id_to_node.attr("get")(E_res[p].toward));
         }
-        ret[py::cast(i)] = tmp;
+        ret.append(tmp);
     }
     return ret;
 }
@@ -167,7 +168,7 @@ py::object connected_component_directed(py::object G) {
     }
 
     for (int i = 1; i < N + 1; ++i)
-        if (!dfn[i] && has_edge[i])
+        if (!dfn[i])
             _tarjan(i, &Time, &cnt, &Tot, E, head, dfn, low, st, color, in_stack, E_res, head_res, &edge_number_res);
 
     py::list ret = py::list();
@@ -202,4 +203,158 @@ void _tarjan(const int &u, int *Time, int *cnt, int *Tot, std::vector<LinkEdge>&
         _add_edge_res(*Tot, st[*cnt], E_res, head_res, edge_number_res);
         in_stack[u] = false; color[u] = *Tot; --(*cnt);
     }
+}
+
+py::object _connected_components_gpu_native(py::object G, py::object directed) {
+#ifdef EASYGRAPH_ENABLE_GPU
+    Graph& G_ = G.cast<Graph&>();
+    bool directed_mode = directed.cast<bool>();
+    G_.gen_CSR();
+    auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
+
+    std::vector<int> labels;
+    double kernel_seconds = 0.0;
+    int gpu_r = gpu_easygraph::connected_components(
+        csr_graph->V,
+        csr_graph->E,
+        directed_mode,
+        labels,
+        &kernel_seconds
+    );
+    if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
+        py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
+    }
+
+    py::dict out;
+    py::dict values;
+    const std::vector<node_t>& nodes = csr_graph->nodes;
+    const int n = std::min((int)nodes.size(), (int)labels.size());
+    for (int i = 0; i < n; ++i) {
+        node_t internal_id = nodes[i];
+        values[G_.id_to_node[py::cast(internal_id)]] = py::int_(labels[i]);
+    }
+    out["labels"] = values;
+    out["kernel_seconds"] = py::float_(kernel_seconds);
+    return out;
+#else
+    py::dict out;
+    out["labels"] = py::dict();
+    out["kernel_seconds"] = py::float_(0.0);
+    return out;
+#endif
+}
+
+py::object _connected_components_gpu_native_dense(py::object G, py::object directed) {
+#ifdef EASYGRAPH_ENABLE_GPU
+    Graph& G_ = G.cast<Graph&>();
+    bool directed_mode = directed.cast<bool>();
+    G_.gen_CSR();
+    auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
+
+    std::vector<int> labels;
+    double kernel_seconds = 0.0;
+    int gpu_r = gpu_easygraph::connected_components(
+        csr_graph->V,
+        csr_graph->E,
+        directed_mode,
+        labels,
+        &kernel_seconds
+    );
+    if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
+        py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
+    }
+
+    py::dict out;
+    py::array_t<int> labels_dense(labels.size());
+    if (!labels.empty()) {
+        std::copy(labels.begin(), labels.end(), labels_dense.mutable_data());
+    }
+    out["labels_dense"] = labels_dense;
+    out["kernel_seconds"] = py::float_(kernel_seconds);
+    return out;
+#else
+    py::dict out;
+    out["labels_dense"] = py::list();
+    out["kernel_seconds"] = py::float_(0.0);
+    return out;
+#endif
+}
+
+py::object _connected_components_gpu_native_sets(py::object G, py::object directed) {
+#ifdef EASYGRAPH_ENABLE_GPU
+    Graph& G_ = G.cast<Graph&>();
+    bool directed_mode = directed.cast<bool>();
+    G_.gen_CSR();
+    auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
+
+    std::vector<int> labels;
+    double kernel_seconds = 0.0;
+    int gpu_r = gpu_easygraph::connected_components(
+        csr_graph->V,
+        csr_graph->E,
+        directed_mode,
+        labels,
+        &kernel_seconds
+    );
+    if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
+        py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
+    }
+
+    const std::vector<node_t>& nodes = csr_graph->nodes;
+    const int n = std::min((int)nodes.size(), (int)labels.size());
+    int max_label = -1;
+    for (int i = 0; i < n; ++i) {
+        if (labels[i] > max_label) max_label = labels[i];
+    }
+
+    py::list components;
+    if (max_label < 0) {
+        py::dict out;
+        out["components"] = components;
+        out["kernel_seconds"] = py::float_(kernel_seconds);
+        return out;
+    }
+
+    std::vector<int> counts((size_t)max_label + 1, 0);
+    for (int i = 0; i < n; ++i) {
+        int lab = labels[i];
+        if (lab >= 0 && lab <= max_label) ++counts[(size_t)lab];
+    }
+
+    // Singleton-heavy SCC outputs are common on web graphs. Avoid routing each
+    // singleton through an unordered_map and only allocate grouped sets for
+    // labels that actually need aggregation.
+    std::unordered_map<int, py::set> grouped;
+    for (int i = 0; i < n; ++i) {
+        int lab = labels[i];
+        if (lab < 0 || lab > max_label) continue;
+        node_t internal_id = nodes[i];
+        py::object node = G_.id_to_node[py::cast(internal_id)];
+        if (counts[(size_t)lab] == 1) {
+            py::set comp;
+            comp.add(node);
+            components.append(comp);
+        } else {
+            py::set& comp = grouped[lab];
+            comp.add(node);
+        }
+    }
+
+    for (auto& kv : grouped) {
+        components.append(kv.second);
+    }
+
+    py::dict out;
+    out["components"] = components;
+    out["kernel_seconds"] = py::float_(kernel_seconds);
+    return out;
+#else
+    py::dict out;
+    out["components"] = py::list();
+    out["kernel_seconds"] = py::float_(0.0);
+    return out;
+#endif
 }

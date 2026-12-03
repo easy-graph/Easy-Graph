@@ -5,6 +5,7 @@ from math import isnan
 from operator import itemgetter
 
 from easygraph.utils.decorators import *
+from easygraph.utils.gpu_runtime import *
 
 
 __all__ = [
@@ -13,6 +14,7 @@ __all__ = [
     "minimum_spanning_tree",
     "maximum_spanning_tree",
 ]
+
 
 @hybrid("cpp_boruvka_mst_edges")
 def boruvka_mst_edges(G, minimum=True, weight="weight", data=True, ignore_nan=False):
@@ -431,10 +433,16 @@ def minimum_spanning_tree(G, weight="weight", algorithm="kruskal", ignore_nan=Fa
     Isolated nodes with self-loops are in the tree as edgeless isolated nodes.
 
     """
+    gpu_tree = _minimum_spanning_tree_gpu_runtime_dispatch(G, weight=weight)
+    if gpu_tree is not None:
+        return gpu_tree
+
     edges = list(
         minimum_spanning_edges(G, algorithm, weight, data=True, ignore_nan=ignore_nan)
     )
     T = G.__class__()  # Same graph class as G
+    if hasattr(G, "_copy_edge_attr_factory_to"):
+        G._copy_edge_attr_factory_to(T)
     for i in G.nodes:
         T.add_node(i)
     for i in edges:
@@ -498,6 +506,8 @@ def maximum_spanning_tree(G, weight="weight", algorithm="kruskal", ignore_nan=Fa
         maximum_spanning_edges(G, algorithm, weight, data=True, ignore_nan=ignore_nan)
     )
     T = G.__class__()  # Same graph class as G
+    if hasattr(G, "_copy_edge_attr_factory_to"):
+        G._copy_edge_attr_factory_to(T)
     for i in G.nodes:
         T.add_node(i)
     for i in edges:
@@ -683,3 +693,71 @@ class UnionFind:
         for r in roots:
             self.weights[root] += self.weights[r]
             self.parents[r] = root
+
+
+def _populate_mst_tree_fast(T, G, edges, weight="weight"):
+    """Populate an EasyGraph MST result without per-edge public API overhead."""
+    try:
+        # The undirected bulk layout does not maintain DiGraph._pred. Its
+        # existing public-add fallback maintains both directed indices.
+        if T.is_directed():
+            return False
+        node_index = getattr(T, "_node_index", None)
+        inner_factory = T.adjlist_inner_dict_factory
+        node_factory = T.node_attr_dict_factory
+        new_edge_attrs = T._new_edge_attr_dict
+        clear_cache = T._clear_cache
+    except Exception:
+        return False
+
+    try:
+        # MST results generally keep the original vertex set. Building the
+        # node/adjacency dictionaries in bulk avoids two membership tests per
+        # returned tree edge, which dominates large-graph E2E time after the
+        # CUDA kernel has finished.
+        nodes = list(G.nodes)
+        T._adj = {n: inner_factory() for n in nodes}
+        T._node = {n: node_factory() for n in nodes}
+        if node_index is not None:
+            T._node_index = {n: i for i, n in enumerate(nodes)}
+        T._id = len(nodes)
+        adj = T._adj
+
+        for u, v, w in edges:
+            datadict = new_edge_attrs({weight: w})
+            adj[u][v] = datadict
+            adj[v][u] = datadict
+
+        clear_cache()
+        return True
+    except Exception:
+        return False
+
+
+def _minimum_spanning_tree_gpu_runtime_dispatch(G, weight="weight"):
+    if not gpu_runtime_enabled():
+        return None
+
+    try:
+        from easygraph.utils import gpu_eggpu_backend as eggpu_backend
+
+        if eggpu_backend.eggpu_backend_enabled():
+            tree = eggpu_backend.minimum_spanning_tree(G, weight=weight)
+            if tree is not None:
+                return tree
+            edges = eggpu_backend.minimum_spanning_tree_edges(G, weight=weight)
+            T = G.__class__()
+            if hasattr(G, "_copy_edge_attr_factory_to"):
+                G._copy_edge_attr_factory_to(T)
+            if not _populate_mst_tree_fast(T, G, edges, weight=weight):
+                if edges:
+                    T.add_weighted_edges_from(edges, weight=weight)
+                # Avoid inserting every node twice through Python. Add any
+                # isolated vertices after the edge-backed nodes are present.
+                if len(T) < len(G):
+                    T.add_nodes_from(node for node in G.nodes if node not in T)
+            return T
+    except Exception:
+        if gpu_strict_errors():
+            raise
+    return None

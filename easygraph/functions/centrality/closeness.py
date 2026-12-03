@@ -2,6 +2,7 @@ from easygraph.functions.basic import *
 from easygraph.functions.path import single_source_bfs
 from easygraph.functions.path import single_source_dijkstra
 from easygraph.utils import *
+from easygraph.utils.gpu_runtime import *
 
 
 __all__ = [
@@ -52,14 +53,25 @@ def closeness_centrality(G, weight=None, sources=None, n_workers=None):
 
     Returns
     -------
-    nodes : dictionary
-      Dictionary of nodes with closeness centrality as the value.
+    scores : list of float
+      Closeness scores ordered by ``sources`` when it is provided, otherwise
+      by the graph's internal node order (``G.index2node``).
     """
+    gpu_result = _closeness_centrality_gpu_runtime_dispatch(
+        G,
+        weight=weight,
+        sources=sources,
+        n_workers=n_workers,
+    )
+    if gpu_result is not None:
+        return gpu_result
+
     closeness = dict()
     if sources is not None:
-        nodes = sources
+        output_nodes = list(sources)
     else:
-        nodes = G.nodes
+        output_nodes = [G.index2node[i] for i in range(len(G))]
+    nodes = list(output_nodes)
     length = len(G)
     import functools
 
@@ -75,7 +87,6 @@ def closeness_centrality(G, weight=None, sources=None, n_workers=None):
         from functools import partial
         from multiprocessing import Pool
 
-        nodes = list(nodes)
         random.shuffle(nodes)
 
         if len(nodes) > n_workers * 30000:
@@ -99,7 +110,36 @@ def closeness_centrality(G, weight=None, sources=None, n_workers=None):
                 closeness[node] = 0
             else:
                 closeness[node] = (cnt - 1) * (cnt - 1) / (dist * (length - 1))
-    ret = [0.0 for i in range(len(G))]
-    for i in range(len(ret)):
-        ret[i] = closeness[G.index2node[i]]
-    return ret
+    return [closeness[node] for node in output_nodes]
+
+
+def _closeness_centrality_gpu_runtime_dispatch(G, weight=None, sources=None, n_workers=None):
+    if not gpu_runtime_enabled():
+        return None
+    if n_workers is not None:
+        if gpu_strict_errors():
+            raise RuntimeError("EGGPU closeness does not support n_workers")
+        return None
+    try:
+        from easygraph.utils import gpu_eggpu_backend as eggpu_backend
+
+        if eggpu_backend.eggpu_backend_enabled():
+            values = eggpu_backend.closeness_centrality(
+                G,
+                weight=weight,
+                sources=sources,
+            )
+            if hasattr(values, "tolist"):
+                values = values.tolist()
+            if isinstance(values, dict):
+                output_nodes = (
+                    list(sources)
+                    if sources is not None
+                    else [G.index2node[i] for i in range(len(G))]
+                )
+                return [float(values[node]) for node in output_nodes]
+            return [float(value) for value in values]
+    except Exception:
+        if gpu_strict_errors():
+            raise
+    return None

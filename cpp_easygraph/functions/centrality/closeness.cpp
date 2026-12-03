@@ -1,6 +1,7 @@
 #include "centrality.h"
 
 #ifdef EASYGRAPH_ENABLE_GPU
+#include <cstdlib>
 #include <gpu_easygraph.h>
 #endif
 
@@ -324,13 +325,18 @@ static py::object invoke_gpu_closeness_centrality(py::object G, py::object weigh
         G_.gen_CSR(weight_to_string(weight));
     }
     auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
     std::vector<int>& E = csr_graph->E;
     std::vector<int>& V = csr_graph->V;
     std::vector<double> *W_p = weight.is_none() ? &(csr_graph->unweighted_W)
                                 : csr_graph->W_map.find(weight_to_string(weight))->second.get();
+    if (weight.is_none() && W_p->size() != E.size()) {
+        W_p->assign(E.size(), 1.0);
+    }
     auto sources = G_.gen_CSR_sources(py_sources);
     std::vector<double> CC;
-    int gpu_r = gpu_easygraph::closeness_centrality(V, E, *W_p, *sources, CC);
+    double kernel_seconds = 0.0;
+    int gpu_r = gpu_easygraph::closeness_centrality(V, E, *W_p, *sources, weight.is_none(), CC, &kernel_seconds);
 
     if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
         // the code below will throw an exception
@@ -340,14 +346,22 @@ static py::object invoke_gpu_closeness_centrality(py::object G, py::object weigh
     py::array::ShapeContainer ret_shape{(int)CC.size()};
     py::array_t<double> ret(ret_shape, CC.data());
 
-    return ret;
+    py::dict out;
+    out["values_dense"] = ret;
+    out["kernel_seconds"] = py::float_(kernel_seconds);
+    return out;
 }
 #endif
 
 py::object closeness_centrality(py::object G, py::object weight, py::object cutoff, py::object sources) {
 #ifdef EASYGRAPH_ENABLE_GPU
-    return invoke_gpu_closeness_centrality(G, weight, sources);
-#else
-    return invoke_cpp_closeness_centrality(G, weight, cutoff, sources);
+    const char* enable_gpu = std::getenv("EASYGRAPH_ENABLE_GPU");
+    if (enable_gpu != nullptr) {
+        std::string flag(enable_gpu);
+        if (flag == "1" || flag == "TRUE" || flag == "true" || flag == "ON" || flag == "on" || flag == "YES" || flag == "yes") {
+            return invoke_gpu_closeness_centrality(G, weight, sources);
+        }
+    }
 #endif
+    return invoke_cpp_closeness_centrality(G, weight, cutoff, sources);
 }

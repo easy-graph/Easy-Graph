@@ -6,6 +6,8 @@ from .directed_graph import DiGraphC
 from .directed_multigraph import MultiDiGraph
 from .graph import Graph
 from .graph import GraphC
+from .eggpu_bulk_graph import EGGPUBulkGraph
+from .eggpu_bulk_graph import read_eggpu_csr
 from .graphviews import *
 from .multigraph import MultiGraph
 from .operation import *

@@ -73,6 +73,7 @@ class DiGraph(Graph):
         self._id = 0
         self.cflag = 0
         self.cache = {}
+        self._mutation_generation = 0
         self._node_index = self.node_index_dict()
         if incoming_graph_data is not None:
             convert.to_easygraph_graph(incoming_graph_data, create_using=self)
@@ -573,6 +574,7 @@ class DiGraph(Graph):
 
         """
         self._add_one_node(node_for_adding, node_attr)
+        self._clear_cache()
 
     def add_nodes(self, nodes_for_adding: list, nodes_attr: List[Dict] = []):
         """Add nodes with a list of nodes.
@@ -628,6 +630,7 @@ class DiGraph(Graph):
             except Exception as err:
                 print(err)
                 pass
+        self._clear_cache()
 
     def add_nodes_from(self, nodes_for_adding, **attr):
         """Add multiple nodes.
@@ -689,6 +692,7 @@ class DiGraph(Graph):
                 self._pred[n] = self.adjlist_inner_dict_factory()
                 self._node[n] = self.node_attr_dict_factory()
             self._node[n].update(newdict)
+        self._clear_cache()
 
     def _add_one_node(self, one_node_for_adding, node_attr: dict = {}):
         node = one_node_for_adding
@@ -738,6 +742,7 @@ class DiGraph(Graph):
 
         """
         self._add_one_edge(u_of_edge, v_of_edge, edge_attr)
+        self._clear_cache()
 
     def add_weighted_edge(self, u_of_edge, v_of_edge, weight):
         """Add a weighted edge
@@ -758,6 +763,7 @@ class DiGraph(Graph):
 
         """
         self._add_one_edge(u_of_edge, v_of_edge, edge_attr={"weight": weight})
+        self._clear_cache()
 
     def add_edges(self, edges_for_adding, edges_attr: List[Dict] = []):
         """Add a list of edges.
@@ -810,6 +816,7 @@ class DiGraph(Graph):
                 self._add_one_edge(edge[0], edge[1], attr)
             except Exception as err:
                 print(err)
+        self._clear_cache()
 
     def add_edges_from(self, ebunch_to_add, **attr):
         """Add all the edges in ebunch_to_add.
@@ -870,11 +877,14 @@ class DiGraph(Graph):
                 self._adj[v] = self.adjlist_inner_dict_factory()
                 self._pred[v] = self.adjlist_inner_dict_factory()
                 self._node[v] = self.node_attr_dict_factory()
-            datadict = self._adj[u].get(v, self.edge_attr_dict_factory())
+            datadict = self._adj[u].get(v)
+            if datadict is None:
+                datadict = self._new_edge_attr_dict()
             datadict.update(attr)
             datadict.update(dd)
             self._adj[u][v] = datadict
             self._pred[v][u] = datadict
+        self._clear_cache()
 
     def add_edges_from_file(self, file, weighted=False):
         """Added edges from file
@@ -919,7 +929,7 @@ class DiGraph(Graph):
                 edge = re.sub(",", " ", edge)
                 edge = edge.split()
                 try:
-                    self.add_edge(edge[0], edge[1], weight=float(edge[2]))
+                    self._add_one_edge(edge[0], edge[1], edge_attr={"weight": float(edge[2])})
                 except:
                     pass
         else:
@@ -927,9 +937,10 @@ class DiGraph(Graph):
                 edge = re.sub(",", " ", edge)
                 edge = edge.split()
                 try:
-                    self.add_edge(edge[0], edge[1])
+                    self._add_one_edge(edge[0], edge[1])
                 except:
                     pass
+        self._clear_cache()
 
     def _add_one_edge(self, u_of_edge, v_of_edge, edge_attr: dict = {}):
         u, v = u_of_edge, v_of_edge
@@ -939,7 +950,9 @@ class DiGraph(Graph):
         if v not in self._node:
             self._add_one_node(v)
         # add the edge
-        datadict = self._adj[u].get(v, self.edge_attr_dict_factory())
+        datadict = self._adj[u].get(v)
+        if datadict is None:
+            datadict = self._new_edge_attr_dict()
         datadict.update(edge_attr)
         self._adj[u][v] = datadict
         self._pred[v][u] = datadict
@@ -977,6 +990,7 @@ class DiGraph(Graph):
         # Remove this node
         del self._adj[node_to_remove]
         del self._pred[node_to_remove]
+        self._clear_cache()
 
     def remove_nodes(self, nodes_to_remove: list):
         """Remove nodes from your graph.
@@ -1005,6 +1019,7 @@ class DiGraph(Graph):
             assert node in self._node, "Remove Error: No node {} in graph".format(node)
         for node in nodes_to_remove:
             self.remove_node(node)
+        self._clear_cache()
 
     def remove_edge(self, u, v):
         """Remove one edge from your graph.
@@ -1031,6 +1046,7 @@ class DiGraph(Graph):
         try:
             del self._adj[u][v]
             del self._pred[v][u]
+            self._clear_cache()
         except KeyError:
             raise KeyError("No edge {}-{} in graph.".format(u, v))
 
@@ -1061,6 +1077,7 @@ class DiGraph(Graph):
         for edge in edges_to_remove:
             u, v = edge[:2]
             self.remove_edge(u, v)
+        self._clear_cache()
 
     def remove_edges_from(self, ebunch):
         """Remove all edges specified in ebunch.
@@ -1093,6 +1110,7 @@ class DiGraph(Graph):
             if u in self._adj and v in self._adj[u]:
                 del self._adj[u][v]
                 del self._pred[v][u]
+        self._clear_cache()
 
     def has_node(self, node):
         """Returns whether a node exists
@@ -1161,6 +1179,7 @@ class DiGraph(Graph):
 
         """
         G = self.__class__()
+        self._copy_edge_attr_factory_to(G)
         G.graph.update(self.graph)
         for node, node_attr in self._node.items():
             G.add_node(node, **node_attr)
@@ -1298,6 +1317,8 @@ class DiGraph(Graph):
 
 try:
     import cpp_easygraph
+    if not hasattr(cpp_easygraph, "DiGraph"):
+        raise ImportError("cpp_easygraph extension is not built")
 
     class DiGraphC(cpp_easygraph.DiGraph):
         cflag = 1
