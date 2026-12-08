@@ -167,17 +167,20 @@ def profile_devices(calls, count):
     cupti.activity_register_callbacks(lambda: (8 * 1024 * 1024, 0), completed)
     cupti.activity_enable(kind)
     try:
+        # A completed device barrier and CUPTI flush delimit adjacent calls.
+        # GPU and host clocks may differ at sub-millisecond boundaries.
+        cupti.activity_flush_all(1)
+        if records:
+            raise RuntimeError("Unexpected kernel before the first profiled call")
         for fn, row in calls:
             records.clear()
-            start = cupti.get_timestamp()
             fn()
             synchronize()
-            end = cupti.get_timestamp()
             cupti.activity_flush_all(1)
             counts = {}
             for device, first, last in records:
-                if not start <= first <= last <= end:
-                    raise RuntimeError(f"Kernel outside {row['function']} profiling window")
+                if not 0 < first <= last:
+                    raise RuntimeError(f"Incomplete kernel record for {row['function']}")
                 counts[device] = counts.get(device, 0) + 1
             dropped = ctypes.c_size_t()
             cupti.activity_get_num_dropped_records(0, 0, ctypes.addressof(dropped))
