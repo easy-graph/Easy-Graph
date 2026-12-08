@@ -60,3 +60,40 @@ def test_pagerank_owns_state_across_epochs(monkeypatch, count, stage):
             assert eg.gpu.last_execution()["backend"] == "cooperative"
     finally:
         eg.gpu.disable()
+
+
+@pytest.mark.parametrize("gpu", [False, True])
+@pytest.mark.parametrize("scale", [1e-16, np.nextafter(0., 1.), np.finfo(float).max])
+def test_pagerank_preserves_weight_scale(gpu, scale):
+    import easygraph as eg
+    import networkx as nx
+
+    if gpu:
+        cp = pytest.importorskip("cupy")
+        try:
+            if not cp.cuda.runtime.getDeviceCount():
+                pytest.skip("requires one CUDA device")
+        except cp.cuda.runtime.CUDARuntimeError:
+            pytest.skip("requires a CUDA driver")
+        eg.gpu.enable(devices=(0,))
+    else:
+        eg.gpu.disable()
+    try:
+        g, unit = eg.DiGraph(), nx.DiGraph()
+        for graph, value in ((g, float(scale)), (unit, 1.0)):
+            graph.add_edge("start", "end", cost=value)
+            graph.add_edge("start", "start", cost=value)
+            graph.add_edge("zero", "start", cost=0.0)
+            graph.add_node("isolate")
+        expected = nx.pagerank(unit, weight="cost", tol=1e-14)
+        nodes = tuple(g.nodes)
+        for kwargs in ({}, {"tol": 1e-13, "max_iter": 300}):
+            actual = eg.pagerank(g, weight="cost", **kwargs)
+            np.testing.assert_allclose(
+                [actual[v] for v in nodes], [expected[v] for v in nodes],
+                rtol=0, atol=1e-6 if not kwargs else 1e-12,
+            )
+            if gpu:
+                assert eg.gpu.last_execution()["backend"] == "cooperative"
+    finally:
+        eg.gpu.disable()

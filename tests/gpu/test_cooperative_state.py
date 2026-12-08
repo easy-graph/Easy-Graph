@@ -238,3 +238,22 @@ def test_clustering_reuses_equivalent_cached_adjacency(kind, loop):
         np.testing.assert_array_equal(before, after)
     if not loop and not graph.is_directed():
         assert hot[0] is ptr and hot[1] is col
+
+
+def test_shared_attribute_mapping_refreshes_every_matching_edge():
+    graph = eg.Graph()
+    attrs = {}
+    graph.edge_attr_dict_factory = lambda: attrs
+    graph.add_edge(0, 1, weight=1, cost=3)
+    graph.add_edge(1, 2, weight=1, cost=3)
+    assert graph[0][1] is graph[1][2]
+    state = PreparedGraph(graph, DeviceViews(0))
+    ptr, cols, before = state.csr("weight")
+    other = state.csr("cost")[2]
+    graph[0][1]["weight"] = 7
+    state.refresh()
+    after_ptr, after_cols, after = state.csr("weight")
+    assert after_ptr is ptr and after_cols is cols
+    np.testing.assert_array_equal(before, [1, 1, 1, 1])
+    np.testing.assert_array_equal(after, [7, 7, 7, 7])
+    assert state.csr("cost")[2] is other

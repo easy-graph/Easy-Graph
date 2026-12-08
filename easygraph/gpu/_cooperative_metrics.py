@@ -59,10 +59,28 @@ def _pagerank(graph, devices, weight=None, alpha=0.85, tol=None, max_iter=None):
         starts = out[:-1]
         nonempty = starts < out[1:]
         sums = np.zeros(n)
-        sums[nonempty] = np.add.reduceat(weights, starts[nonempty])
-        valid = sums > 1.0e-15
-        factor = np.divide(1.0, sums, out=np.zeros_like(sums), where=valid)
-        return incoming, sources, weights_in * factor[sources], ~valid
+        with np.errstate(over="ignore"):
+            sums[nonempty] = np.add.reduceat(weights, starts[nonempty])
+        dangling = sums == 0
+        sums[dangling] = 1.0
+        overflow = np.flatnonzero(np.isposinf(sums))
+        if overflow.size:
+            # A finite row can overflow its sum. Scaling that row leaves all
+            # transition probabilities unchanged.
+            scales = np.ones(n)
+            for i in overflow:
+                row = weights[out[i] : out[i + 1]]
+                scales[i] = row.max()
+                sums[i] = np.sum(row / scales[i])
+            probabilities = scales[sources]
+            np.divide(weights_in, probabilities, out=probabilities)
+            probabilities /= sums[sources]
+        else:
+            # Direct division also handles a subnormal denominator whose
+            # reciprocal alone would overflow.
+            probabilities = sums[sources]
+            np.divide(weights_in, probabilities, out=probabilities)
+        return incoming, sources, probabilities, dangling
 
     from ._cooperative_rank import distributed_ranks
 

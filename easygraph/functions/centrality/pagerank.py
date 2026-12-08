@@ -1,3 +1,4 @@
+import math
 import os
 
 import easygraph as eg
@@ -122,6 +123,19 @@ def _pagerank_power_iteration(G, alpha=0.85, weight=None, max_iter=200, tol=1.0e
             out_adj[src].append((dst, wf))
             out_sums[src] += wf
 
+    for i, row in enumerate(out_adj):
+        total = out_sums[i]
+        if total <= 0:
+            continue
+        scale = 1.0
+        if total == math.inf:
+            largest = max(w for _, w in row)
+            if math.isfinite(largest):
+                scale = largest
+                total = sum(w / scale for _, w in row)
+        for j, (dst, w) in enumerate(row):
+            row[j] = (dst, (w / scale) / total)
+
     pr = [1.0 / n] * n
     new_pr = [0.0] * n
 
@@ -131,12 +145,12 @@ def _pagerank_power_iteration(G, alpha=0.85, weight=None, max_iter=200, tol=1.0e
 
         dangling_sum = 0.0
         for i in range(n):
-            if out_sums[i] <= 1.0e-15:
+            if out_sums[i] <= 0:
                 dangling_sum += pr[i]
                 continue
-            base = alpha * pr[i] / out_sums[i]
-            for dst, w in out_adj[i]:
-                new_pr[dst] += base * w
+            base = alpha * pr[i]
+            for dst, probability in out_adj[i]:
+                new_pr[dst] += base * probability
 
         jump = (1.0 - alpha) / n + alpha * dangling_sum / n
         err = 0.0
@@ -163,13 +177,17 @@ def google_matrix(G, alpha, weight=None):
     if N == 0:
         return M
 
-    # Get dangling nodes(nodes with no out link)
-    dangling_nodes = np.where(M.sum(axis=1) == 0)[0]
-    dangling_weights = np.repeat(1.0 / N, N)
-    for node in dangling_nodes:
-        M[node] = dangling_weights
-
-    M /= M.sum(axis=1)[:, np.newaxis]
+    with np.errstate(over="ignore"):
+        sums = M.sum(axis=1)
+    for i in np.flatnonzero(np.isposinf(sums)):
+        largest = M[i].max()
+        if np.isfinite(largest):
+            M[i] /= largest
+            sums[i] = M[i].sum()
+    dangling = sums == 0
+    M[dangling] = 1.0 / N
+    sums[dangling] = 1.0
+    M /= sums[:, np.newaxis]
 
     return alpha * M + (1 - alpha) * np.repeat(1.0 / N, N)
 

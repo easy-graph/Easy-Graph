@@ -88,3 +88,23 @@ def test_batched_paths_preserve_precision_and_weight_epochs(gpu_count):
             eg.multi_source_bellman_ford(graph, ["alone", "s"], weight="cost")
     finally:
         gpu.disable()
+
+
+def test_dijkstra_refreshes_shared_edge_weights(gpu_count):
+    import easygraph as eg
+
+    graph = eg.Graph()
+    attrs = {}
+    graph.edge_attr_dict_factory = lambda: attrs
+    graph.add_edge(0, 1, weight=1)
+    graph.add_edge(1, 2, weight=1)
+    try:
+        eg.gpu.enable(devices=range(gpu_count))
+        first = eg.single_source_dijkstra(graph, 0)
+        graph[0][1]["weight"] = 7
+        second = eg.single_source_dijkstra(graph, 0)
+        assert first == {0: 0, 1: 1, 2: 2}
+        assert second == {0: 0, 1: 7, 2: 14}
+        assert eg.gpu.last_execution()["backend"] == "cooperative"
+    finally:
+        eg.gpu.disable()

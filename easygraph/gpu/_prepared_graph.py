@@ -165,6 +165,11 @@ class PreparedGraph:
             self.storage.discard(self.key, self._dirty)
             for key, changed in self._dirty.items():
                 if key in self._weights:
+                    # A custom factory can share one mapping between multiple edges.
+                    # Rebuild only the affected column when positions are ambiguous.
+                    if len(self._positions) != len(self._attrs):
+                        del self._weights[key]
+                        continue
                     for identity in changed:
                         i = self._positions.get(identity)
                         if i is not None:
