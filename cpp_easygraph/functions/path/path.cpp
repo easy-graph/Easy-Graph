@@ -15,6 +15,7 @@
 
 #include "../../classes/graph.h"
 #include "../../common/utils.h"
+#include "../../common/gpu_dispatch.h"
 #include "../../classes/linkgraph.h"
 #include "../../classes/segment_tree.cpp"
 
@@ -232,14 +233,9 @@ py::object _invoke_gpu_dijkstra_multisource_dense(py::object G, py::object py_so
 
 py::object _dijkstra_multisource(py::object G,py::object sources, py::object weight, py::object target) {
 #ifdef EASYGRAPH_ENABLE_GPU
-    const char* enable_gpu = std::getenv("EASYGRAPH_ENABLE_GPU");
-    if (enable_gpu != nullptr) {
-        std::string flag(enable_gpu);
-        if (flag == "1" || flag == "TRUE" || flag == "true" || flag == "ON" || flag == "on" || flag == "YES" || flag == "yes") {
-            return _invoke_gpu_dijkstra_multisource(G, sources, weight, target);
-        }
+    if (easygraph::gpu_dispatch_enabled()) {
+        return _invoke_gpu_dijkstra_multisource(G, sources, weight, target);
     }
-#else
 #endif
     return _invoke_cpp_dijkstra_multisource(G, sources, weight, target);
 }

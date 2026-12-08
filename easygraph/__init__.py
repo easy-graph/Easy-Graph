@@ -5,7 +5,14 @@ machine-learning, drawing and dataset modules. Root-level graph/functions and
 wildcard imports retain the original export/bootstrap behavior on first use.
 """
 from importlib import import_module as _import_module
+from importlib.machinery import PathFinder as _PathFinder
+from sys import modules as _modules
 from threading import RLock as _RLock
+
+# Preserve the root import warning without invoking optional import hooks.
+if _modules.get("torch") is None and _PathFinder.find_spec("torch") is None:
+    from ._torch_notice import warn_missing_torch as _warn_missing_torch
+    _warn_missing_torch()
 
 _legacy_lock = _RLock()
 _legacy_loaded = False

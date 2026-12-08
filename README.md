@@ -201,4 +201,21 @@ If you use EasyGraph in a scientific publication, we kindly request that you cit
 
 ## GPU graph processing
 
-[Build and run EGGPU with EasyGraph](docs/gpu/README.md).
+From a checkout of this version, install the extra matching your NVIDIA CUDA toolkit:
+
+```bash
+python -m pip install '.[cuda13]'
+```
+
+Use `cuda12` for CUDA 12. Enable acceleration once and call the usual EasyGraph functions:
+
+```python
+import easygraph as eg
+
+eg.gpu.enable()
+G = eg.Graph()
+G.add_edges_from([(0, 1), (1, 2), (2, 0)])
+scores = eg.pagerank(G)
+```
+
+Use `eg.gpu.enable(devices=[0, 1])` to select two visible GPUs. Automatic placement uses the available CPU path when a compatible CUDA backend is unavailable. The native graph-versioning example is documented in [EGGPU](https://github.com/eggpig/EGGPU).

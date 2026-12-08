@@ -6,7 +6,7 @@ import math
 from collections.abc import Mapping
 
 from easygraph.utils import gpu_adaptive_policy as adaptive_policy
-from easygraph.utils.gpu_runtime import gpu_runtime_enabled
+from easygraph.utils.gpu_runtime import gpu_runtime_enabled, call_without_gpu as _temporarily_disable_gpu_env
 
 
 _LAST_KERNEL_SECONDS = {}
@@ -95,18 +95,6 @@ def set_last_kernel_time(key, seconds):
 
 def get_last_kernel_time(key):
     return _LAST_KERNEL_SECONDS.get(key)
-
-
-def _temporarily_disable_gpu_env(callable_obj):
-    old = os.environ.get("EASYGRAPH_ENABLE_GPU")
-    os.environ["EASYGRAPH_ENABLE_GPU"] = "FALSE"
-    try:
-        return callable_obj()
-    finally:
-        if old is None:
-            os.environ.pop("EASYGRAPH_ENABLE_GPU", None)
-        else:
-            os.environ["EASYGRAPH_ENABLE_GPU"] = old
 
 
 def _edge_slots(prepared):
@@ -2044,6 +2032,15 @@ def connected_components(G, directed=False):
 
 
 def multi_source_dijkstra(G, sources, weight="weight", target=None):
+    if target is not None:
+        from easygraph.gpu._path_output import ordered_neighbors, settled_prefix
+
+        distances = multi_source_dijkstra(G, sources, weight=weight)
+        neighbors = ordered_neighbors(G, weight)
+        return {
+            source: settled_prefix(source, target, lambda v: row.get(v, math.inf), neighbors)
+            for source, row in distances.items()
+        }
     prepared = _graph_context(G)
     if prepared.get("bulk_csr") and weight is not None and not _bulk_weight_available(G, weight):
         raise NotImplementedError(
@@ -2152,6 +2149,12 @@ def single_source_bfs(G, source, target=None):
 
 
 def multi_source_bellman_ford(G, sources, weight="weight", target=None):
+    if target is not None:
+        distances = multi_source_bellman_ford(G, sources, weight=weight)
+        return {
+            source: ({target: row[target]} if target in row else row)
+            for source, row in distances.items()
+        }
     prepared = _graph_context(G)
     source_list = list(sources)
     cache_key = _cache_key(

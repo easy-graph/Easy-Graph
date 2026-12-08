@@ -1,4 +1,5 @@
 #include "classes/__init__.h"
+#include "common/gpu_dispatch.h"
 #include "functions/__init__.h"
 #include "runtime/egmgpu_runtime_bindings.h"
 #include "runtime/egmgpu_replicated_centrality.h"
@@ -15,6 +16,10 @@
 #include <gpu_easygraph.h>
 #endif
 PYBIND11_MODULE(cpp_easygraph, m) {
+    m.def("_call_without_gpu", [](py::function fn) {
+        easygraph::ScopedCpuDispatch scope;
+        return fn();
+    });
 
     bind_egmgpu_runtime(m);
     bind_egmgpu_replicated_centrality(m);

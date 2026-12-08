@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import inspect
 import math
+import sys
 
 from collections.abc import Sequence
 from functools import wraps
@@ -51,16 +52,31 @@ _ORIGINAL_ATTRIBUTE = "_egmgpu_direct_original"
 _OPERATION_ATTRIBUTE = "_egmgpu_operation"
 
 
-def _wrap_public_function(operation: str, original: Any):
+def _wrap_public_function(operation: str, original: Any, *, cooperative_only=False):
     if not callable(original):
         raise TypeError("EasyGraph public attribute {} is not callable".format(operation))
     if bool(getattr(original, _WRAPPER_MARKER, False)):
         return original
 
+    signature = inspect.signature(original)
+
     @wraps(original)
     def synchronous_public_entry(*args, **kwargs):
         # Import lazily so installing wrappers during ``easygraph`` import
         # cannot configure or initialize the runtime.
+        cooperative = sys.modules.get("easygraph.gpu._cooperative")
+        if cooperative is not None:
+            if cooperative.is_gpu_suspended():
+                return original(*args, **kwargs)
+            result = cooperative.dispatch(operation, signature, args, kwargs)
+            if result is cooperative._CPU_FALLBACK:
+                from easygraph.utils.gpu_runtime import call_without_gpu
+
+                return call_without_gpu(lambda: original(*args, **kwargs))
+            if result is not cooperative._UNHANDLED:
+                return result
+        if cooperative_only:
+            return original(*args, **kwargs)
         from . import api
 
         graph = args[0] if args else kwargs.get("G")
@@ -186,6 +202,10 @@ def install_direct_public_api(namespace: MutableMapping[str, Any]) -> Mapping[st
         wrapped = _wrap_public_function(operation, namespace[attribute])
         namespace[attribute] = wrapped
         installed[operation] = wrapped
+    if "weakly_connected_components" in namespace:
+        namespace["weakly_connected_components"] = _wrap_public_function(
+            "weak_wcc", namespace["weakly_connected_components"], cooperative_only=True
+        )
     return installed
 
 

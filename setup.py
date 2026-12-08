@@ -31,7 +31,7 @@ class CMakeExtension(setuptools.Extension):
 
 class CMakeBuild(build_ext):
     def build_extension(self, ext: CMakeExtension) -> None:
-        enable_gpu = "EASYGRAPH_ENABLE_GPU" in os.environ and "TRUE" in os.environ.get("EASYGRAPH_ENABLE_GPU").upper()
+        enable_gpu = os.environ.get("EASYGRAPH_ENABLE_GPU", "").strip().upper() in {"1", "TRUE", "ON", "YES"}
 
         # Must be in this form due to bug in .resolve() only fixed in Python 3.10+
         ext_fullpath = Path.cwd() / self.get_ext_fullpath(ext.name)
@@ -204,6 +204,8 @@ setuptools.setup(
         "fastjsonschema",
     ] + default_torch_requirements(),
     extras_require={
+        "cuda12": ["cupy-cuda12x>=13; python_version >= '3.10'"],
+        "cuda13": ["cupy-cuda13x>=14; python_version >= '3.10'"],
         "torch": [
             "torch>=2.0",
             "fastjsonschema",

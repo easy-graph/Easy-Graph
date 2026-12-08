@@ -28,4 +28,3 @@ def load_into(namespace):
     namespace['egmgpu'] = import_module('easygraph.egmgpu')
     direct = import_module('easygraph.egmgpu.direct_dispatch')
     direct.install_direct_public_api(namespace)
-    optional.warn_missing_torch()

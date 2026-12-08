@@ -247,7 +247,7 @@ def _single_source_bfs(adj, firstlevel, target=None):
                 nextlevel.update(adj[v])
                 yield (v, level)
                 if v == target:
-                    break
+                    return
         level += 1
     del seen
 

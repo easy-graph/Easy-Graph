@@ -16,6 +16,7 @@
 
 #include "../../classes/graph.h"
 #include "../../common/utils.h"
+#include "../../common/gpu_dispatch.h"
 #include "../../classes/linkgraph.h"
 
 namespace py = pybind11;
@@ -401,12 +402,8 @@ py::object py_sources, py::object normalized, py::object endpoints) {
 py::object betweenness_centrality(py::object G, py::object weight, py::object cutoff, py::object sources,
 py::object normalized, py::object endpoints) {
 #ifdef EASYGRAPH_ENABLE_GPU
-    const char* enable_gpu = std::getenv("EASYGRAPH_ENABLE_GPU");
-    if (enable_gpu != nullptr) {
-        std::string flag(enable_gpu);
-        if (flag == "1" || flag == "TRUE" || flag == "true" || flag == "ON" || flag == "on" || flag == "YES" || flag == "yes") {
-            return invoke_gpu_betweenness_centrality(G, weight, sources, normalized, endpoints);
-        }
+    if (easygraph::gpu_dispatch_enabled()) {
+        return invoke_gpu_betweenness_centrality(G, weight, sources, normalized, endpoints);
     }
 #endif
     return invoke_cpp_betweenness_centrality(G, weight, cutoff, sources, normalized, endpoints);

@@ -19,6 +19,7 @@
 #include "../../classes/graph.h"
 #include "../../classes/directed_graph.h"
 #include "../../common/utils.h"
+#include "../../common/gpu_dispatch.h"
 
 #ifdef EASYGRAPH_ENABLE_GPU
 static void ensure_reverse_csr(const std::shared_ptr<CSRGraph>& csr_graph);
@@ -296,10 +297,11 @@ static py::object invoke_gpu_constraint(py::object G, py::object nodes, py::obje
 
 py::object constraint(py::object G, py::object nodes, py::object weight, py::object n_workers) {
 #ifdef EASYGRAPH_ENABLE_GPU
-    return invoke_gpu_constraint(G, nodes, weight);
-#else
-    return invoke_cpp_constraint(G, nodes, weight);
+    if (easygraph::gpu_dispatch_enabled()) {
+        return invoke_gpu_constraint(G, nodes, weight);
+    }
 #endif
+    return invoke_cpp_constraint(G, nodes, weight);
 }
 
 template <typename MapType>
@@ -616,10 +618,11 @@ static py::object invoke_gpu_effective_size(py::object G, py::object nodes, py::
 
 py::object effective_size(py::object G, py::object nodes, py::object weight, py::object n_workers) {
 #ifdef EASYGRAPH_ENABLE_GPU
-    return invoke_gpu_effective_size(G, nodes, weight);
-#else
-    return invoke_cpp_effective_size(G, nodes, weight);
+    if (easygraph::gpu_dispatch_enabled()) {
+        return invoke_gpu_effective_size(G, nodes, weight);
+    }
 #endif
+    return invoke_cpp_effective_size(G, nodes, weight);
 }
 
 #ifdef EASYGRAPH_ENABLE_GPU
@@ -775,10 +778,11 @@ py::object invoke_cpp_efficiency(py::object G, py::object nodes, py::object weig
 
 py::object efficiency(py::object G, py::object nodes, py::object weight, py::object n_workers) {
 #ifdef EASYGRAPH_ENABLE_GPU
-    return invoke_gpu_efficiency(G, nodes, weight);
-#else
-    return invoke_cpp_efficiency(G, nodes, weight, n_workers);
+    if (easygraph::gpu_dispatch_enabled()) {
+        return invoke_gpu_efficiency(G, nodes, weight);
+    }
 #endif
+    return invoke_cpp_efficiency(G, nodes, weight, n_workers);
 }
 
 void hierarchy_parallel(Graph* G, std::vector<node_t>* nodes, std::string weight, std::unordered_map<node_t, weight_t>* ret) {
@@ -1224,8 +1228,9 @@ py::object gpu_hierarchy_dense(py::object G, py::object nodes, py::object weight
 
 py::object hierarchy(py::object G, py::object nodes, py::object weight, py::object n_workers) {
 #ifdef EASYGRAPH_ENABLE_GPU
-    return invoke_gpu_hierarchy(G, nodes, weight);
-#else
-    return invoke_cpp_hierarchy(G, nodes, weight, n_workers);
+    if (easygraph::gpu_dispatch_enabled()) {
+        return invoke_gpu_hierarchy(G, nodes, weight);
+    }
 #endif
+    return invoke_cpp_hierarchy(G, nodes, weight, n_workers);
 }

@@ -7,6 +7,7 @@
 
 #include "../../classes/graph.h"
 #include "../../common/utils.h"
+#include "../../common/gpu_dispatch.h"
 #include "../../classes/linkgraph.h"
 
 #include <queue>
@@ -355,12 +356,8 @@ static py::object invoke_gpu_closeness_centrality(py::object G, py::object weigh
 
 py::object closeness_centrality(py::object G, py::object weight, py::object cutoff, py::object sources) {
 #ifdef EASYGRAPH_ENABLE_GPU
-    const char* enable_gpu = std::getenv("EASYGRAPH_ENABLE_GPU");
-    if (enable_gpu != nullptr) {
-        std::string flag(enable_gpu);
-        if (flag == "1" || flag == "TRUE" || flag == "true" || flag == "ON" || flag == "on" || flag == "YES" || flag == "yes") {
-            return invoke_gpu_closeness_centrality(G, weight, sources);
-        }
+    if (easygraph::gpu_dispatch_enabled()) {
+        return invoke_gpu_closeness_centrality(G, weight, sources);
     }
 #endif
     return invoke_cpp_closeness_centrality(G, weight, cutoff, sources);

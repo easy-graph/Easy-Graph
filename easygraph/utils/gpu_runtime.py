@@ -1,4 +1,25 @@
 import os
+from contextvars import ContextVar
+
+_gpu_suspended = ContextVar("easygraph_gpu_suspended", default=False)
+
+
+def is_gpu_suspended():
+    return _gpu_suspended.get()
+
+
+def call_without_gpu(fn):
+    token = _gpu_suspended.set(True)
+    try:
+        try:
+            import cpp_easygraph
+        except ImportError:
+            return fn()
+        native_call = getattr(cpp_easygraph, "_call_without_gpu", None)
+        return native_call(fn) if native_call is not None else fn()
+    finally:
+        _gpu_suspended.reset(token)
+
 
 _TRUE_VALUES = {"1", "TRUE", "ON", "YES"}
 
@@ -8,7 +29,7 @@ def _env_true(name):
 
 
 def gpu_runtime_enabled():
-    return _env_true("EASYGRAPH_ENABLE_GPU")
+    return not is_gpu_suspended() and _env_true("EASYGRAPH_ENABLE_GPU")
 
 
 def gpu_strict_errors():

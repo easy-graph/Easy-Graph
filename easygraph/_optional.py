@@ -1,12 +1,9 @@
 """Shared handling for optional machine-learning dependencies."""
 
-import sys
-import warnings
-
 from contextlib import contextmanager
 
-
-PYTORCH_INSTALL_URL = "https://pytorch.org/get-started/locally/"
+from ._torch_notice import PYTORCH_INSTALL_URL
+from ._torch_notice import warn_missing_torch as _warn_missing_torch
 
 try:
     import torch as _torch
@@ -31,15 +28,7 @@ def require_torch(feature="This feature"):
 
 def warn_missing_torch():
     if not HAS_TORCH:
-        warnings.warn(
-            "EasyGraph: PyTorch is not installed for Python {}.{}. Core graph "
-            "algorithms and the C++ backend remain available. For PyTorch-based "
-            "features, install a compatible build using {} and restart Python.".format(
-                sys.version_info.major, sys.version_info.minor, PYTORCH_INSTALL_URL
-            ),
-            UserWarning,
-            stacklevel=2,
-        )
+        _warn_missing_torch()
 
 
 @contextmanager

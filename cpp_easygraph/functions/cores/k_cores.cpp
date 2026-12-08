@@ -6,6 +6,7 @@
 #include "k_cores.h"
 #include "../../classes/graph.h"
 #include "../../common/utils.h"
+#include "../../common/gpu_dispatch.h"
 #include "../../classes/linkgraph.h"
 #include <time.h>
 
@@ -154,12 +155,8 @@ py::object gpu_core_decomposition(py::object G) {
 
 py::object core_decomposition(py::object G) {
 #ifdef EASYGRAPH_ENABLE_GPU
-    const char* enable_gpu = std::getenv("EASYGRAPH_ENABLE_GPU");
-    if (enable_gpu != nullptr) {
-        std::string flag(enable_gpu);
-        if (flag == "1" || flag == "TRUE" || flag == "true" || flag == "ON" || flag == "on" || flag == "YES" || flag == "yes") {
-            return invoke_gpu_core_decomposition(G);
-        }
+    if (easygraph::gpu_dispatch_enabled()) {
+        return invoke_gpu_core_decomposition(G);
     }
 #endif
     return invoke_cpp_core_decomposition(G);
