@@ -4,7 +4,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from ._cooperative_cuda import host_parts, split_rows as _chunks
+from ._cooperative_cuda import gather_rows, split_rows as _chunks
 
 
 _CUDA = r"""
@@ -170,18 +170,24 @@ def _launch(name, count, args, *, warp=False):
     _kernel(name)(((threads + 127) // 128,), (128,), args)
 
 
-def _collect(pending):
-    return np.concatenate(host_parts(pending))
-
-
 def _clustering_view(graph, weight):
     from scipy.sparse import coo_matrix
 
     u, v, values = graph.edges(weight)
     scale = np.max(values) if weight is not None and len(values) else 1
     keep = u != v
-    u, v = u[keep], v[keep]
-    values = values[keep]
+    if keep.all():
+        existing = (
+            graph.cached_adjacency() if not graph.directed and weight is None else None
+        )
+        if existing is not None:
+            ptr, col = existing
+            degree = np.diff(ptr).astype(np.float64)
+            return ptr, col, np.ones(len(col)), degree * (degree - 1)
+    else:
+        u, v = u[keep], v[keep]
+        if weight is not None:
+            values = values[keep]
     if weight is not None:
         if scale == 0 and len(values):
             raise ZeroDivisionError("maximum edge weight is zero")
@@ -190,9 +196,10 @@ def _clustering_view(graph, weight):
     # roots. Reciprocal arcs contribute separately to both degree and mass.
     row = np.concatenate((u, v))
     col = np.concatenate((v, u))
-    matrix = coo_matrix(
-        (np.tile(values, 2), (row, col)), shape=(graph.n, graph.n)
-    ).tocsr()
+    entries = (
+        np.tile(values, 2) if weight is not None else np.broadcast_to(1.0, row.shape)
+    )
+    matrix = coo_matrix((entries, (row, col)), shape=(graph.n, graph.n)).tocsr()
     degree = np.bincount(row, minlength=graph.n).astype(np.float64)
     denominator = degree * (degree - 1)
     if graph.directed:
@@ -375,7 +382,7 @@ def _clustering(graph, devices, nodes=None, weight=None, n_workers=None):
                     ),
                 )
             pending.append((device, output))
-    result = dict(zip(selected, _collect(pending).tolist()))
+    result = dict(zip(selected, memoryview(gather_rows(pending))))
     return result[nodes] if scalar else result
 
 
@@ -434,7 +441,7 @@ def _kcore(graph, devices):
                     (*view, cp.asarray(core), np.int64(lo), np.int64(hi - lo), output),
                 )
                 pending.append((device, output))
-        following = _collect(pending)
+        following = gather_rows(pending)
         if np.array_equal(following, core):
             return following.tolist()
         core = following
@@ -456,7 +463,7 @@ def _scc_round(shards, per_device_region, state=None):
                 (*args, np.int64(lo), np.int64(hi - lo), output),
             )
             pending.append((device, output))
-    return _collect(pending)
+    return gather_rows(pending)
 
 
 def _broadcast(shards, values):

@@ -125,7 +125,8 @@ class PreparedGraph:
             self._dirty.clear()
         elif not self._full_refresh:
             for key in keys:
-                self._dirty.setdefault(key, set()).add(id(data))
+                if key is not None:
+                    self._dirty.setdefault(key, set()).add(id(data))
 
     def _observe(self, graph, generation, data, keys):
         with self.lock:
@@ -154,7 +155,7 @@ class PreparedGraph:
             self.storage.discard(self.key)
             self._u = self._v = None
             self._attrs = ()
-            self._positions = {}
+            self._positions = None
             self._orders.clear()
             self._weights.clear()
             self._csr_weights.clear()
@@ -185,20 +186,49 @@ class PreparedGraph:
         self._last_change = None
         self._full_refresh = False
 
+    def _snapshot_edges(self):
+        from easygraph.classes.graph import Graph
+        from easygraph.classes.directed_graph import DiGraph
+
+        graph = self.original
+        keys = self.index
+        sources, targets, attributes = [], [], []
+        # The public edge list may already carry a materialized/lazy edge order.
+        # Subclasses can also supply their own ordering and edge mappings.
+        cache = getattr(graph, "cache", {})
+        explicit_order = any(
+            cache.get(k) is not None
+            for k in ("edges", "_lazy_edges", "_lazy_edge_arrays")
+        )
+        if type(graph) in (Graph, DiGraph) and not explicit_order:
+            visited = set()
+            for node, neighbors in graph.adj.items():
+                row = keys[node]
+                for neighbor, data in neighbors.items():
+                    if self.directed or neighbor not in visited:
+                        sources.append(row)
+                        targets.append(keys[neighbor])
+                        attributes.append(data)
+                if not self.directed:
+                    visited.add(node)
+        else:
+            for source, target, data in graph.edges:
+                sources.append(keys[source])
+                targets.append(keys[target])
+                attributes.append(data)
+        self._u = np.asarray(sources, dtype=np.int64)
+        self._v = np.asarray(targets, dtype=np.int64)
+        self._attrs = attributes
+        self._positions = None
+
     def edges(self, weight=None):
         if self._u is None:
-            edges = self.original.edges
-            self._u = np.fromiter(
-                (self.index[u] for u, _, _ in edges), np.int64, count=len(edges)
-            )
-            self._v = np.fromiter(
-                (self.index[v] for _, v, _ in edges), np.int64, count=len(edges)
-            )
-            self._attrs = tuple(data for _, _, data in edges)
-            self._positions = {id(data): i for i, data in enumerate(self._attrs)}
+            self._snapshot_edges()
         if weight not in self._weights:
+            if weight is not None and self._positions is None:
+                self._positions = {id(data): i for i, data in enumerate(self._attrs)}
             self._weights[weight] = (
-                np.ones(len(self._u))
+                np.broadcast_to(1.0, self._u.shape)
                 if weight is None
                 else np.fromiter(
                     (_double_weight(d.get(weight, 1), self.n) for d in self._attrs),
@@ -207,6 +237,11 @@ class PreparedGraph:
                 )
             )
         return self._u, self._v, self._weights[weight]
+
+    def cached_adjacency(self):
+        """Return existing forward CSR indices without building another layout."""
+        order = self._orders.get((False, False))
+        return None if order is None else order[:2]
 
     def csr(self, weight=None, reverse=False, undirected=False):
         u, v, w = self.edges(weight)
@@ -235,7 +270,9 @@ class PreparedGraph:
         ptr, cols, ids = self._orders[layout]
         k = (weight, layout)
         if k not in self._csr_weights:
-            self._csr_weights[k] = w[ids]
+            self._csr_weights[k] = (
+                np.broadcast_to(1.0, ids.shape) if weight is None else w[ids]
+            )
         return ptr, cols, self._csr_weights[k]
 
 

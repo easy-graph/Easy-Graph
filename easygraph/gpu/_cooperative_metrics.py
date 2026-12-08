@@ -1,6 +1,7 @@
 """Synchronous multi-device graph metrics on versioned EasyGraph views."""
 
 import os
+from collections import defaultdict
 from contextlib import contextmanager
 from functools import lru_cache
 
@@ -8,6 +9,7 @@ import numpy as np
 
 from ._cooperative_cuda import (
     UnsupportedInput,
+    gather_rows,
     host_parts as _gather,
     split_rows as _parts,
 )
@@ -31,8 +33,6 @@ def _run_rows(kernel, n, args):
 
 
 def _pagerank(graph, devices, weight=None, alpha=0.85, tol=None, max_iter=None):
-    import cupy as cp
-
     n = graph.n
     if not n:
         return {}
@@ -64,85 +64,18 @@ def _pagerank(graph, devices, weight=None, alpha=0.85, tol=None, max_iter=None):
         factor = np.divide(1.0, sums, out=np.zeros_like(sums), where=valid)
         return incoming, sources, weights_in * factor[sources], ~valid
 
-    offsets, sources, probs, dangling = _host(graph, ("pr", weight), transition)
-    ranks = np.full(n, 1.0 / n)
-    layouts = []
-    for d, lo, hi in _parts(n, devices):
-        start, stop = offsets[lo], offsets[hi]
+    from ._cooperative_rank import distributed_ranks
 
-        def upload():
-            return (
-                cp.asarray(offsets[lo : hi + 1] - start),
-                cp.asarray(sources[start:stop]),
-                cp.asarray(probs[start:stop]),
-            )
-
-        with cp.cuda.Device(d):
-            data = graph.device_cache(d, ("pr", lo, hi, weight), upload)
-            layouts.append((d, hi - lo, data, cp.empty(hi - lo, dtype=cp.float64)))
-
-    if len(layouts) == 1:
-        d, count, data, output = layouts[0]
-        with cp.cuda.Device(d):
-            previous = cp.asarray(ranks)
-            dangling_mask = graph.device_cache(
-                d,
-                ("pr-dangling", weight),
-                lambda: cp.asarray(dangling, dtype=cp.float64),
-            )
-            has_dangling = bool(dangling.any())
-            zero = cp.zeros((), dtype=np.float64)
-            for _ in range(limit):
-                dangling_sum = cp.dot(previous, dangling_mask) if has_dangling else zero
-                _run_rows(
-                    "rank_step",
-                    count,
-                    (
-                        *data,
-                        previous,
-                        output,
-                        dangling_sum,
-                        np.float64(alpha),
-                        np.int64(n),
-                        np.int64(count),
-                    ),
-                )
-                error = float(cp.abs(output - previous).sum().get())
-                previous, output = output, previous
-                if error < tol * n:
-                    break
-            ranks = previous.get()
-    else:
-        for _ in range(limit):
-            mass = np.sum(ranks[dangling])
-            pieces = []
-            for d, count, data, output in layouts:
-                with cp.cuda.Device(d):
-                    _run_rows(
-                        "rank_step",
-                        count,
-                        (
-                            *data,
-                            cp.asarray(ranks),
-                            output,
-                            cp.asarray(mass),
-                            np.float64(alpha),
-                            np.int64(n),
-                            np.int64(count),
-                        ),
-                    )
-                pieces.append((d, output))
-            new = np.concatenate(_gather(pieces))
-            error = np.abs(new - ranks).sum()
-            ranks = new
-            if error < tol * n:
-                break
+    transition_view = _host(graph, ("pr", weight), transition)
+    ranks = distributed_ranks(
+        graph, devices, transition_view, weight, alpha, tol, limit
+    )
     norm = ranks.sum()
     if norm <= 0.0:
         ranks.fill(1.0 / n)
     else:
         ranks /= norm
-    return dict(zip(graph.labels, map(float, ranks)))
+    return dict(zip(graph.labels, memoryview(ranks)))
 
 
 def _wcc(graph, devices):
@@ -185,9 +118,9 @@ def _wcc(graph, devices):
             _run_rows("flatten", n, (combined, np.int64(n)))
     with cp.cuda.Device(device):
         identifiers = combined.get()
-    groups = {}
-    for label, component in zip(graph.labels, identifiers):
-        groups.setdefault(int(component), set()).add(label)
+    groups = defaultdict(set)
+    for label, component in zip(graph.labels, memoryview(identifiers)):
+        groups[component].add(label)
     return iter(groups.values())
 
 
@@ -305,7 +238,7 @@ def _native_ego(op, graph, devices, selected, ids):
             values *= 2.0
         if graph.directed and op != "hierarchy":
             values[offsets[ids] == offsets[ids + 1]] = np.nan
-        return dict(zip(selected, map(float, values)))
+        return dict(zip(selected, memoryview(values)))
 
 
 def _ego(op, graph, devices, nodes=None, weight=None):
@@ -342,13 +275,13 @@ def _ego(op, graph, devices, nodes=None, weight=None):
                 ),
             )
             pieces.append((d, output))
-    values = np.concatenate(_gather(pieces), axis=-1)
     if fused:
+        values = np.concatenate(_gather(pieces), axis=-1)
         return {
-            name: dict(zip(selected, map(float, row)))
+            name: dict(zip(selected, memoryview(row)))
             for name, row in zip(_EGO, values)
         }
-    return dict(zip(selected, map(float, values)))
+    return dict(zip(selected, memoryview(gather_rows(pieces))))
 
 
 def ego_metrics(graph, devices, nodes=None, weight=None):
@@ -429,11 +362,21 @@ def _centrality(
     partials = []
     for d, lo, hi in _parts(num_sources, devices):
         with cp.cuda.Device(d):
-            data = graph.device_cache(
+            topology = graph.device_cache(
                 d,
-                ("centrality", weight),
-                lambda: tuple(cp.asarray(x) for x in (offsets, indices, weights)),
+                ("centrality-topology",),
+                lambda: (cp.asarray(offsets), cp.asarray(indices)),
+                dependency=None,
             )
+            data = topology
+            if not parallel_frontier:
+                edge_weights = graph.device_cache(
+                    d,
+                    ("centrality-distances", weight),
+                    lambda: cp.asarray(weights if weight is not None else np.ones(1)),
+                    dependency=weight,
+                )
+                data = (*topology, edge_weights)
             aggregate = cp.zeros(n) if op == "bc" else cp.empty(1)
             source_count = hi - lo
             reference_batch = min(reference_cap, source_count)
@@ -474,7 +417,9 @@ def _centrality(
             for begin in range(lo, hi, group):
                 end = min(hi, begin + group)
                 if ids is None:
-                    selected = np.uint64(0)  # CUDA derives the ID from the source offset.
+                    selected = np.uint64(
+                        0
+                    )  # CUDA derives the ID from the source offset.
                 elif uploaded is not None:
                     selected = uploaded[begin - lo : end - lo]
                 else:
@@ -516,10 +461,9 @@ def _centrality(
                         ),
                     )
             partials.append((d, (aggregate if op == "bc" else cs)))
-    parts = _gather(partials)
     if op == "closeness":
-        return np.concatenate(parts).tolist()
-    total = np.sum(parts, axis=0)
+        return gather_rows(partials).tolist()
+    total = np.sum(_gather(partials), axis=0)
     if normalized and n > (1 if endpoints else 2):
         total /= n * (n - 1) if endpoints else (n - 1) * (n - 2)
     elif not normalized and not graph.directed:
@@ -539,17 +483,6 @@ def run(op, graph, devices, **kw):
 
 
 _CUDA = r"""
-extern "C" __global__ void rank_step(const long long* offsets, const long long* src,
-    const double* probability, const double* previous, double* next, const double* dangling,
-    double alpha, long long n, long long rows) {
-    long long i = (long long)blockIdx.x*blockDim.x + threadIdx.x;
-    if (i >= rows) return;
-    double total = 0.;
-    for (long long j=offsets[i]; j<offsets[i+1]; ++j)
-        total += previous[src[j]] * probability[j];
-    next[i] = (1.-alpha + alpha*dangling[0]) / (double)n + alpha*total;
-}
-
 __device__ int root_of(int* parent, int v) {
     int p;
     while ((p = atomicAdd(parent+v, 0)) != v) v = p;

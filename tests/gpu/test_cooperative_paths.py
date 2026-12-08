@@ -63,3 +63,28 @@ def test_gpu_paths_keep_frontier_order_and_target_scope(gpu_count):
             eg.multi_source_bellman_ford(g, ["s"], weight="cost", target="alone")
     finally:
         gpu.disable()
+
+@pytest.mark.gpu
+def test_batched_paths_preserve_precision_and_weight_epochs(gpu_count):
+    import easygraph as eg
+    from easygraph import gpu
+    from easygraph.utils.exception import EasyGraphError
+    from easygraph.utils.gpu_runtime import call_without_gpu
+
+    graph = branching_graph(eg)
+    sources = ["s", "alone", "a", "b", "s"]
+    gpu.enable(devices=range(gpu_count))
+    try:
+        for weight in (1, 0.12345678901234567, (1 << 24) + 1):
+            graph["s"]["a"]["cost"] = weight
+            for function in (eg.multi_source_dijkstra, eg.multi_source_bellman_ford):
+                expected = call_without_gpu(lambda: function(graph, sources, weight="cost"))
+                assert function(graph, sources, weight="cost") == expected
+        graph.add_edge("b", "a", cost=-3)
+        assert eg.multi_source_bellman_ford(graph, ["alone"], weight="cost") == {
+            "alone": {"alone": 0}
+        }
+        with pytest.raises(EasyGraphError, match="Negative weight cycle"):
+            eg.multi_source_bellman_ford(graph, ["alone", "s"], weight="cost")
+    finally:
+        gpu.disable()

@@ -184,3 +184,57 @@ def test_cuda_compiler_probe_falls_back_only_for_automatic_placement(monkeypatch
         else:
             with pytest.raises(RuntimeError, match="cannot run kernels"):
                 cfg.compatible(devices)
+
+
+@pytest.mark.parametrize("kind", [eg.Graph, eg.DiGraph])
+def test_snapshot_preserves_public_order_loops_and_readonly_unit_weights(kind):
+    graph = kind()
+    a, b, c = ("left", 4), 3, "right"
+    graph.add_edges_from([(b, a), (a, c), (a, a), (a, b)])
+    expected = [(u, v) for u, v, _ in graph.edges]
+    graph.cache.clear()
+    state = PreparedGraph(graph, DeviceViews(0))
+    u, v, unit = state.edges()
+    assert [(state.labels[i], state.labels[j]) for i, j in zip(u, v)] == expected
+    assert "edge" not in graph.cache
+    assert unit.strides == state.csr()[2].strides == (0,)
+    graph[a][b][None] = 12
+    state.refresh()
+    np.testing.assert_array_equal(state.edges()[2], np.ones(len(expected)))
+    assert state._positions is None
+
+
+def test_snapshot_respects_graph_subclass_and_explicit_edge_order():
+    class ReverseGraph(eg.Graph):
+        @property
+        def edges(self):
+            return list(reversed(super().edges))
+
+    for graph in (eg.Graph(), ReverseGraph()):
+        graph.add_edges_from([(3, 1), (3, 2), (2, 1)])
+        if type(graph) is eg.Graph:
+            graph.cache["edges"] = list(reversed(graph.edges))
+        expected = [(u, v) for u, v, _ in graph.edges]
+        state = PreparedGraph(graph, DeviceViews(0))
+        u, v, _ = state.edges()
+        assert [(state.labels[i], state.labels[j]) for i, j in zip(u, v)] == expected
+
+
+@pytest.mark.parametrize("kind", [eg.Graph, eg.DiGraph])
+@pytest.mark.parametrize("loop", [True, False])
+def test_clustering_reuses_equivalent_cached_adjacency(kind, loop):
+    from easygraph.gpu._cooperative_topology import _clustering_view
+
+    graph = kind()
+    graph.add_edges_from([(0, 1), (1, 2), (0, 2), (1, 0)])
+    if loop:
+        graph.add_edge(2, 2)
+    state = PreparedGraph(graph, DeviceViews(0))
+    cold = _clustering_view(state, None)
+    assert state.cached_adjacency() is None
+    ptr, col, _ = state.csr("weight")
+    hot = _clustering_view(state, None)
+    for before, after in zip(cold, hot):
+        np.testing.assert_array_equal(before, after)
+    if not loop and not graph.is_directed():
+        assert hot[0] is ptr and hot[1] is col
