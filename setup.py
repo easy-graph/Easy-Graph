@@ -205,7 +205,7 @@ setuptools.setup(
     ] + default_torch_requirements(),
     extras_require={
         "cuda12": ["cupy-cuda12x>=13; python_version >= '3.10'"],
-        "cuda13": ["cupy-cuda13x>=14; python_version >= '3.10'"],
+        "cuda13": ["cupy-cuda13x>=13.6; python_version >= '3.10'"],
         "torch": [
             "torch>=2.0",
             "fastjsonschema",

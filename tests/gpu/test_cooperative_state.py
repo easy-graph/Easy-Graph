@@ -149,3 +149,38 @@ def test_automatic_probe_skips_only_the_incompatible_device(monkeypatch):
     assert cfg.probe() == (0, 1)
     assert not cfg.compatible((0,)) and cfg.devices == (1,)
     assert cfg.compatible((1,))
+
+
+def test_cuda_compiler_probe_falls_back_only_for_automatic_placement(monkeypatch):
+    from easygraph.gpu import _cooperative as backend
+    from contextlib import nullcontext
+
+    class CompileError(Exception):
+        pass
+
+    def fail(*args, **kwargs):
+        raise CompileError("unusable NVRTC")
+
+    runtime = SimpleNamespace(
+        getDeviceCount=lambda: 1,
+        getDeviceProperties=lambda i: {"major": 8},
+        CUDARuntimeError=RuntimeError,
+    )
+    cp = SimpleNamespace(
+        cuda=SimpleNamespace(
+            runtime=runtime,
+            Device=lambda _: nullcontext(),
+            compiler=SimpleNamespace(CompileException=CompileError),
+        ),
+        int32=np.int32,
+        arange=fail,
+    )
+    monkeypatch.setitem(sys.modules, "cupy", cp)
+    for requested in (None, (0,)):
+        cfg = backend.Configuration(requested, 128)
+        devices = cfg.probe()
+        if requested is None:
+            assert not cfg.compatible(devices)
+        else:
+            with pytest.raises(RuntimeError, match="cannot run kernels"):
+                cfg.compatible(devices)

@@ -643,6 +643,16 @@ def _mst(graph, devices, weight="weight", algorithm="kruskal", ignore_nan=False)
             selected.sort(key=lambda e: (w[e], e))
     original = graph.original
     result = original.__class__()
+    from easygraph.classes.graph import Graph
+    from easygraph.functions.path.mst import _populate_mst_tree_fast
+
+    if type(original) is Graph and original.edge_attr_dict_factory is dict:
+        adjacency = original.adj
+        endpoints = ((graph.labels[u[e]], graph.labels[v[e]]) for e in selected)
+        records = ((a, b, adjacency[a][b]) for a, b in endpoints)
+        if _populate_mst_tree_fast(result, original, records, edge_data=True):
+            return result
+        result = Graph()
     if hasattr(original, "_copy_edge_attr_factory_to"):
         original._copy_edge_attr_factory_to(result)
     result.add_nodes_from(graph.labels)

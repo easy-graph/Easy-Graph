@@ -695,7 +695,7 @@ class UnionFind:
             self.parents[r] = root
 
 
-def _populate_mst_tree_fast(T, G, edges, weight="weight"):
+def _populate_mst_tree_fast(T, G, edges, weight="weight", *, edge_data=False):
     """Populate an EasyGraph MST result without per-edge public API overhead."""
     try:
         # The undirected bulk layout does not maintain DiGraph._pred. Its
@@ -723,8 +723,8 @@ def _populate_mst_tree_fast(T, G, edges, weight="weight"):
         T._id = len(nodes)
         adj = T._adj
 
-        for u, v, w in edges:
-            datadict = new_edge_attrs({weight: w})
+        for u, v, value in edges:
+            datadict = new_edge_attrs(value if edge_data else {weight: value})
             adj[u][v] = datadict
             adj[v][u] = datadict
 

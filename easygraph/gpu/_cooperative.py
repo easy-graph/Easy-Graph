@@ -10,7 +10,7 @@ from time import perf_counter
 from weakref import WeakKeyDictionary, finalize, ref
 
 from ._cooperative_cuda import UnsupportedInput
-from easygraph.utils.gpu_runtime import is_gpu_suspended
+from easygraph.utils.gpu_runtime import gpu_runtime_enabled, is_gpu_suspended
 
 from ._prepared_graph import DeviceViews, PreparedGraph, RequestGraph
 
@@ -55,7 +55,7 @@ class Configuration:
             return self.devices
         try:
             import cupy as cp
-        except ImportError:
+        except (ImportError, OSError):
             if self.requested is not None:
                 raise RuntimeError(
                     "Install a CuPy build compatible with your CUDA driver"
@@ -78,6 +78,9 @@ class Configuration:
     def compatible(self, devices):
         import cupy as cp
 
+        compile_error = getattr(
+            getattr(cp.cuda, "compiler", None), "CompileException", RuntimeError
+        )
         for d in devices:
             if d in self.verified:
                 continue
@@ -88,7 +91,12 @@ class Configuration:
                     )
                 with cp.cuda.Device(d):
                     cp.arange(1, dtype=cp.int32).get()
-            except (cp.cuda.runtime.CUDARuntimeError, OSError, RuntimeError) as exc:
+            except (
+                cp.cuda.runtime.CUDARuntimeError,
+                OSError,
+                RuntimeError,
+                compile_error,
+            ) as exc:
                 if self.requested is not None:
                     raise RuntimeError(
                         "The selected CUDA backend cannot run kernels"
@@ -159,9 +167,21 @@ def dispatch(operation, signature, args, kwargs):
     bound.apply_defaults()
     params = dict(bound.arguments)
     graph = params.pop("G", None)
+    if getattr(graph, "cflag", False):
+        # Native graphs keep their original API. When the legacy GPU switch is on,
+        # a missing or unusable driver must still allow a CPU-native call.
+        if config.requested is None and gpu_runtime_enabled():
+            with _guard:
+                visible = config.probe()
+                if not visible or not config.compatible(visible[:1]):
+                    _last.set(
+                        {"backend": "default", "reason": "no compatible CUDA device"}
+                    )
+                    return _CPU_FALLBACK
+        return _UNHANDLED
     if graph is None or getattr(graph, "_mutation_generation", None) is None:
         return _UNHANDLED
-    if graph.is_multigraph() or getattr(graph, "cflag", False):
+    if graph.is_multigraph():
         return _UNHANDLED
     if (operation in ("scc", "weak_wcc") and not graph.is_directed()) or (
         operation in ("mst", "wcc") and graph.is_directed()

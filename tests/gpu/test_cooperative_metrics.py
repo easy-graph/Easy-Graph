@@ -180,3 +180,29 @@ def test_session_close_waits_for_borrowed_worker(
     np.testing.assert_allclose(
         values, [expected[v] for v in graph.nodes], atol=1.0e-10, equal_nan=True
     )
+
+def test_centrality_deep_tied_layers(gpu):
+    import easygraph as eg
+    import networkx as nx
+
+    graph, reference = eg.DiGraph(), nx.DiGraph()
+    edges = [(i, i + 1) for i in range(74)]
+    edges += [(74, i) for i in range(75, 145)]
+    edges += [(i, 145) for i in range(75, 145)]
+    for g in (graph, reference):
+        g.add_nodes_from(range(147))
+        g.add_edges_from(edges)
+
+    expected_bc = nx.betweenness_centrality(reference, endpoints=True)
+    np.testing.assert_allclose(
+        eg.betweenness_centrality(graph, endpoints=True),
+        [expected_bc[i] for i in range(147)],
+        rtol=1e-9,
+        atol=1e-12,
+    )
+    sources = [74, 33, 0, 145, 146, 33]
+    outbound = nx.closeness_centrality(reference.reverse())
+    np.testing.assert_allclose(
+        eg.closeness_centrality(graph, sources=sources),
+        [outbound[node] for node in sources],
+    )

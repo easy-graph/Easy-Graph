@@ -146,20 +146,48 @@ def assert_equal(a,b):
         assert math.isclose(a,b,rel_tol=1e-6,abs_tol=1e-8) or (math.isnan(a) and math.isnan(b)), (a,b)
 
 
-def profile_devices(fn):
-    import torch
-    from torch.profiler import ProfilerActivity, profile
-    with profile(activities=[ProfilerActivity.CPU,ProfilerActivity.CUDA]) as prof:
-        fn()
-    counts = {}
-    for ev in prof.events():
-        if ev.device_type != torch.autograd.DeviceType.CUDA:
-            continue
-        if any(x in ev.name.lower() for x in ('memcpy','memset','synchronize','context sync','[memory]')):
-            continue
-        device = int(ev.device_index)
-        counts[device] = counts.get(device,0)+1
-    return counts
+def profile_devices(calls, count):
+    """Measure real, completed kernels directly through NVIDIA CUPTI."""
+    import ctypes
+    import cupy as cp
+    from cupti import cupti
+
+    kind = cupti.ActivityKind.CONCURRENT_KERNEL
+    records = []
+
+    def completed(batch):
+        records.extend((r.device_id, r.start, r.end) for r in batch if r.kind == kind)
+
+    def synchronize():
+        for device in range(count):
+            with cp.cuda.Device(device):
+                cp.cuda.runtime.deviceSynchronize()
+
+    synchronize()
+    cupti.activity_register_callbacks(lambda: (8 * 1024 * 1024, 0), completed)
+    cupti.activity_enable(kind)
+    try:
+        for fn, row in calls:
+            records.clear()
+            start = cupti.get_timestamp()
+            fn()
+            synchronize()
+            end = cupti.get_timestamp()
+            cupti.activity_flush_all(1)
+            counts = {}
+            for device, first, last in records:
+                if not start <= first <= last <= end:
+                    raise RuntimeError(f"Kernel outside {row['function']} profiling window")
+                counts[device] = counts.get(device, 0) + 1
+            dropped = ctypes.c_size_t()
+            cupti.activity_get_num_dropped_records(0, 0, ctypes.addressof(dropped))
+            if dropped.value:
+                raise RuntimeError(f"CUPTI dropped {dropped.value} activity records")
+            row['kernel_counts'] = counts
+    finally:
+        cupti.activity_disable(kind)
+        cupti.finalize()
+
 
 
 def main():
@@ -171,7 +199,7 @@ def main():
     p.add_argument('--repeats',type=int,default=5)
     p.add_argument('--only',nargs='+')
     p.add_argument('--backend',choices=('cooperative','auto','legacy','cpu'),default='cooperative')
-    p.add_argument('--profile',action='store_true')
+    p.add_argument('--profile',action='store_true',help='collect device kernel counts after timing (requires cupti-python matching CUDA)')
     p.add_argument('--output',type=Path,required=True)
     a=p.parse_args()
     if a.backend in ('cooperative','auto'):
@@ -182,6 +210,7 @@ def main():
         os.environ['EASYGRAPH_ENABLE_GPU']='TRUE'
     data={'backend':a.backend,'count':a.count,'nodes':a.nodes,'seed':a.seed,'graph':a.graph,
           'CUDA_VISIBLE_DEVICES':os.environ.get('CUDA_VISIBLE_DEVICES'),'rows':[]}
+    to_profile=[]
     for name,fn,oracle,normalize in public_cases(a.nodes,a.seed,a.graph):
         if a.only and name not in a.only:
             continue
@@ -197,7 +226,7 @@ def main():
             row['p95_ms']=float(np.percentile(row['wall_ms'][1:],95))
             row['decision']=eg.gpu.last_execution() if a.backend in ('cooperative','auto') else None
             if a.profile:
-                row['kernel_counts']=profile_devices(fn)
+                to_profile.append((fn,row))
             row['correct']=True
         except Exception as e:
             import traceback
@@ -205,6 +234,10 @@ def main():
         data['rows'].append(row)
         a.output.write_text(json.dumps(data,indent=2))
         print(name,row.get('median_ms'),row.get('kernel_counts'),row.get('error'),flush=True)
+    if to_profile:
+        profile_devices(to_profile, a.count)
+        a.output.write_text(json.dumps(data,indent=2))
+        print('CUDA kernel counts', {r['function']: r['kernel_counts'] for _, r in to_profile}, flush=True)
     if not all(r['correct'] for r in data['rows']):
         raise SystemExit(1)
 

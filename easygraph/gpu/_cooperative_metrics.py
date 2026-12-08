@@ -415,13 +415,17 @@ def _centrality(
     # unweighted frontier in parallel. Positive weighted paths use a per-source
     # Dijkstra heap. Bound total scratch across devices rather than allocating
     # an n by n result matrix.
-    ids = (
-        np.arange(n, dtype=np.int64)
-        if chosen is None
-        else np.asarray(chosen, dtype=np.int64)
-    )
-    stride = (28 if op == "bc" else 12) if weight is None else 48
-    cap = max(1, min(512, (8 << 20) // max(len(devices) * n * stride, 1)))
+    ids = None if chosen is None else np.asarray(chosen, dtype=np.int64)
+    parallel_frontier = weight is None and n < np.iinfo(np.int32).max
+    if parallel_frontier:
+        row_bytes = n * 24 if op == "bc" else n * 4 + ((n + 31) // 32) * 4
+    else:
+        row_bytes = n * 48
+    # Keep the same aggregate workspace ceiling and its per-device granularity.
+    # Reuse the memory saved per source for more concurrent frontier blocks.
+    reference_stride = (28 if op == "bc" else 12) if parallel_frontier else 48
+    reference_row = n * reference_stride
+    reference_cap = max(1, min(512, (8 << 20) // (len(devices) * reference_row)))
     partials = []
     for d, lo, hi in _parts(num_sources, devices):
         with cp.cuda.Device(d):
@@ -431,17 +435,30 @@ def _centrality(
                 lambda: tuple(cp.asarray(x) for x in (offsets, indices, weights)),
             )
             aggregate = cp.zeros(n) if op == "bc" else cp.empty(1)
-            batch = min(cap, hi - lo)
+            source_count = hi - lo
+            reference_batch = min(reference_cap, source_count)
+            budget = reference_batch * reference_row
+            batch = min(512, source_count, max(1, budget // row_bytes))
+            # Upload caller-specified IDs once when they fit alongside the rows.
+            # Very long lists retain bounded batches. Contiguous IDs need no upload.
+            uploaded = None
+            if ids is not None:
+                budget += reference_batch * ids.itemsize
+                with_ids = (budget - source_count * ids.itemsize) // row_bytes
+                if with_ids >= 1:
+                    batch = min(batch, with_ids)
+                    uploaded = cp.asarray(ids[lo:hi])
+                else:
+                    batch = min(batch, max(1, budget // (row_bytes + ids.itemsize)))
             shape = (batch, n)
-            if weight is None and n < np.iinfo(np.int32).max:
-                distances = cp.empty(shape, dtype=np.int32)
+            if parallel_frontier:
+                dist_shape = shape if op == "bc" else (batch, (n + 31) // 32)
+                distances = cp.empty(dist_shape, dtype=np.int32)
                 order = cp.empty(shape, dtype=np.int32)
-                layers = cp.empty((batch, n + 1), dtype=np.int32)
                 bc_shape = shape if op == "bc" else (1,)
                 sigma = cp.empty(bc_shape)
                 delta = cp.empty(bc_shape)
-                state = (distances, order, layers, sigma, delta)
-                parallel_frontier = True
+                state = (distances, order, sigma, delta)
             else:
                 state = (
                     cp.empty(shape),
@@ -451,23 +468,31 @@ def _centrality(
                     cp.empty(shape, dtype=np.int64),
                     cp.empty(shape, dtype=np.int64),
                 )
-                parallel_frontier = False
             cs = cp.empty(hi - lo) if op == "closeness" else cp.empty(1)
-            for begin in range(lo, hi, batch):
-                end = min(hi, begin + batch)
-                selected = cp.asarray(ids[begin:end])
+            reuse_rows = parallel_frontier and (ids is None or uploaded is not None)
+            group = source_count if reuse_rows else batch
+            for begin in range(lo, hi, group):
+                end = min(hi, begin + group)
+                if ids is None:
+                    selected = np.uint64(0)  # CUDA derives the ID from the source offset.
+                elif uploaded is not None:
+                    selected = uploaded[begin - lo : end - lo]
+                else:
+                    selected = cp.asarray(ids[begin:end])
                 scores = cs[begin - lo : end - lo] if op == "closeness" else cs
                 if parallel_frontier:
                     _kernel("centrality_frontier")(
-                        (end - begin,),
+                        (min(batch, end - begin),),
                         (128,),
                         (
                             *data[:2],
                             selected,
+                            np.int64(begin),
                             *state,
                             aggregate,
                             scores,
                             np.int32(n),
+                            np.int64(end - begin),
                             np.int32(op == "bc"),
                             np.int32(endpoints),
                         ),
@@ -479,6 +504,7 @@ def _centrality(
                         (
                             *data,
                             selected,
+                            np.int64(begin),
                             *state,
                             aggregate,
                             scores,
@@ -599,29 +625,23 @@ extern "C" __global__ void ego(const long long* offset, const long long* alters,
 // One block owns one source. Only reachability, distances and the current
 // frontier are needed for closeness. Brandes also records the shortest-path
 // multiplicities and reverses the same level order to accumulate dependencies.
-extern "C" __global__ void centrality_frontier(const long long* offsets, const long long* cols,
-    const long long* sources, int* all_dist, int* all_order, int* all_layers,
-    double* all_sigma, double* all_delta, double* scores, double* closeness,
-    int n, int bc, int endpoints) {
-    long long slot=blockIdx.x;
+__device__ void frontier_source(const long long* offsets, const long long* cols,
+    int source, int* dist, long long width, int* order, double* sigma, double* delta,
+    double* scores, double* closeness, int n, int bc, int endpoints) {
     int lane=threadIdx.x;
-    int* dist=all_dist+slot*n;
-    int* order=all_order+slot*n;
-    int* layers=all_layers+slot*((long long)n+1);
-    double* sigma=bc ? all_sigma+slot*n : all_sigma;
-    double* delta=bc ? all_delta+slot*n : all_delta;
-    int source=(int)sources[slot];
     __shared__ int start, stop, size, depth;
     __shared__ long long distance_sum;
-    for (int v=lane; v<n; v+=blockDim.x) {
-        dist[v]=-1;
+    __shared__ int level_begin[64];
+    for (long long v=lane; v<width; v+=blockDim.x) {
+        dist[v]=bc ? -1 : 0;
         if (bc) sigma[v]=0.;
     }
     __syncthreads();
     if (lane==0) {
         start=0; stop=size=1; depth=0; distance_sum=0;
-        order[0]=source; dist[source]=0; layers[0]=0; layers[1]=1;
-        if (bc) sigma[source]=1.;
+        order[0]=source;
+        if (bc) { level_begin[0]=0; dist[source]=0; sigma[source]=1.; }
+        else ((unsigned*)dist)[source>>5] = 1u << (source&31);
     }
     __syncthreads();
     while (start<stop) {
@@ -629,26 +649,55 @@ extern "C" __global__ void centrality_frontier(const long long* offsets, const l
             int v=order[i];
             for (long long j=offsets[v]; j<offsets[v+1]; ++j) {
                 int w=(int)cols[j];
-                int old=atomicCAS(dist+w,-1,depth+1);
-                if (old==-1) order[atomicAdd(&size,1)]=w;
-                if (bc && (old==-1 || old==depth+1)) atomicAdd(sigma+w,sigma[v]);
+                bool first;
+                if (bc) {
+                    int old=atomicCAS(dist+w,-1,depth+1);
+                    first=old==-1;
+                    if (first || old==depth+1) atomicAdd(sigma+w,sigma[v]);
+                } else {
+                    unsigned mask=1u << (w&31);
+                    first=!(atomicOr(((unsigned*)dist)+(w>>5),mask)&mask);
+                }
+                if (first) order[atomicAdd(&size,1)]=w;
             }
         }
         __syncthreads();
         if (lane==0) {
             start=stop; stop=size;
-            if (start<stop) { ++depth; layers[depth+1]=size; distance_sum+=(long long)(stop-start)*depth; }
+            if (start<stop) { ++depth; if (bc && depth<64) level_begin[depth]=start; distance_sum+=(long long)(stop-start)*depth; }
         }
         __syncthreads();
     }
     if (!bc) {
-        if (lane==0) closeness[slot]=(distance_sum>0 && n>1) ?
+        if (lane==0) *closeness=(distance_sum>0 && n>1) ?
             (double)(size-1)*(size-1)/((double)(n-1)*distance_sum) : 0.;
         return;
     }
     if (lane==0 && endpoints) atomicAdd(scores+source, (double)(size-1));
+    // Small-diameter graphs keep all layer starts in shared memory. For a
+    // deeper graph, the BFS queue is ordered by distance, including ties.
     for (int level=depth; level>=0; --level) {
-        for (int i=layers[level]+lane; i<layers[level+1]; i+=blockDim.x) {
+        int first, last;
+        if (depth<64) {
+            first=level_begin[level];
+            last=(level==depth) ? size : level_begin[level+1];
+        } else {
+            if (lane==0) {
+                stop=(level==depth) ? size : start;
+                int lo=0, hi=stop;
+                if (level<64) lo=level_begin[level];
+                else if (stop<=1 || dist[order[stop-2]]<level) lo=stop-1;
+                else while (lo<hi) {
+                    int mid=lo+(hi-lo)/2;
+                    if (dist[order[mid]]<level) lo=mid+1;
+                    else hi=mid;
+                }
+                start=lo;
+            }
+            __syncthreads();
+            first=start; last=stop;
+        }
+        for (int i=first+lane; i<last; i+=blockDim.x) {
             int v=order[i];
             double contribution=0.;
             for (long long j=offsets[v]; j<offsets[v+1]; ++j) {
@@ -662,8 +711,24 @@ extern "C" __global__ void centrality_frontier(const long long* offsets, const l
     }
 }
 
+extern "C" __global__ void centrality_frontier(const long long* offsets,
+    const long long* cols, const long long* sources, long long source_begin,
+    int* all_dist, int* all_order, double* all_sigma, double* all_delta,
+    double* scores, double* closeness, int n, long long num_sources, int bc, int endpoints) {
+    long long slot=blockIdx.x;
+    long long width=bc ? n : (n+31LL)/32;
+    for (long long i=slot; i<num_sources; i+=gridDim.x) {
+        int source=(int)(sources ? sources[i] : source_begin+i);
+        frontier_source(offsets, cols, source, all_dist+slot*width, width,
+            all_order+slot*n, bc ? all_sigma+slot*n : all_sigma,
+            bc ? all_delta+slot*n : all_delta, scores, bc ? closeness : closeness+i,
+            n, bc, endpoints);
+        __syncthreads();
+    }
+}
+
 extern "C" __global__ void centrality(const long long* offsets, const long long* cols,
-    const double* weights, const long long* sources, double* distances, double* multiplicity,
+    const double* weights, const long long* sources, long long source_begin, double* distances, double* multiplicity,
     double* dependency, long long* visit_order, long long* heaps, long long* positions, double* scores,
     double* closeness, long long n, long long batch, int bc, int endpoints, int weighted) {
     long long t = (long long)blockDim.x*blockIdx.x + threadIdx.x;
@@ -675,7 +740,7 @@ extern "C" __global__ void centrality(const long long* offsets, const long long*
     long long* heap = weighted ? heaps+t*n : heaps;
     long long* position = weighted ? positions+t*n : positions;
     for (long long v=0; v<n; ++v) { d[v] = __longlong_as_double(0x7ff0000000000000LL); sigma[v]=0.; delta[v]=0.; if (weighted) position[v]=-1; }
-    long long source=sources[t], head=0, tail=0;
+    long long source=sources ? sources[t] : source_begin+t, head=0, tail=0;
     double distance_sum=0.;
     d[source]=0.; sigma[source]=1.;
     long long heap_size=0;
