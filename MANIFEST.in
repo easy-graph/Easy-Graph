@@ -6,3 +6,5 @@ include scripts/PYTHON_RELEASE.md
 recursive-include scripts/tests *.py
 include easygraph/_torch_compatibility.json
 recursive-include cpp_easygraph *
+include easygraph/nn/convs/graphs/weighted.cpp
+recursive-include easygraph/nn/convs/graphs/_cuda/native *.cc *.cu *.cuh

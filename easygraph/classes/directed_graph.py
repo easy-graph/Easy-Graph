@@ -1297,9 +1297,9 @@ class DiGraph(Graph):
 
 
 try:
-    import cpp_easygraph
+    from cpp_easygraph import DiGraph as _CppDiGraph
 
-    class DiGraphC(cpp_easygraph.DiGraph):
+    class DiGraphC(_CppDiGraph):
         cflag = 1
 
 except ImportError:

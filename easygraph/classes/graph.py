@@ -496,6 +496,142 @@ class Graph:
             )
         return self.cache["L_GCN"]
 
+    @property
+    def edge_index(self):
+        """GCN edges with one self-loop per node, in node insertion order."""
+        torch = require_torch("Graph GCN edges")
+        if "edge_index" not in self.cache:
+            import numpy as np
+
+            if self.is_directed() or self.is_multigraph():
+                raise ValueError("GCN requires an undirected simple Graph")
+            # Count first, then write contiguous rows without allocating a
+            # Python pair per edge. Preserve adjacency order and existing loops.
+            ids = {node: i for i, node in enumerate(self.nodes)}
+            sizes = np.fromiter((len(v) for v in self._adj.values()), dtype=np.int64)
+            missing = np.fromiter(
+                (ids[u] for u in self.nodes if u not in self._adj[u]), dtype=np.int64
+            )
+            count = int(sizes.sum())
+            edges = np.empty((2, count + len(missing)), dtype=np.int64)
+            rows = np.fromiter((ids[u] for u in self._adj), dtype=np.int64)
+            edges[0, :count] = np.repeat(rows, sizes)
+            edges[1, :count] = np.fromiter(
+                (ids[v] for neighbors in self._adj.values() for v in neighbors),
+                dtype=np.int64, count=count,
+            )
+            edges[:, count:] = missing
+            self.cache["edge_index"] = torch.from_numpy(edges).to(self.device)
+        return self.cache["edge_index"]
+
+    @property
+    def norm_info(self):
+        """Weighted D_hat^-1/2 A_hat D_hat^-1/2, including self-loop degrees."""
+        torch = require_torch("Graph GCN normalization")
+        if "norm_info" not in self.cache:
+            row, col = self.edge_index
+            import numpy as np
+
+            values = np.ones(row.numel(), dtype=np.float32)
+            count = sum(map(len, self._adj.values()))
+            values[:count] = np.fromiter(
+                (attrs.get("weight", 1.0) for neighbors in self._adj.values()
+                 for attrs in neighbors.values()), dtype=np.float32, count=count,
+            )
+            if not np.isfinite(values).all() or (values < 0).any():
+                raise ValueError("GCN requires finite nonnegative edge weights")
+            weights = torch.from_numpy(values).to(self.device)
+            degree = weights.new_zeros(len(self.nodes))
+            degree.scatter_add_(0, row, weights)
+            inv_sqrt = degree.pow(-0.5)
+            inv_sqrt.masked_fill_(torch.isinf(inv_sqrt), 0)
+            norm = inv_sqrt[row] * weights * inv_sqrt[col]
+            self.cache["norm_info"] = (row, col, norm)
+        return self.cache["norm_info"]
+
+    @property
+    def adj_t(self):
+        """Normalized sparse adjacency in node insertion order."""
+        try:
+            from torch_sparse import SparseTensor
+        except ImportError as exc:
+            raise ImportError(
+                "Graph.build_adj_gp requires torch-sparse matching your PyTorch build."
+            ) from exc
+
+        if "adj_t" not in self.cache:
+            row, col, norm = self.norm_info
+            self.cache["adj_t"] = SparseTensor(
+                row=row, col=col, value=norm,
+                sparse_sizes=(len(self.nodes), len(self.nodes)),
+            )
+        return self.cache["adj_t"]
+
+    def build_adj_gp(
+        self, nparts: int = 4, prune_block_size: int = 64, prune_threshold: int = 8
+    ):
+        """Cache a METIS-reordered full GCN matrix on the graph's device.
+
+        METIS runs on CPU through torch_sparse. Features, labels and masks
+        must follow node insertion order before indexing them with gp_perm.
+        The prune arguments are retained for compatibility and do not prune.
+        """
+        torch = require_torch("Graph GCN partitioning")
+        if type(nparts) is not int or not 1 <= nparts <= len(self.nodes):
+            raise ValueError("nparts must be an integer between 1 and the node count")
+        if ("adj_gp" not in self.cache or "adj_gp_t" not in self.cache
+                or self.cache.get("gp_nparts") != nparts):
+            # Keep METIS off CUDA, even when g.to('cuda') was called first.
+            adj = self.adj_t.cpu()
+            n = len(self.nodes)
+            if nparts == 1 or adj.nnz() == n:
+                # Isolated nodes only have self-loops. Any partition is valid.
+                perm = torch.arange(n)
+                partptr = torch.arange(nparts + 1) * n // nparts
+                reordered = self.adj_t
+            else:
+                _, partptr, perm = adj.remove_diag().partition(nparts)
+                reordered = adj.permute(perm).to(self.device)
+            self.cache["gp_partptr"] = partptr.cpu().unique_consecutive()
+            self.cache["adj_gp"] = reordered
+            self.cache["adj_gp_t"] = reordered.t()
+            self.cache["gp_perm"] = perm.to(self.device)
+            self.cache["gp_inv_perm"] = torch.argsort(perm).to(self.device)
+            self.cache["gp_nparts"] = nparts
+        return
+
+    def to(self, device):
+        """Move tensor caches and ndata in place and return this graph.
+
+        Graph topology remains in Python dictionaries. Tensor caches created
+        after this call also use the selected device.
+        """
+        torch = require_torch("Graph device transfer")
+        try:
+            from torch_sparse import SparseTensor
+        except ImportError:
+            SparseTensor = ()
+
+        device = torch.device(device)
+
+        def move(value):
+            if isinstance(value, (torch.Tensor, SparseTensor)):
+                return value.to(device)
+            if isinstance(value, dict):
+                return {key: move(item) for key, item in value.items()}
+            if isinstance(value, tuple):
+                return tuple(move(item) for item in value)
+            if isinstance(value, list):
+                return [move(item) for item in value]
+            return value
+
+        cache = move(self.cache)
+        ndata = move(self._ndata)
+        self.cache = cache
+        self._ndata = ndata
+        self.device = device
+        return self
+
     def smoothing_with_GCN(self, X, drop_rate=0.0):
         r"""Return the smoothed feature matrix with GCN Laplacian matrix :math:`\mathcal{L}_{GCN}`.
 
@@ -1562,9 +1698,9 @@ class Graph:
 
 
 try:
-    import cpp_easygraph
+    from cpp_easygraph import Graph as _CppGraph
 
-    class GraphC(cpp_easygraph.Graph):
+    class GraphC(_CppGraph):
         cflag = 1
 
 except ImportError:

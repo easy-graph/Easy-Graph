@@ -165,7 +165,15 @@ setuptools.setup(
     long_description_content_type="text/markdown",
     url="https://github.com/easy-graph/Easy-Graph",
     packages=setuptools.find_packages(),
-    package_data={"easygraph": ["_torch_compatibility.json"]},
+    package_data={
+        "easygraph": ["_torch_compatibility.json"],
+        "easygraph.nn.convs.graphs": ["weighted.cpp"],
+        "easygraph.nn.convs.graphs._cuda": [
+            "native/*.cc",
+            "native/*.cu",
+            "native/*.cuh",
+        ],
+    },
     classifiers=[
         "Programming Language :: Python :: 3.8",
         "Programming Language :: Python :: 3.9",
@@ -203,6 +211,7 @@ setuptools.setup(
         "fastjsonschema",
     ] + default_torch_requirements(),
     extras_require={
+        "gcn": ["torch>=2.0", "torch-scatter", "torch-sparse"],
         "torch": [
             "torch>=2.0",
             "fastjsonschema",

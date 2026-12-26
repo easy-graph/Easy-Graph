@@ -4,6 +4,7 @@ from easygraph._optional import optional_torch_modules as _torch_imports
 
 if _HAS_TORCH:
     with _torch_imports():
+        from .graphs import GCN
         from .hypergraphs import DHCF
         from .hypergraphs import HGNN
         from .hypergraphs import HGNNP

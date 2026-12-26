@@ -4,6 +4,7 @@ from easygraph._optional import optional_torch_modules as _torch_imports
 
 if _HAS_TORCH:
     with _torch_imports():
+        from .convs import GCNConv
         from .convs.common import MLP
         from .convs.common import MultiHeadWrapper
         from .convs.hypergraphs import HGNNConv
