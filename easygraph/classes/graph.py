@@ -405,6 +405,16 @@ class Graph:
 
     def __setstate__(self, state):
         self.__dict__.update(state)
+        if "_mutation_generation" not in state:
+            # Pre-1.7 pickles can cache views of plain edge dictionaries.
+            # Rebuild those views after binding the restored edges below.
+            self._mutation_generation = 0
+            self.__dict__.setdefault("device", "cpu")
+            self.cache = {
+                key: value
+                for key, value in self.cache.items()
+                if key in ("_lazy_edges", "_lazy_edge_arrays", "_lazy_edge_count")
+            }
         implicit = self.__dict__.pop("_implicit_nodes", None)
         if implicit is not None:
             nodes, size, attributes, index = implicit
