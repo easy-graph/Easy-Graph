@@ -2,6 +2,7 @@ from collections.abc import Iterable
 from collections.abc import Iterator
 from itertools import chain
 from itertools import tee
+from operator import index
 
 
 __all__ = [
@@ -16,23 +17,27 @@ __all__ = [
 
 
 def split_len(nodes, step=30000):
-    ret = []
-    length = len(nodes)
-    for i in range(0, length, step):
-        ret.append(nodes[i : i + step])
-    if len(ret[-1]) * 3 < step:
-        ret[-2] = ret[-2] + ret[-1]
-        ret = ret[:-1]
-    return ret
+    """Split a sequence by size and join a short final block to its predecessor."""
+    step = index(step)
+    if step <= 0:
+        raise ValueError("step must be positive")
+    blocks = [nodes[i : i + step] for i in range(0, len(nodes), step)]
+    if len(blocks) > 1 and len(blocks[-1]) * 3 < step:
+        blocks[-2:] = [nodes[(len(blocks) - 2) * step :]]
+    return blocks
 
 
 def split(nodes, n):
-    ret = []
-    length = len(nodes)  # 总长
-    step = int(length / n) + 1  # 每份的长度
-    for i in range(0, length, step):
-        ret.append(nodes[i : i + step])
-    return ret
+    """Return at most n consecutive, nonempty blocks of nearly equal size."""
+    n = index(n)
+    if n <= 0:
+        raise ValueError("n must be positive")
+    length = len(nodes)
+    count = min(n, length)
+    return [
+        nodes[i * length // count : (i + 1) * length // count]
+        for i in range(count)
+    ]
 
 
 def nodes_equal(nodes1, nodes2):
@@ -75,50 +80,45 @@ def edges_equal(edges1, edges2, need_data=True):
         edge tuples (u, v), or
         edge tuples with data dicts (u, v, d), or
         edge tuples with keys and data dicts (u, v, k, d)
+    need_data : bool
+        If False, compare endpoints and multiplicities only.
 
     Returns
     -------
     bool
         True if edges are equal, False otherwise.
     """
+    from collections import Counter
     from collections import defaultdict
 
-    d1 = defaultdict(dict)
-    d2 = defaultdict(dict)
-    c1 = 0
-    for c1, e in enumerate(edges1):
-        u, v = e[0], e[1]
-        data = []
-        if need_data == True:
-            data = [e[2:]]
-            if v in d1[u]:
-                data = d1[u][v] + data
-        d1[u][v] = data
-        d1[v][u] = data
-    c2 = 0
-    for c2, e in enumerate(edges2):
-        u, v = e[0], e[1]
-        data = []
-        if need_data == True:
-            data = [e[2:]]
-            if v in d2[u]:
-                data = d2[u][v] + data
-        d2[u][v] = data
-        d2[v][u] = data
-    if c1 != c2:
-        return False
-    # can check one direction because lengths are the same.
-    for n, nbrdict in d1.items():
-        for nbr, datalist in nbrdict.items():
-            if n not in d2:
-                return False
-            if nbr not in d2[n]:
-                return False
-            d2datalist = d2[n][nbr]
-            for data in datalist:
-                if datalist.count(data) != d2datalist.count(data):
-                    return False
-    return True
+    if not need_data:
+        return Counter(frozenset(e[:2]) for e in edges1) == Counter(
+            frozenset(e[:2]) for e in edges2
+        )
+
+    # Keys and attribute dictionaries must match once per undirected edge.
+    remaining = defaultdict(list)
+    for edge in edges1:
+        remaining[frozenset(edge[:2])].append(edge[2:])
+    for edge in edges2:
+        endpoints = frozenset(edge[:2])
+        data = remaining.get(endpoints)
+        if not data:
+            return False
+        target = edge[2:]
+        for i, candidate in enumerate(data):
+            try:
+                if candidate == target:
+                    break
+            except ValueError:
+                # Array attributes can make just this comparison ambiguous.
+                continue
+        else:
+            return False
+        del data[i]
+        if not data:
+            del remaining[endpoints]
+    return not remaining
 
 
 # Recipe from the itertools documentation.

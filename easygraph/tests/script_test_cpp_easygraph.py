@@ -1,6 +1,6 @@
-import os
-
 from numbers import Number
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Iterator
 
 import easygraph as eg
@@ -16,20 +16,17 @@ def fuzzy_equal(o1, o2):
                 return False
         return True
     if isinstance(o1, Iterator) and isinstance(o2, Iterator):
-        return fuzzy_equal(list(o1), list(o2))
-    if isinstance(o1, list) and isinstance(
-        o2, list
-    ):  # every item in list1 should be in list2
+        return fuzzy_equal(tuple(o1), tuple(o2))
+    if isinstance(o1, list) and isinstance(o2, list):
         if len(o1) != len(o2):
             return False
+        remaining = list(o2)
         for item1 in o1:
-            belong = False
-            for item2 in o2:
+            for i, item2 in enumerate(remaining):
                 if fuzzy_equal(item1, item2):
-                    belong = True
+                    remaining.pop(i)
                     break
-            if not belong:
-                print(item1)
+            else:
                 return False
         return True
     if isinstance(o1, tuple) and isinstance(
@@ -94,6 +91,7 @@ class Tester:
         self.assert_object(r1, r2)
 
     def assert_graph(self, g1, g2):
+        self.assert_object(g1.is_directed(), g2.is_directed())
         self.assert_property("graph", g1, g2)
         self.assert_property("nodes", g1, g2)
         self.assert_property("edges", g1, g2)
@@ -125,13 +123,16 @@ class Tester:
 
         self.assert_property("adj")
 
-        with open("test.txt", "w") as f:
-            f.writelines(["6,7\n"])
-        self.run_method("add_edges_from_file", "test.txt")
-        with open("test.txt", "w") as f:
-            f.writelines(["8,9,10\n", "9,10,11\n"])
-        self.run_method("add_edges_from_file", "test.txt", True)
-        os.remove("test.txt")
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "edges.txt"
+            path.write_text("6,7\n", encoding="ascii")
+            self.run_method("add_edges_from_file", str(path))
+            path.write_text("8,9,10\n9,10,11\n", encoding="ascii")
+            self.run_method("add_edges_from_file", str(path), True)
+        for graph in (self.G1, self.G2):
+            self.assert_object(graph["6"]["7"], {})
+            self.assert_object(graph["8"]["9"], {"weight": 10})
+            self.assert_object(graph["9"]["10"], {"weight": 11})
         self.assert_property("edges")
 
         self.run_method("remove_node", "8")
@@ -173,8 +174,12 @@ class Tester:
         self.assert_object(self.G1.has_edge(-1, -1), False)
 
         G_2 = self.G2.py()
+        assert isinstance(G_2, self.class1)
+        assert list(G_2) == list(self.G2)
         self.assert_graph(self.G1, G_2)
         G_1 = self.G1.cpp()
+        assert isinstance(G_1, self.class2)
+        assert list(G_1) == list(self.G1)
         self.assert_graph(G_1, self.G2)
 
         G_1, G_2 = self.run_method("nodes_subgraph", [1, 2, 3, "6"])

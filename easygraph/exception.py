@@ -9,6 +9,7 @@ Base exceptions and errors for EasyGraph.
 __all__ = [
     "HasACycle",
     "NodeNotFound",
+    "EdgeNotFound",
     "EasyGraphAlgorithmError",
     "EasyGraphException",
     "EasyGraphError",
@@ -27,6 +28,22 @@ class EasyGraphException(Exception):
 
 class EasyGraphError(EasyGraphException):
     """Exception for a serious error in EasyGraph"""
+
+
+class EdgeNotFound(EasyGraphError, KeyError):
+    """Strict removal failed. Existing KeyError handlers still work."""
+
+    def __init__(self, u, v):
+        super().__init__(u, v)
+
+    def __str__(self):
+        from reprlib import repr as short
+
+        u, v = self.args
+        return (
+            f"No edge ({short(u)}, {short(v)}) in graph. "
+            "Use remove_edges_from to ignore absent edges."
+        )
 
 
 class EasyGraphPointlessConcept(EasyGraphException):

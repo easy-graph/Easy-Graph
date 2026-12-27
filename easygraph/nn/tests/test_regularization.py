@@ -1,12 +1,14 @@
-import easygraph as eg
+from importlib.util import find_spec
+
 import pytest
-import torch
-
-from easygraph.nn.regularization import EmbeddingRegularization
 
 
+@pytest.mark.skipif(find_spec("torch") is None, reason="Requires PyTorch")
 def test_embedding_reg():
-    print("EmbeddingRegularization" in eg.__dir__())
+    import torch
+
+    from easygraph.nn.regularization import EmbeddingRegularization
+
     emb_reg = EmbeddingRegularization(p=2, weight_decay=1e-4)
     embs = [torch.randn(10, 3), torch.randn(10, 3)]
     loss = emb_reg(*embs)

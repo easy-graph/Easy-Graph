@@ -52,6 +52,8 @@ class AmazonPhotoDataset(EasyGraphBuiltinDataset):
     >>> print(dataset.num_classes)
     """
 
+    _raw_files = ("amazon_co_buy_photo.npz",)
+
     def __init__(self, raw_dir=None, force_reload=False, verbose=True, transform=None):
         name = "amazon_photo"
         url = "https://data.dgl.ai/dataset/amazon_co_buy_photo.zip"
@@ -72,19 +74,18 @@ class AmazonPhotoDataset(EasyGraphBuiltinDataset):
             (data["adj_data"], data["adj_indices"], data["adj_indptr"]),
             shape=data["adj_shape"],
         )
+        g = eg.Graph()
+        g.add_edges_from(list(zip(*adj.nonzero())))
 
         features = sp.csr_matrix(
             (data["attr_data"], data["attr_indices"], data["attr_indptr"]),
             shape=data["attr_shape"],
-        ).todense()
+        ).toarray()
 
         labels = data["labels"]
 
-        g = eg.Graph()
-        g.add_edges_from(list(zip(*adj.nonzero())))
-
         for i in range(features.shape[0]):
-            g.add_node(i, feat=np.array(features[i]).squeeze(), label=int(labels[i]))
+            g.add_node(i, feat=features[i].squeeze(), label=int(labels[i]))
 
         self._g = g
         self._num_classes = len(np.unique(labels))
@@ -97,7 +98,8 @@ class AmazonPhotoDataset(EasyGraphBuiltinDataset):
             print(f"  NumClasses: {self._num_classes}")
 
     def __getitem__(self, idx):
-        assert idx == 0, "AmazonPhotoDataset only contains one graph"
+        if idx != 0:
+            raise IndexError("AmazonPhotoDataset only contains one graph")
         if self._g is None:
             raise ValueError("Graph has not been loaded or processed correctly.")
         return self._g if self._transform is None else self._transform(self._g)

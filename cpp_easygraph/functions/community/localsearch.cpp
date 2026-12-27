@@ -9,6 +9,8 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 #include "../../classes/graph.h"
+#include "../../classes/directed_graph.h"
+#include "../../classes/mutation.h"
 #include "../../common/utils.h"
 #include "../../classes/linkgraph.h"
 #include "localsearch.h"
@@ -84,9 +86,12 @@ py::object cpp_localsearch(
     py::object seed,
     py::object self_loop
 ) {
-    Graph_generate_linkgraph(G, py::str("weight"));
     Graph& G_ = G.cast<Graph&>();
-    Graph_L GL = G_._get_linkgraph_structure();
+    if (G_.csr_graph && G_.csr_graph->contiguous_zero_based)
+        throw py::value_error("cpp_localsearch does not support bulk CSR storage");
+    const auto layout = G_.links(G.attr("is_directed")().cast<bool>());
+    const graph_mutation::Generation before(G_);
+    const Graph_L& GL = *layout;
     py::dict id_to_node = G_.id_to_node;
     
     int n = GL.n;
@@ -94,12 +99,18 @@ py::object cpp_localsearch(
         return py::make_tuple(py::none(), py::list(), py::list(), py::dict(), py::dict(), py::none());
     }
     
+    const bool include_loops = self_loop.cast<bool>();
+    vector<int> degree(n + 1, 0);
     bool has_edges = false;
     for (int u = 1; u <= n; ++u) {
-        if (GL.head[u] != -1) {
-            has_edges = true;
-            break;
+        // The two links of an undirected loop give at most one degree increment.
+        bool loop = false;
+        for (int e = GL.head[u]; e != -1; e = GL.edges[e].next) {
+            if (GL.edges[e].to == u) loop = true;
+            else ++degree[u];
         }
+        if (degree[u]) has_edges = true;
+        if (include_loops && loop) ++degree[u];
     }
     if (!has_edges) {
         py::dict result_grouped;
@@ -128,25 +139,6 @@ py::object cpp_localsearch(
     }
     std::uniform_real_distribution<double> random_dist(0.0, 1.0);
     
-    unordered_set<int> selfloop_nodes;
-    bool has_selfloop = self_loop.cast<bool>();
-    if (!has_selfloop) {
-        selfloop_nodes.clear();
-    }
-    
-    vector<int> degree(n + 1, 0);
-    for (int u = 1; u <= n; ++u) {
-        int deg = 0;
-        for (int e = GL.head[u]; e != -1; e = GL.edges[e].next) {
-            deg++;
-        }
-        if (selfloop_nodes.count(u)) {
-            degree[u] = deg + 1;
-        } else {
-            degree[u] = deg;
-        }
-    }
-    
     unordered_map<int, vector<int>> dag_adj;
     unordered_map<int, vector<int>> dag_pred;
     
@@ -156,7 +148,7 @@ py::object cpp_localsearch(
         vector<pair<int, int>> neighbors;
         for (int e = GL.head[v]; e != -1; e = GL.edges[e].next) {
             int nn = GL.edges[e].to;
-            if (nn == v && selfloop_nodes.count(v)) continue;
+            if (nn == v) continue;
             int deg_nn = degree[nn];
             neighbors.push_back({nn, deg_nn});
         }
@@ -259,11 +251,6 @@ py::object cpp_localsearch(
         tree_distancetoroot[root] = 0;
     }
     
-    vector<int> visited(n + 1, 0);
-    for (int root : roots) {
-        visited[root] = 1;
-    }
-    
     while (!bfs_queue.empty()) {
         int parent, dist;
         std::tie(parent, dist) = bfs_queue.front();
@@ -328,6 +315,7 @@ py::object cpp_localsearch(
             vector<pair<int, int>> neighbors;
             for (int e = GL.head[vertex]; e != -1; e = GL.edges[e].next) {
                 int nn = GL.edges[e].to;
+                if (nn == vertex) continue;
                 int deg_nn = degree[nn];
                 neighbors.push_back({nn, deg_nn});
             }
@@ -497,8 +485,10 @@ py::object cpp_localsearch(
     
     bool all_same_degree = true;
     int first_deg = -1;
+    int last_active = 0;
     for (int i = 1; i <= n && all_same_degree; ++i) {
         if (degree[i] > 0) {
+            last_active = i;
             if (first_deg == -1) {
                 first_deg = degree[i];
             } else if (degree[i] != first_deg) {
@@ -507,9 +497,8 @@ py::object cpp_localsearch(
         }
     }
     
-    if (all_same_degree && n > 0) {
-        center_dcd.clear();
-        center_dcd.push_back(n);
+    if (all_same_degree && last_active) {
+        center_dcd.assign(1, last_active);
     }
     
     unordered_set<int> center_set(center_dcd.begin(), center_dcd.end());
@@ -520,14 +509,18 @@ py::object cpp_localsearch(
         tree_rootnode[node] = superior;
     }
     
-    for (int node = 0; node < n; ++node) {
+    for (int node = 1; node <= n; ++node) {
         if (degree[node] > 0 && center_set.count(node)) {
             tree_rootnode[node] = node;
         }
     }
     
-    for (int node = 0; node < n; ++node) {
-        if (degree[node] == 0) continue;
+    bool need_fallback = false;
+    for (int node = 1; node <= n; ++node) {
+        if (degree[node] == 0) {
+            if (GL.is_directed) need_fallback = true;
+            continue;
+        }
         vector<int> recent;
         recent.push_back(node);
         bool flag = false;
@@ -536,6 +529,7 @@ py::object cpp_localsearch(
             int j = tree_rootnode[node];
             if (j == -1 || find(recent.begin(), recent.end(), j) != recent.end()) {
                 tree_rootnode[node] = -1;
+                need_fallback = true;
                 flag = true;
                 break;
             }
@@ -544,30 +538,76 @@ py::object cpp_localsearch(
         }
     }
     
-    unordered_map<int, int> y_partition;
-    vector<int> y_dcd;
-    
-    for (int node = 1; node <= n; ++node) {
-        if (degree[node] == 0) continue;
-        int root = tree_rootnode[node];
-        if (root == -1 && !center_dcd.empty()) {
-            root = center_dcd[0];
-            tree_rootnode[node] = root;
+    vector<int> fallback(n + 1, 0);
+    if (need_fallback) {
+        queue<int> pending;
+        auto visit = [&](int v, int center) {
+            if (!fallback[v]) {
+                fallback[v] = center;
+                pending.push(v);
+            }
+        };
+        auto cover = [&](const DiGraph* weak) {
+            while (!pending.empty()) {
+                const int u = pending.front();
+                pending.pop();
+                for (int e = GL.head[u]; e != -1; e = GL.edges[e].next)
+                    visit(GL.edges[e].to, fallback[u]);
+                if (weak) {
+                    for (const auto& edge : weak->pred.at(u)) visit(edge.first, fallback[u]);
+                }
+            }
+        };
+        // Keep the ranked centers' outgoing reachability, including shared sinks.
+        for (int center : center_dcd) {
+            visit(center, center);
+            cover(nullptr);
         }
-        y_partition[node] = root;
-        if (root == -1) {
-            y_dcd.push_back(-1);
-        } else {
-            y_dcd.push_back(root);
+        const auto* directed = dynamic_cast<const DiGraph*>(&G_);
+        if (directed) {
+            before.check();  // Argument conversions may have edited the live predecessor rows.
+            // Only incoming edges can lead back into the covered region.
+            // Seed tree labels and boundary nodes before crossing shared sinks.
+            for (int u = 1; u <= n; ++u) {
+                if (fallback[u]) continue;
+                const int root = tree_rootnode[u];
+                if (root != -1) {
+                    visit(u, root);
+                    continue;
+                }
+                for (int e = GL.head[u]; e != -1; e = GL.edges[e].next) {
+                    const int v = GL.edges[e].to;
+                    if (!fallback[v]) continue;
+                    visit(u, tree_rootnode[v] == -1 ? fallback[v] : tree_rootnode[v]);
+                    break;
+                }
+            }
+            cover(directed);
+        }
+        for (const auto& candidate : sorted_multi) {
+            const int node = candidate.first;
+            if (fallback[node]) continue;
+            center_dcd.push_back(node);
+            visit(node, node);
+            cover(directed);
         }
     }
-    
+
     unordered_map<int, vector<int>> grouped;
-    for (auto& kv : y_partition) {
-        int center = kv.second;
-        if (center != -1) {
-            grouped[center].push_back(kv.first);
+    py::dict result_y_partition;
+    py::list result_y_dcd;
+    for (int node = 1; node <= n; ++node) {
+        int root = tree_rootnode[node];
+        if (root == -1) root = fallback[node];
+        if (!root) {
+            // Isolates are singleton communities, as in the edgeless case.
+            root = node;
+            center_dcd.push_back(node);
         }
+        grouped[root].push_back(node);
+        py::object label = id_to_node[py::cast(root)];
+        result_y_partition[id_to_node[py::cast(node)]] = label;
+        result_y_dcd.append(label);
     }
     
     py::dict result_grouped;
@@ -582,24 +622,6 @@ py::object cpp_localsearch(
     py::list result_center_dcd;
     for (int center : center_dcd) {
         result_center_dcd.append(id_to_node[py::cast(center)]);
-    }
-    
-    py::list result_y_dcd;
-    for (int label : y_dcd) {
-        if (label == -1) {
-            result_y_dcd.append(py::cast(-1));
-        } else {
-            result_y_dcd.append(id_to_node[py::cast(label)]);
-        }
-    }
-    
-    py::dict result_y_partition;
-    for (auto& kv : y_partition) {
-        if (kv.second == -1) {
-            result_y_partition[id_to_node[py::cast(kv.first)]] = py::cast(-1);
-        } else {
-            result_y_partition[id_to_node[py::cast(kv.first)]] = id_to_node[py::cast(kv.second)];
-        }
     }
     
     return py::make_tuple(

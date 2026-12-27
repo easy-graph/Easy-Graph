@@ -1,5 +1,5 @@
 [flake8]
-min_python_version = 3.7.0
+min_python_version = 3.8.0
 max-line-length = 88
 ban-relative-imports = true
 # flake8-use-fstring: https://github.com/MichaelKim0407/flake8-use-fstring#--percent-greedy-and---format-greedy
@@ -29,7 +29,6 @@ extend-ignore =
     SIM113,
     N802,
     N400,
-    E501,
     E802,
     E800,
     B001,
@@ -45,7 +44,6 @@ extend-ignore =
     F405,
     F541,
     F811,
-    F821,
     F841,
     FS001,
     FS002,

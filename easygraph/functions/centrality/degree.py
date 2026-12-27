@@ -4,6 +4,19 @@ from easygraph.utils.decorators import *
 __all__ = ["degree_centrality", "in_degree_centrality", "out_degree_centrality"]
 
 
+def _normalized(G, method):
+    if len(G) <= 1:
+        return {n: 1 for n in G}
+    scale = 1.0 / (len(G) - 1.0)
+    if getattr(G, "_compact_csr", False):
+        # Match the ordinary degree methods without creating two dictionaries.
+        values = G.degree_values(
+            "weight", incoming=method != "out_degree", outgoing=method != "in_degree"
+        )
+        return dict(enumerate(memoryview(values * scale)))
+    return {n: d * scale for n, d in getattr(G, method)().items()}
+
+
 @not_implemented_for("multigraph")
 @hybrid("cpp_degree_centrality")
 def degree_centrality(G):
@@ -27,12 +40,7 @@ def degree_centrality(G):
     The degree centrality are normalized by dividing by n-1 where
     n is number of nodes in G.
     """
-    if len(G) <= 1:
-        return {n: 1 for n in G}
-
-    s = 1.0 / (len(G) - 1.0)
-    centrality = {n: d * s for n, d in (G.degree()).items()}
-    return centrality
+    return _normalized(G, "degree")
 
 
 @not_implemented_for("multigraph")
@@ -72,12 +80,7 @@ def in_degree_centrality(G):
     be higher than n-1 and values of degree centrality greater than 1
     are possible.
     """
-    if len(G) <= 1:
-        return {n: 1 for n in G}
-
-    s = 1.0 / (len(G) - 1.0)
-    centrality = {n: d * s for n, d in G.in_degree().items()}
-    return centrality
+    return _normalized(G, "in_degree")
 
 
 @not_implemented_for("multigraph")
@@ -117,9 +120,4 @@ def out_degree_centrality(G):
     be higher than n-1 and values of degree centrality greater than 1
     are possible.
     """
-    if len(G) <= 1:
-        return {n: 1 for n in G}
-
-    s = 1.0 / (len(G) - 1.0)
-    centrality = {n: d * s for n, d in G.out_degree().items()}
-    return centrality
+    return _normalized(G, "out_degree")

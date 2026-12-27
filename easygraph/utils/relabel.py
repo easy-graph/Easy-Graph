@@ -14,8 +14,13 @@ def relabel_nodes(G, mapping):
 
 def _relabel_copy(G, mapping):
     H = G.__class__()
-    H.add_nodes_from(mapping.get(n, n) for n in G)
-    H._node.update((mapping.get(n, n), d.copy()) for n, d in G.nodes.items())
+    if isinstance(H, eg.Graph) and H.node_attr_dict_factory is dict:
+        H.add_nodes_from(mapping.get(n, n) for n in G)
+        H.nodes.update((mapping.get(n, n), d.copy()) for n, d in G.nodes.items())
+    else:
+        # Native graphs own their node storage. Merged labels keep the last data.
+        nodes = {mapping.get(n, n): attrs for n, attrs in G.nodes.items()}
+        H.add_nodes_from((n, dict(attrs)) for n, attrs in nodes.items())
     if G.is_multigraph():
         new_edges = [
             (mapping.get(n1, n1), mapping.get(n2, n2), k, d.copy())
@@ -88,18 +93,20 @@ def convert_node_labels_to_integers(
     elif ordering == "sorted":
         nlist = sorted(G.nodes)
         mapping = dict(zip(nlist, range(first_label, N)))
-    elif ordering == "increasing degree":
-        dv_pairs = [(d, n) for (n, d) in G.degree()]
-        dv_pairs.sort()  # in-place sort from lowest to highest degree
-        mapping = dict(zip([n for d, n in dv_pairs], range(first_label, N)))
-    elif ordering == "decreasing degree":
-        dv_pairs = [(d, n) for (n, d) in G.degree()]
-        dv_pairs.sort()  # in-place sort from lowest to highest degree
-        dv_pairs.reverse()
-        mapping = dict(zip([n for d, n in dv_pairs], range(first_label, N)))
+    elif ordering in ("increasing degree", "decreasing degree"):
+        # Stable ties keep the node order even when labels cannot be compared.
+        degree = G.degree()
+        nlist = sorted(
+            G.nodes, key=degree.__getitem__, reverse=ordering == "decreasing degree"
+        )
+        mapping = dict(zip(nlist, range(first_label, N)))
     else:
         raise eg.EasyGraphError(f"Unknown node ordering: {ordering}")
-    H = relabel_nodes(G, mapping)
+    if type(G) in (eg.Graph, eg.DiGraph, eg.MultiGraph, eg.MultiDiGraph):
+        # A bijection can copy both adjacency orders without resolving key collisions.
+        H = G._mapped_graph({n: mapping[n] for n in G}, relabel=True)
+    else:
+        H = relabel_nodes(G, mapping)
     # create node attribute with the old label
     if label_attribute is not None:
         eg.set_node_attributes(H, {v: k for k, v in mapping.items()}, label_attribute)

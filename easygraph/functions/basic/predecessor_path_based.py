@@ -1,4 +1,4 @@
-import easygraph as eg
+from easygraph.functions._node_checks import warn_missing as _warn_missing
 
 
 __all__ = [
@@ -21,7 +21,7 @@ def predecessor(G, source, target=None, cutoff=None, return_seen=None):
        source and target are returned
 
     cutoff : integer, optional
-        Depth to stop the search. Only paths of length <= cutoff are returned.
+        Maximum number of hops. Zero selects the source only.
 
     return_seen : bool, optional (default=None)
         Whether to return a dictionary, keyed by node, of the level (number of
@@ -30,7 +30,10 @@ def predecessor(G, source, target=None, cutoff=None, return_seen=None):
     Returns
     -------
     pred : dictionary
-        Dictionary, keyed by node, of predecessors in the shortest path.
+        All predecessors on shortest paths. A missing source warns and returns
+        an empty mapping. With a target the result is a list. An unreachable
+        target gives an empty list and a distance of -1 with return_seen=True.
+        A missing target also issues a warning.
 
 
     (pred, seen): tuple of dictionaries
@@ -54,48 +57,36 @@ def predecessor(G, source, target=None, cutoff=None, return_seen=None):
     """
 
     if source not in G:
-        raise eg.NodeNotFound(f"Source {source} not in G")
-    level = 0  # the current level
-    nextlevel = [source]  # list of nodes to check at next level
-    seen = {source: level}  # level (number of hops) when seen in BFS
-    pred = {source: []}  # predecessor dictionary
-    while nextlevel:
-        level = level + 1
-        thislevel = nextlevel
-        nextlevel = []
-        for v in thislevel:
-            for w in list(G.neighbors(v)):
+        _warn_missing(source, "Source node")
+        if target is None:
+            return ({}, {}) if return_seen else {}
+        return ([], -1) if return_seen else []
+    if target is not None and target not in G:
+        _warn_missing(target, "Target node")
+        return ([], -1) if return_seen else []
+
+    pred, seen = _predecessors(G, source, target, cutoff)
+    if target is None:
+        return (pred, seen) if return_seen else pred
+    parents = pred.get(target, [])
+    return (parents, seen.get(target, -1)) if return_seen else parents
+
+
+def _predecessors(G, source, target, cutoff=None):
+    seen = {source: 0}
+    pred = {source: []}
+    frontier = [source]
+    level = 0
+    # Finish the entire parent level before stopping at the target.
+    while frontier and target not in seen and (cutoff is None or level < cutoff):
+        level += 1
+        current, frontier = frontier, []
+        for v in current:
+            for w in G.neighbors(v):
                 if w not in seen:
                     pred[w] = [v]
                     seen[w] = level
-                    nextlevel.append(w)
-                elif seen[w] == level:  # add v to predecessor list if it
-                    pred[w].append(v)  # is at the correct level
-        if cutoff and cutoff <= level:
-            break
-
-    if target is not None:
-        if return_seen:
-            if target not in pred:
-                return ([], -1)  # No predecessor
-            return (pred[target], seen[target])
-        else:
-            if target not in pred:
-                return []  # No predecessor
-            return pred[target]
-    else:
-        if return_seen:
-            return (pred, seen)
-        else:
-            return pred
-
-
-# def main():
-#     G = eg.path_graph(4)
-#     print(G.edges)
-
-#     print(predecessor(G, 0))
-
-
-# if __name__ == "__main__":
-#     main()
+                    frontier.append(w)
+                elif seen[w] == level:
+                    pred[w].append(v)
+    return pred, seen

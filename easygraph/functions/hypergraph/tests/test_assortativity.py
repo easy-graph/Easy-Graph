@@ -1,7 +1,6 @@
-import math
 import unittest
 
-from itertools import combinations
+from importlib.util import find_spec
 
 import easygraph as eg
 import numpy as np
@@ -9,9 +8,9 @@ import numpy as np
 from easygraph.utils.exception import EasyGraphError
 
 
+@unittest.skipIf(find_spec("torch") is None, "Hypergraph requires PyTorch")
 class test_assortativity(unittest.TestCase):
     def setUp(self):
-        self.g = eg.get_graph_karateclub()
         self.edges = [(8, 9), (1, 2), (8, 4), (3, 6), (1, 3), (6, 4)]
         self.hg = [
             eg.Hypergraph(num_v=10, e_list=self.edges, e_property=None),
@@ -52,23 +51,13 @@ class test_assortativity(unittest.TestCase):
         )
 
     def test_dynamical_assortativity(self):
-        for i in self.hg:
-            degs = i.deg_v
-            print(degs)
-            k1 = sum(degs) / len(degs)
-            print(k1)
-            k2 = np.mean(np.array(degs) ** 2)
-            print(k2)
-            kk1 = np.mean(
-                [degs[n1] * degs[n2] for e in i.e[0] for n1, n2 in combinations(e, 2)]
-            )
-            print(kk1)
-            print(eg.dynamical_assortativity(i))
-            print()
+        # Five degree-two nodes, two leaves and three isolates.
+        self.assertAlmostEqual(eg.dynamical_assortativity(self.hg[0]), -1 / 121)
+        self.assertEqual(eg.dynamical_assortativity(self.hg[1]), 0.0)
 
     def test_degree_assortativity(self):
         for i in self.hg:
-            print(eg.degree_assortativity(i))
+            self.assertLessEqual(abs(eg.degree_assortativity(i)), 1.0)
 
     def test_dynamical_assortativity_valid(self):
         result = eg.dynamical_assortativity(self.hg_uniform)
@@ -97,6 +86,22 @@ class test_assortativity(unittest.TestCase):
     def test_degree_assortativity_raises_on_empty(self):
         with self.assertRaises(EasyGraphError):
             eg.degree_assortativity(self.hg_empty)
+
+    def test_pairs_handle_constant_degrees_without_dividing_by_zero(self):
+        pair = eg.Hypergraph(num_v=2, e_list=[(0, 1)])
+        single = eg.Hypergraph(num_v=1, e_list=[(0,)])
+        with np.errstate(all="raise"):
+            for exact in (True, False):
+                self.assertEqual(eg.degree_assortativity(pair, exact=exact), 0.0)
+                with self.assertRaisesRegex(EasyGraphError, "two or more"):
+                    eg.degree_assortativity(single, exact=exact)
+            self.assertEqual(eg.degree_assortativity(self.hg_singleton, exact=True), 0.0)
+
+    def test_sample_is_validated_before_drawing_even_one_edge(self):
+        with self.assertRaisesRegex(EasyGraphError, "exact=True"):
+            eg.degree_assortativity(self.hg_singleton, num_samples=1)
+        with self.assertRaisesRegex(EasyGraphError, "num_samples"):
+            eg.degree_assortativity(self.hg_uniform, num_samples=0)
 
 
 if __name__ == "__main__":

@@ -51,8 +51,8 @@ class TestPredecessor:
 
     def test_invalid_source(self):
         G = eg.path_graph(4)
-        with pytest.raises(eg.NodeNotFound):
-            eg.predecessor(G, 99)
+        with pytest.warns(UserWarning, match="Source node 99 is not in the graph"):
+            assert eg.predecessor(G, 99) == {}
 
     def test_no_path_to_target(self):
         G = eg.Graph()

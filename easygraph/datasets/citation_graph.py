@@ -69,11 +69,12 @@ class CitationGraphDataset(EasyGraphBuiltinDataset):
         transform=None,
         reorder=False,
     ):
-        assert name.lower() in ["cora", "citeseer", "pubmed"]
+        name = name.lower()
+        assert name in ["cora", "citeseer", "pubmed"]
 
         # Previously we use the pre-processing in pygcn (https://github.com/tkipf/pygcn)
         # for Cora, which is slightly different from the one used in the GCN paper
-        if name.lower() == "cora":
+        if name == "cora":
             name = "cora_v2"
 
         url = _get_dgl_url(self._urls[name])
@@ -132,14 +133,14 @@ class CitationGraphDataset(EasyGraphBuiltinDataset):
         features = sp.vstack((allx, tx)).tolil()
         features[test_idx_reorder, :] = features[test_idx_range, :]
 
-        if self.reverse_edge:
-            g = eg.DiGraph(eg.from_dict_of_lists(graph))
-            # g = from_networkx(graph)
-        else:
-            graph = eg.Graph(eg.from_dict_of_lists(graph))
-            # edges = list(graph.edges())
-            # u, v = map(list, zip(*edges))
-            # g = dgl_graph((u, v))
+        # Keep adjacency rows aligned with features, including isolated nodes.
+        g = eg.DiGraph()
+        g.add_nodes_from(range(features.shape[0]))
+        for u, neighbors in graph.items():
+            for v in neighbors:
+                g.add_edge(u, v)
+                if self.reverse_edge:
+                    g.add_edge(v, u)
 
         onehot_labels = np.vstack((ally, ty))
         onehot_labels[test_idx_reorder, :] = onehot_labels[test_idx_range, :]
@@ -245,7 +246,8 @@ class CitationGraphDataset(EasyGraphBuiltinDataset):
     #             F.nonzero_1d(self._g.ndata['test_mask']).shape[0]))
 
     def __getitem__(self, idx):
-        assert idx == 0, "This dataset has only one graph"
+        if idx != 0:
+            raise IndexError("This dataset has only one graph")
         if self._transform is None:
             return self._g
         else:
@@ -277,9 +279,10 @@ class CitationGraphDataset(EasyGraphBuiltinDataset):
 
 
 def _preprocess_features(features):
-    """Row-normalize feature matrix and convert to tuple representation"""
-    rowsum = np.asarray(features.sum(1))
-    r_inv = np.power(rowsum, -1).flatten()
+    """Row-normalize features, keeping isolated nodes' zero rows intact."""
+    rowsum = np.asarray(features.sum(1)).ravel()
+    r_inv = np.zeros_like(rowsum, dtype=np.result_type(rowsum, np.float32))
+    np.divide(1, rowsum, out=r_inv, where=rowsum != 0)
     r_inv[np.isinf(r_inv)] = 0.0
     r_mat_inv = sp.diags(r_inv)
     features = r_mat_inv.dot(features)
@@ -756,34 +759,32 @@ class CoraBinary(EasyGraphBuiltinDataset):
 
     def process(self):
         root = self.raw_path
-        # load graphs
+
+        def blocks(filename):
+            with open(os.path.join(root, filename)) as f:
+                rows = []
+                for i, line in enumerate(f):
+                    if not line.startswith("graph"):
+                        rows.append(line)
+                    elif i:
+                        yield rows
+                        rows = []
+                yield rows
+
+        self.labels = [
+            np.asarray(rows, dtype=int) for rows in blocks("labels.txt") if rows
+        ]
         self.graphs = []
-        with open("{}/graphs.txt".format(root), "r") as f:
-            elist = []
-            for line in f.readlines():
-                if line.startswith("graph"):
-                    if len(elist) != 0:
-                        self.graphs.append(Graph(elist))
-                    elist = []
-                else:
-                    u, v = line.strip().split(" ")
-                    elist.append((int(u), int(v)))
-            if len(elist) != 0:
-                self.graphs.append(Graph(tuple(zip(*elist))))
+        for i, rows in enumerate(blocks("graphs.txt")):
+            if not rows and i == len(self.labels):
+                break  # Optional trailing graph header.
+            # Node IDs index both labels and matrix rows, including isolates.
+            graph = Graph()
+            graph.add_nodes_from(range(len(self.labels[i])))
+            graph.add_edges_from([tuple(map(int, line.split())) for line in rows])
+            self.graphs.append(graph)
         with open("{}/pmpds.pkl".format(root), "rb") as f:
             self.pmpds = _pickle_load(f)
-        self.labels = []
-        with open("{}/labels.txt".format(root), "r") as f:
-            cur = []
-            for line in f.readlines():
-                if line.startswith("graph"):
-                    if len(cur) != 0:
-                        self.labels.append(np.asarray(cur))
-                    cur = []
-                else:
-                    cur.append(int(line.strip()))
-            if len(cur) != 0:
-                self.labels.append(np.asarray(cur))
         # sanity check
         assert len(self.graphs) == len(self.pmpds)
         assert len(self.graphs) == len(self.labels)

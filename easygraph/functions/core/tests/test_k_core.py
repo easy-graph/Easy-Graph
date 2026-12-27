@@ -99,3 +99,15 @@ def test_k_core_large_k():
     G.add_edges_from([(1, 2), (2, 3)])
     result = k_core(G)
     assert max(result) <= 2
+
+
+def test_directed_core_counts_reciprocal_edges_separately():
+    nx = pytest.importorskip("networkx")
+    g, ref = eg.DiGraph(), nx.DiGraph()
+    for graph in (g, ref):
+        graph.add_nodes_from(["iso", "b", "c", "a", "tail"])
+        graph.add_edges_from(
+            [("a", "b"), ("b", "a"), ("b", "c"), ("a", "c"), ("c", "tail")]
+        )
+    expected = nx.core_number(ref)
+    assert k_core(g) == [expected[v] for v in g]

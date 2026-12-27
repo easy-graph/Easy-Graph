@@ -20,9 +20,9 @@ class Simulator:
         self.n_centers = len(centers)
         self.centers = centers
 
-        if self.node_repulsion is not None and isinstance(self.node_repulsion, float):
+        if isinstance(self.node_repulsion, (int, float)):
             self.node_repulsion = [self.node_repulsion] * self.n_centers
-        if self.center_gravity is not None and isinstance(self.center_gravity, float):
+        if isinstance(self.center_gravity, (int, float)):
             self.center_gravity = [self.center_gravity] * self.n_centers
 
         self.damping_factor = damping_factor
@@ -33,7 +33,11 @@ class Simulator:
         """
         Simulate the force-directed layout algorithm.
         """
-        position = init_position.copy()
+        position = np.array(init_position, dtype=float, copy=True)
+        # Empty hyperedges have no center and exert no force.
+        nonempty = H.any(axis=0)
+        if not nonempty.all():
+            H = H[:, nonempty]
         velocity = np.zeros_like(position)
         damping = 1.0
         for it in range(max_iter):
@@ -48,15 +52,15 @@ class Simulator:
     def _step(self, position, velocity, H, epsilon, damping, dt):
         import numpy as np
 
-        from sklearn.metrics import euclidean_distances
+        from scipy.spatial.distance import cdist
 
         """
         One step of the simulation.
         """
-        v2v_dist = euclidean_distances(position)
+        v2v_dist = cdist(position, position)
         e_center = np.matmul(H.T, position) / H.sum(axis=0).reshape(-1, 1)
-        v2e_dist = euclidean_distances(position, e_center) * H
-        e2e_dist = euclidean_distances(e_center)
+        v2e_dist = cdist(position, e_center) * H
+        e2e_dist = cdist(e_center, e_center)
 
         centers = self.centers
 
@@ -88,9 +92,7 @@ class Simulator:
             masks[0][: self.nums[0]] = 1
             masks[1][self.nums[0] :] = 1
             for center, gravity, mask in zip(centers, self.center_gravity, masks):
-                v2c_dist = euclidean_distances(position, center.reshape(1, -1)).reshape(
-                    -1, 1
-                )
+                v2c_dist = cdist(position, center.reshape(1, -1))
                 f = self._center_gravity(position, center, v2c_dist) * gravity * mask
                 assert np.isnan(f).sum() == 0
                 force += f
@@ -122,51 +124,21 @@ class Simulator:
         f = f.sum(axis=1)  # (n, 2)
         return f
 
-    def _node_repulsion(self, position, v2v_dist, k=1.0):
+    def _node_repulsion(self, position, v2v_dist, k=1.0, min_dist=1e-6):
+        """Sum inverse-square forces, with no preferred direction at coincidence."""
         import numpy as np
 
-        """
-        Node repulsed by other nodes.
-        """
-        dist = v2v_dist.copy()
-        r, c = np.diag_indices_from(dist)
-        dist[r, c] = np.inf
-
-        f_scale = k / (dist**2)  # (n, n) with diag 0
-        f_dir = (
-            position[:, np.newaxis, :] - position[np.newaxis, :, :]
-        )  # (n, 1, 2) - (1, n, 2) -> (n, n, 2)
-        f_dir_len = np.linalg.norm(f_dir, axis=2)  # (n, n)
-        f_dir_len[r, c] = np.inf
-        # f_dir = f_dir / f_dir_len[:, :, np.newaxis]  # (n, n, 2)
-        f_dir = safe_div(f_dir, f_dir_len[:, :, np.newaxis])  # (n, n, 2)
-        f = f_scale[:, :, np.newaxis] * f_dir  # (n, n, 2)
-        f[r, c] = 0
-        f = f.sum(axis=1)  # (n, 2)
-        return f
+        dist = np.maximum(v2v_dist, min_dist, dtype=float)
+        dist[v2v_dist == 0] = np.inf
+        magnitude = k / dist**2
+        direction = np.subtract(position[:, None, :], position[None, :, :], dtype=float)
+        distance = v2v_dist[:, :, None]
+        np.divide(direction, distance, out=direction, where=distance > 0)
+        return np.einsum("ij,ijk->ik", magnitude, direction)
 
     def _edge_repulsion(self, e_center, H, e2e_dist, k=1.0, min_dist=1e-6):
-        import numpy as np
-
-        """
-        Edge repulsed by other edges.
-        """
-        dist = e2e_dist.copy()
-        r, c = np.diag_indices_from(dist)
-        dist[r, c] = np.inf
-
-        f_scale = k / (dist**2)  # (m, m)
-        f_dir = (
-            e_center[:, np.newaxis, :] - e_center[np.newaxis, :, :]
-        )  # (m, 1, 2) - (1, m, 2) -> (m, m, 2)
-        f_dir_len = np.linalg.norm(f_dir, axis=2)  # (m, m)
-        f_dir_len[r, c] = np.inf
-        # 使用最小距离阈值
-        f_dir = safe_div(f_dir, f_dir_len[:, :, np.newaxis])  # (m, m, 2)
-        f = f_scale[:, :, np.newaxis] * f_dir  # (m, m, 2)
-        f[r, c] = 0
-        f = f.sum(axis=1)  # (m, 2)
-        return np.matmul(H, f)
+        """Distribute repulsion between edge centers to their incident nodes."""
+        return H @ self._node_repulsion(e_center, e2e_dist, k, min_dist)
 
     def _center_gravity(self, position, center, v2c_dist, k=1):
         import numpy as np

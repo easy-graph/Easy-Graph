@@ -9,4 +9,5 @@ from .node2vec import *
 if _HAS_TORCH:
     with _torch_imports():
         from .line import *
+    with _torch_imports():
         from .sdne import *

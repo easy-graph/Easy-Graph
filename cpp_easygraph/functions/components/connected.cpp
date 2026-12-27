@@ -1,128 +1,150 @@
 #include "connected.h"
+#include "strongly_connected.h"
 
+#include <algorithm>
+#include <unordered_map>
 #include <pybind11/stl.h>
 
 #include "../../classes/graph.h"
+#include "../../classes/mutation.h"
+#include "../../common/csr_results.h"
 #include "../../classes/directed_graph.h"
 #include "../../common/utils.h"
 #include "time.h"
+#ifdef EASYGRAPH_ENABLE_GPU
+#include <gpu_easygraph.h>
+#endif
 
-#define gmin(x, y) x = x < y? x: y
-
-py::object plain_bfs(py::object G, py::object source) {
-    Graph& G_ = G.cast<Graph&>();
-    node_t source_id = G_.node_to_id.attr("get")(source).cast<node_t>();
-    adj_dict_factory& G_adj = G_.adj;
-    std::unordered_set<node_t> seen;
-    std::unordered_set<node_t> nextlevel;
-    nextlevel.emplace(source_id);
-    py::list res = py::list();
-    while (nextlevel.size()) {
-        std::unordered_set<node_t> thislevel = nextlevel;
-        nextlevel = std::unordered_set<node_t>();
-        for (std::unordered_set<node_t>::iterator i = thislevel.begin(); i != thislevel.end(); i++) {
-            node_t v_id = *i;
-            if (seen.find(v_id) == seen.end()) {
-                seen.emplace(v_id);
-                adj_attr_dict_factory& v_adj = G_adj[v_id];
-                for (adj_attr_dict_factory::iterator j = v_adj.begin(); j != v_adj.end(); j++) {
-                    node_t neighbor_id = j->first;
-                    nextlevel.emplace(neighbor_id);
+namespace {
+void traverse(const adj_dict_factory& adj, node_t source, std::vector<unsigned char>& seen,
+              std::vector<node_t>& queue, std::vector<size_t>* levels = nullptr,
+              node_t target = 0, bool reciprocal = false) {
+    seen[source] = 1;
+    queue.clear();
+    queue.push_back(source);
+    std::vector<size_t> rank;
+    for (size_t i = 0; i < queue.size();) {
+        const auto end = queue.size();
+        if (levels) levels->push_back(end);
+        for (; i < end; ++i) {
+            const auto u = queue[i];
+            const auto first = queue.size();
+            for (const auto& edge : adj.at(u)) {
+                const auto v = edge.first;
+                if (seen[v]) continue;
+                seen[v] = 1;
+                queue.push_back(v);
+                if (!reciprocal && v == target) break;
+            }
+            if (reciprocal && queue.size() > first + 1) {
+                // get_adj inserts reverse entries while it visits earlier rows,
+                // then appends this row's remaining neighbors in storage order.
+                if (rank.empty()) {
+                    rank.resize(seen.size());
+                    size_t pos = 0;
+                    for (const auto& row : adj) rank[row.first] = pos++;
                 }
+                const auto cap = rank[u];
+                auto earlier = [&](node_t a, node_t b) {
+                    return std::min(rank[a], cap) < std::min(rank[b], cap);
+                };
+                const auto from = queue.begin() + first;
+                if (!std::is_sorted(from, queue.end(), earlier))
+                    std::stable_sort(from, queue.end(), earlier);
+            }
+            if (target && seen[target]) {
+                auto stop = std::find(queue.begin() + first, queue.end(), target);
+                queue.erase(stop + 1, queue.end());
+                levels->push_back(queue.size());
+                return;
             }
         }
     }
+}
+node_t bfs_node(const Graph& graph, py::handle label, const char* role) {
+    const node_t id = graph_mutation::lookup_id(graph, label, true);
+    if (!id)
+        py::module_::import("easygraph.functions._node_checks").attr("warn_missing")(label, role);
+    return id;
+}
+}  // namespace
 
-    for (std::unordered_set<node_t>::iterator i = seen.begin(); i != seen.end(); i++) {
-        node_t res_id = *(i);
-        res.append(G_.id_to_node.attr("get")(res_id));
+bool connected_for_paths(const Graph& graph) {
+    // Dense native IDs start at one. A directed graph must allow a trip
+    // both to and from this root. No Python component sets are needed.
+    const auto n = graph.node.size();
+    if (n != static_cast<size_t>(graph.id))
+        throw std::runtime_error("Inconsistent native node count");
+    if (n <= 1) return n == 1;
+    std::vector<unsigned char> seen(n + 1);
+    std::vector<node_t> queue;
+    traverse(graph.adj, 1, seen, queue);
+    if (queue.size() != n) return false;
+    if (const auto* directed = dynamic_cast<const DiGraph*>(&graph)) {
+        std::fill(seen.begin(), seen.end(), 0);
+        traverse(directed->pred, 1, seen, queue);
     }
-    return res;
+    return queue.size() == n;
+}
+
+py::dict bfs_distances(py::object G, py::object source, py::object target) {
+    auto& graph = G.cast<Graph&>();
+    graph_mutation::Generation snapshot(graph);
+    const auto root = bfs_node(graph, source, "Source node");
+    if (!root) return py::dict();
+    const auto stop = target.is_none() ? 0 : bfs_node(graph, target, "Target node");
+    snapshot.check();
+    py::dict result;
+    if (root == stop) {
+        result[source] = 0;
+        snapshot.check();
+        return result;
+    }
+    // Record one boundary per level. No Python adjacency or edge objects.
+    std::vector<unsigned char> seen(graph.node.size() + 1);
+    std::vector<node_t> queue;
+    std::vector<size_t> levels;
+    traverse(graph.adj, root, seen, queue, &levels, stop, !dynamic_cast<const DiGraph*>(&graph));
+    for (size_t d = 0, i = 0; d < levels.size(); ++d) {
+        const py::int_ depth(d);
+        for (; i < levels[d]; ++i)
+            result[graph.id_to_node[py::int_(queue[i])]] = depth;
+    }
+    snapshot.check();
+    return result;
+}
+
+py::object plain_bfs(py::object G, py::object source) {
+    auto& graph = G.cast<Graph&>();
+    graph_mutation::Generation snapshot(graph);
+    const node_t root = bfs_node(graph, source, "Source node");
+    if (!root) return py::list();
+    snapshot.check();
+    std::vector<unsigned char> seen(graph.node.size() + 1);
+    std::vector<node_t> queue;
+    traverse(graph.adj, root, seen, queue);
+    py::list result;
+    for (auto v : queue) result.append(graph.id_to_node[py::int_(v)]);
+    return result;
 }
 
 py::object connected_component_undirected(py::object G) {
-    Graph& G_ = G.cast<Graph&>();
-    bool is_directed = G.attr("is_directed")().cast<bool>();
-    if (is_directed == true) {
-        printf("connected_component_undirected is designed for undirected graphs.\n");
-        return py::dict();
+    if (G.attr("is_directed")().cast<bool>())
+        throw py::value_error("Expected an undirected graph");
+    auto& graph = G.cast<Graph&>();
+    graph_mutation::Generation snapshot(graph);
+    std::vector<unsigned char> seen(graph.node.size() + 1);
+    std::vector<node_t> queue;
+    py::list result;
+    for (size_t i = 1; i < seen.size(); ++i) {
+        if (seen[i]) continue;
+        traverse(graph.adj, static_cast<node_t>(i), seen, queue);
+        py::set component;
+        for (auto v : queue) component.add(graph.id_to_node[py::int_(v)]);
+        snapshot.check();
+        result.append(component);
     }
-    int N = G_.node.size();
-    int M = G.attr("number_of_edges")().cast<int>();
-    std::vector<Edge_weighted> E_res(N+5);
-    for(int i=0; i < N+5; i++) {
-        E_res[i].toward = 0;
-        E_res[i].next = 0;
-    }
-    int edge_number_res = 0;
-    std::vector<int> parent(N+5, 0);
-    std::vector<int> rank_node(N+5, 0);
-    std::vector<int> color(N+5, 0);
-    std::vector<int> head_res(N+5, 0);
-    std::vector<bool> has_edge(N+5, false);
-
-
-    py::list nodes_list = py::list(G.attr("nodes"));
-    for (int i = 0;i < py::len(nodes_list);i++) {
-        node_t i_id = (G_.node_to_id[nodes_list[i]]).cast<node_t>();
-        parent[i_id] = i_id;
-    }
-
-    for (graph_edge& edge : G_._get_edges()) {
-        node_t u = edge.u, v = edge.v;
-        has_edge[u] = true; has_edge[v] = true;
-        _union_node(u, v, parent, rank_node);
-    }
-
-    int Tot = 0;
-	for(int i = 1; i < N + 1; ++i) {
-        if (!has_edge[i])
-            continue;
-		int fx = _getfa(i, parent);
-		if(fx == i){
-			color[++Tot] = fx;
-		}
-	}
-
-    for (int i = 1; i < N + 1; ++i) {
-        int fx = _getfa(i, parent);
-        _add_edge_res(fx, i, E_res, head_res, &edge_number_res);
-    }
-
-    py::dict ret = py::dict();
-    for (int i = 1; i <= Tot; ++i) {
-        py::list tmp = py::list();
-        for(int p = head_res[color[i]]; p; p = E_res[p].next){
-            tmp.append(py::cast(E_res[p].toward));
-        }
-        ret[py::cast(i)] = tmp;
-    }
-    return ret;
-}
-
-inline void _union_node(const int &u, const int &v, std::vector<int> &parent, std::vector<int> &rank_node) {
-    int x = _getfa(u, parent), y = _getfa(v, parent);    //先找到两个根节点
-    if (rank_node[x] <= rank_node[y])
-        parent[x] = y;
-    else
-        parent[y] = x;
-    if (rank_node[x] == rank_node[y] && x != y)
-        rank_node[y]++;                   //如果深度相同且根节点不同，则新的根节点的深度+1
-}
-
-int _getfa(const int & x, std::vector<int> &parent) {
-    int r,k,t;
-    r=x;
-    while(parent[r]!=r)
-        r=parent[r];
-    k=r;
-    r=x;
-    while(parent[r]!=k) {
-        t=parent[r];
-        parent[r]=k;
-        r=t;
-    }
-    return k;
+    return result;
 }
 
 py::object connected_component_directed(py::object G) {
@@ -131,75 +153,174 @@ py::object connected_component_directed(py::object G) {
         printf("connected_component_directed is designed for directed graphs.\n");
         return py::list();
     }
-    DiGraph& G_ = G.cast<DiGraph&>();
-    int N = G_.node.size();
-    Graph_L G_l;
-    if(G_.linkgraph_dirty || G_.linkgraph_structure.max_deg == -1){
-        G_l = graph_to_linkgraph(G_, is_directed, "", true, false);
-        G_.linkgraph_dirty = false;
-    }
-    else{
-        G_l = G_.linkgraph_structure;
-    }
-    std::vector<LinkEdge>& E = G_l.edges;
-    std::vector<int> outDegree = G_l.degree;
-    std::vector<int> head = G_l.head;
-
-    int Time = 0, cnt = 0, Tot = 0, edge_number_res = 0;
-
-    std::vector<int> dfn(N+5, 0);
-    std::vector<int> low(N+5, 0);
-    std::vector<int> st(N+5, 0);
-    std::vector<int> color(N+5, 0);
-    std::vector<int> head_res(N+5, 0);
-    std::vector<bool> in_stack(N+5, false);
-    std::vector<bool> has_edge(N+5, false);
-
-    std::vector<Edge_weighted> E_res(N+5);
-    for(int i=0; i < N+5; i++) {
-        E_res[i].toward = 0;
-        E_res[i].next = 0;
-    }
-
-    for (graph_edge& edge : G_._get_edges()) {
-        node_t u = edge.u, v = edge.v;
-        has_edge[u] = true; has_edge[v] = true;
-    }
-
-    for (int i = 1; i < N + 1; ++i)
-        if (!dfn[i] && has_edge[i])
-            _tarjan(i, &Time, &cnt, &Tot, E, head, dfn, low, st, color, in_stack, E_res, head_res, &edge_number_res);
-
-    py::list ret = py::list();
-    for (int i = 1; i <= Tot; ++i) {
-        py::set tmp;
-        for(int p = head_res[i]; p; p = E_res[p].next)
-            tmp.add(G_.id_to_node.attr("get")(E_res[p].toward));
-        ret.append(tmp);
-    }
-    return ret;
+    auto& graph = G.cast<DiGraph&>();
+    graph_mutation::Generation snapshot(graph);
+    auto rows = graph.links(true, "", false);
+    py::list result;
+    // The linked representation numbers vertices from one.
+    eg_scc::components(rows->n,
+        [&](int u) { return rows->head[u + 1]; },
+        [&](int, int& pos) {
+            if (pos == -1) return -1;
+            const auto& edge = rows->edges[pos];
+            pos = edge.next;
+            return edge.to - 1;
+        },
+        [&](const int* first, const int* last) {
+            py::set component;
+            while (last != first) component.add(graph.id_to_node[py::int_(*--last + 1)]);
+            snapshot.check();
+            result.append(component);
+        });
+    return result;
 }
 
-void _add_edge_res(const int &u, const int &v, std::vector<Edge_weighted> &E_res, std::vector<int> &head_res, int *edge_number_res) {
-    E_res[++(*edge_number_res)].next = head_res[u];
-    E_res[*edge_number_res].toward = v;
-    head_res[u] = *edge_number_res;
+py::object _connected_components_gpu_native(py::object G, py::object directed) {
+#ifdef EASYGRAPH_ENABLE_GPU
+    Graph& G_ = G.cast<Graph&>();
+    bool directed_mode = directed.cast<bool>();
+    G_.gen_CSR();
+    auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
+
+    std::vector<int> labels;
+    double kernel_seconds = 0.0;
+    int gpu_r = gpu_easygraph::connected_components(
+        csr_graph->V,
+        csr_graph->E,
+        directed_mode,
+        labels,
+        &kernel_seconds
+    );
+    if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
+        py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
+    }
+
+    py::dict out;
+    py::dict values;
+    const int n = eg_result::rows(*csr_graph, labels.size());
+    for (int i = 0; i < n; ++i) {
+        values[eg_result::label(G_, *csr_graph, i)] = py::int_(labels[i]);
+    }
+    out["labels"] = values;
+    out["kernel_seconds"] = py::float_(kernel_seconds);
+    return out;
+#else
+    py::dict out;
+    out["labels"] = py::dict();
+    out["kernel_seconds"] = py::float_(0.0);
+    return out;
+#endif
 }
 
-void _tarjan(const int &u, int *Time, int *cnt, int *Tot, std::vector<LinkEdge>& E, std::vector<int>& head, std::vector<int> &dfn, std::vector<int> &low, std::vector<int> &st, std::vector<int> &color, std::vector<bool> &in_stack, std::vector<Edge_weighted> &E_res, std::vector<int> &head_res, int *edge_number_res) {
-    dfn[u] = low[u] = ++(*Time); st[++(*cnt)] = u; in_stack[u] = true;
-    for(int p = head[u]; p != -1; p = E[p].next){
-        int v = E[p].to;
-        if (!dfn[v]) _tarjan(v, Time, cnt, Tot, E, head, dfn, low, st, color, in_stack, E_res, head_res, edge_number_res), gmin(low[u], low[v]); 
-        else if (in_stack[v]) gmin(low[u], dfn[v]);
+py::object _connected_components_gpu_native_dense(py::object G, py::object directed) {
+#ifdef EASYGRAPH_ENABLE_GPU
+    Graph& G_ = G.cast<Graph&>();
+    bool directed_mode = directed.cast<bool>();
+    G_.gen_CSR();
+    auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
+
+    std::vector<int> labels;
+    double kernel_seconds = 0.0;
+    int gpu_r = gpu_easygraph::connected_components(
+        csr_graph->V,
+        csr_graph->E,
+        directed_mode,
+        labels,
+        &kernel_seconds
+    );
+    if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
+        py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
     }
-    
-    if (dfn[u] == low[u]) {
-        for (++(*Tot); st[*cnt] != u; --(*cnt)) {
-            _add_edge_res(*Tot, st[*cnt], E_res, head_res, edge_number_res);
-            in_stack[st[*cnt]] = false, color[st[*cnt]] = *Tot;
-        } 
-        _add_edge_res(*Tot, st[*cnt], E_res, head_res, edge_number_res);
-        in_stack[u] = false; color[u] = *Tot; --(*cnt);
+
+    py::dict out;
+    py::array_t<int> labels_dense(labels.size());
+    if (!labels.empty()) {
+        std::copy(labels.begin(), labels.end(), labels_dense.mutable_data());
     }
+    out["labels_dense"] = labels_dense;
+    out["kernel_seconds"] = py::float_(kernel_seconds);
+    return out;
+#else
+    py::dict out;
+    out["labels_dense"] = py::list();
+    out["kernel_seconds"] = py::float_(0.0);
+    return out;
+#endif
+}
+
+py::object _connected_components_gpu_native_sets(py::object G, py::object directed) {
+#ifdef EASYGRAPH_ENABLE_GPU
+    Graph& G_ = G.cast<Graph&>();
+    bool directed_mode = directed.cast<bool>();
+    G_.gen_CSR();
+    auto csr_graph = G_.csr_graph;
+    gpu_easygraph::DeviceCsrCacheScope device_cache_scope(csr_graph->cache_id);
+
+    std::vector<int> labels;
+    double kernel_seconds = 0.0;
+    int gpu_r = gpu_easygraph::connected_components(
+        csr_graph->V,
+        csr_graph->E,
+        directed_mode,
+        labels,
+        &kernel_seconds
+    );
+    if (gpu_r != gpu_easygraph::EG_GPU_SUCC) {
+        py::pybind11_fail(gpu_easygraph::err_code_detail(gpu_r));
+    }
+
+    const int n = eg_result::rows(*csr_graph, labels.size());
+    int max_label = -1;
+    for (int i = 0; i < n; ++i) {
+        if (labels[i] > max_label) max_label = labels[i];
+    }
+
+    py::list components;
+    if (max_label < 0) {
+        py::dict out;
+        out["components"] = components;
+        out["kernel_seconds"] = py::float_(kernel_seconds);
+        return out;
+    }
+
+    std::vector<int> counts((size_t)max_label + 1, 0);
+    for (int i = 0; i < n; ++i) {
+        int lab = labels[i];
+        if (lab >= 0 && lab <= max_label) ++counts[(size_t)lab];
+    }
+
+    // Singleton-heavy SCC outputs are common on web graphs. Avoid routing each
+    // singleton through an unordered_map and only allocate grouped sets for
+    // labels that actually need aggregation.
+    std::unordered_map<int, py::set> grouped;
+    for (int i = 0; i < n; ++i) {
+        int lab = labels[i];
+        if (lab < 0 || lab > max_label) continue;
+        py::object node = eg_result::label(G_, *csr_graph, i);
+        if (counts[(size_t)lab] == 1) {
+            py::set comp;
+            comp.add(node);
+            components.append(comp);
+        } else {
+            py::set& comp = grouped[lab];
+            comp.add(node);
+        }
+    }
+
+    for (auto& kv : grouped) {
+        components.append(kv.second);
+    }
+
+    py::dict out;
+    out["components"] = components;
+    out["kernel_seconds"] = py::float_(kernel_seconds);
+    return out;
+#else
+    py::dict out;
+    out["components"] = py::list();
+    out["kernel_seconds"] = py::float_(0.0);
+    return out;
+#endif
 }

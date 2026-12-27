@@ -4,83 +4,65 @@ import pytest
 
 
 np = pytest.importorskip("numpy")
-pd = pytest.importorskip("pandas")
 sp = pytest.importorskip("scipy")
 
 import easygraph as eg
 
-from easygraph.utils.misc import *
+
+@pytest.fixture(scope="module")
+def pd():
+    return pytest.importorskip("pandas")
+
+
+def _assert_unit_weight_graph(graph, expected):
+    assert not graph.is_directed()
+    assert graph.nodes == expected.nodes
+    assert sorted(graph.edges) == sorted(
+        (u, v, {"weight": 1}) for u, v, _ in expected.edges
+    )
 
 
 class TestConvertNumpyArray:
-    def setup_method(self):
-        self.G1 = eg.complete_graph(5)
-
-    def assert_equal(self, G1, G2):
-        assert nodes_equal(G1.nodes, G2.nodes)
-        assert edges_equal(G1.edges, G2.edges, need_data=False)
-
-    def identity_conversion(self, G, A, create_using):
-        assert A.sum() > 0
-        GG = eg.from_numpy_array(A, create_using=create_using)
-        self.assert_equal(G, GG)
-        GW = eg.to_easygraph_graph(A, create_using=create_using)
-        self.assert_equal(G, GW)
-
     def test_identity_graph_array(self):
-        A = eg.to_numpy_array(self.G1)
-        self.identity_conversion(self.G1, A, eg.Graph())
+        G = eg.complete_graph(5)
+        A = eg.to_numpy_array(G)
+        assert A.sum() > 0
+        for convert in (eg.from_numpy_array, eg.to_easygraph_graph):
+            for target in (eg.Graph(), eg.Graph([(8, 9)])):
+                restored = convert(A, create_using=target)
+                assert restored is target
+                _assert_unit_weight_graph(restored, G)
 
 
 class TestConvertPandas:
-    def setup_method(self):
-        self.rng = np.random.RandomState(seed=5)
-        ints = self.rng.randint(1, 11, size=(3, 2))
-        a = ["A", "B", "C"]
-        b = ["D", "A", "E"]
-        df = pd.DataFrame(ints, columns=["weight", "cost"])
-        df[0] = a
-        df["b"] = b
-        self.df = df
-
-        mdf = pd.DataFrame([[4, 16, "A", "D"]], columns=["weight", "cost", 0, "b"])
-        self.mdf = pd.concat([df, mdf])
-
-    def assert_equal(self, G1, G2):
-        assert nodes_equal(G1.nodes, G2.nodes)
-        assert edges_equal(G1.edges, G2.edges, need_data=False)
-
-    def test_from_edgelist_multi_attr(self):
-        Gtrue = eg.Graph(
-            [
-                ("E", "C", {"cost": 9, "weight": 10}),
-                ("B", "A", {"cost": 1, "weight": 7}),
-                ("A", "D", {"cost": 7, "weight": 4}),
-            ]
+    def test_from_edgelist_multi_attr(self, pd):
+        df = pd.DataFrame(
+            [[4, 7, "A", "D"], [7, 1, "B", "A"], [10, 9, "C", "E"]],
+            columns=["weight", "cost", 0, "b"],
         )
-        G = eg.from_pandas_edgelist(self.df, 0, "b", ["weight", "cost"])
-        self.assert_equal(G, Gtrue)
+        G = eg.from_pandas_edgelist(df, 0, "b", ["weight", "cost"])
+        assert not G.is_directed()
+        assert set(G.nodes) == {"A", "B", "C", "D", "E"}
+        assert G.number_of_edges() == 3
+        assert G["A"]["D"] == {"weight": 4, "cost": 7}
+        assert G["B"]["A"] == {"weight": 7, "cost": 1}
+        assert G["E"]["C"] == {"weight": 10, "cost": 9}
 
-    def test_from_adjacency(self):
-        Gtrue = eg.DiGraph([("A", "B"), ("B", "C")])
-        data = {
-            "A": {"A": 0, "B": 0, "C": 0},
-            "B": {"A": 1, "B": 0, "C": 0},
-            "C": {"A": 0, "B": 1, "C": 0},
-        }
-        dftrue = pd.DataFrame(data, dtype=np.intp)
-        df = dftrue[["A", "C", "B"]]
+    def test_from_adjacency(self, pd):
+        labels = ["A", "B", "C", "D"]
+        df = pd.DataFrame(0, index=labels, columns=labels, dtype=np.intp)
+        df.loc["A", "B"] = 1
+        df.loc["B", "C"] = 1
+        df = df[["A", "C", "B", "D"]]
         G = eg.from_pandas_adjacency(df, create_using=eg.DiGraph())
-        self.assert_equal(G, Gtrue)
+        assert G.is_directed()
+        assert list(G.nodes) == labels
+        assert G.edges == [("A", "B", {"weight": 1}), ("B", "C", {"weight": 1})]
 
 
 class TestConvertScipy:
     def setup_method(self):
         self.G1 = eg.complete_graph(3)
-
-    def assert_equal(self, G1, G2):
-        assert nodes_equal(G1.nodes, G2.nodes)
-        assert edges_equal(G1.edges, G2.edges, need_data=False)
 
     @pytest.mark.skipif(
         sys.version_info < (3, 8), reason="requires python3.8 or higher"
@@ -88,7 +70,7 @@ class TestConvertScipy:
     def test_from_scipy(self):
         data = sp.sparse.csr_matrix([[0, 1, 1], [1, 0, 1], [1, 1, 0]])
         G = eg.from_scipy_sparse_matrix(data)
-        self.assert_equal(self.G1, G)
+        _assert_unit_weight_graph(G, self.G1)
 
 
 def test_from_edgelist():
@@ -113,28 +95,44 @@ def test_from_numpy_array():
     G = eg.complete_graph(3)
     A = eg.to_numpy_array(G)
     G2 = eg.from_numpy_array(A)
-    assert sorted((u, v) for u, v, _ in G.edges) == sorted(
-        (u, v) for u, v, _ in G2.edges
+    _assert_unit_weight_graph(G2, G)
+
+
+@pytest.mark.parametrize(
+    "edge_attr, expected",
+    [
+        (
+            True,
+            [(0, 1, {"weight": 0.5, "cost": 4}), (1, 2, {"weight": 0.7, "cost": 9})],
+        ),
+        ("weight", [(0, 1, {"weight": 0.5}), (1, 2, {"weight": 0.7})]),
+    ],
+)
+def test_from_pandas_edgelist(pd, edge_attr, expected):
+    df = pd.DataFrame(
+        {"source": [0, 1], "target": [1, 2], "weight": [0.5, 0.7], "cost": [4, 9]}
     )
+    G = eg.from_pandas_edgelist(
+        df, source="source", target="target", edge_attr=edge_attr
+    )
+    assert not G.is_directed()
+    assert G.edges == expected
 
 
-def test_from_pandas_edgelist():
-    df = pd.DataFrame({"source": [0, 1], "target": [1, 2], "weight": [0.5, 0.7]})
-    G = eg.from_pandas_edgelist(df, source="source", target="target", edge_attr=True)
-    assert sorted((u, v) for u, v, _ in G.edges) == [(0, 1), (1, 2)]
-
-
-def test_from_pandas_adjacency():
+def test_from_pandas_adjacency(pd):
     df = pd.DataFrame([[0, 1], [1, 0]], columns=["A", "B"], index=["A", "B"])
     G = eg.from_pandas_adjacency(df)
-    assert sorted((u, v) for u, v, _ in G.edges) == [("A", "B")]
+    assert not G.is_directed()
+    assert G.edges == [("A", "B", {"weight": 1})]
 
 
 def test_from_scipy_sparse_matrix():
-    mat = sp.sparse.csr_matrix([[0, 1, 0], [1, 0, 1], [0, 1, 0]])
+    mat = sp.sparse.csr_matrix([[0, 7, 0], [7, 0, 1], [0, 1, 0]])
     G = eg.from_scipy_sparse_matrix(mat)
-    expected_edges = [(0, 1), (1, 2)]
-    assert sorted((u, v) for u, v, _ in G.edges) == expected_edges
+    assert not G.is_directed()
+    assert G.edges == [(0, 1, {"weight": 7}), (1, 2, {"weight": 1})]
+    G = eg.from_scipy_sparse_matrix(mat, edge_attribute="cost")
+    assert G[0][1] == {"cost": 7}
 
 
 def test_invalid_dict_type():

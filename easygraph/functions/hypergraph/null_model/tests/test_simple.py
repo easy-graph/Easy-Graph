@@ -1,16 +1,26 @@
+from importlib.util import find_spec
 from itertools import combinations
 
 import easygraph as eg
 import pytest
 
+from easygraph.functions.hypergraph import null_model
+
+
+requires_torch = pytest.mark.skipif(
+    find_spec("torch") is None, reason="Hypergraph requires PyTorch"
+)
+
 
 class TestStarCliqueHypergraph:
+    @requires_torch
     def test_valid_star_clique(self):
         H = eg.star_clique(n_star=5, n_clique=4, d_max=2)
         assert isinstance(H, eg.Hypergraph)
         assert H.num_v == 9  # 5 star nodes + 4 clique nodes
         assert any(0 in edge for edge in H.e[0])  # star center connected
 
+    @requires_torch
     def test_minimum_valid_values(self):
         H = eg.star_clique(n_star=2, n_clique=2, d_max=1)
         assert H.num_v == 4
@@ -18,26 +28,28 @@ class TestStarCliqueHypergraph:
 
     def test_n_star_zero_raises(self):
         with pytest.raises(ValueError, match="n_star must be an integer > 0."):
-            eg.star_clique(0, 3, 1)
+            null_model.star_clique(0, 3, 1)
 
     def test_n_clique_zero_raises(self):
         with pytest.raises(ValueError, match="n_clique must be an integer > 0."):
-            eg.star_clique(3, 0, 1)
+            null_model.star_clique(3, 0, 1)
 
     def test_d_max_negative_raises(self):
         with pytest.raises(ValueError, match="d_max must be an integer >= 0."):
-            eg.star_clique(3, 4, -1)
+            null_model.star_clique(3, 4, -1)
 
     def test_d_max_too_large_raises(self):
         with pytest.raises(ValueError, match="d_max must be <= n_clique - 1."):
-            eg.star_clique(3, 4, 5)
+            null_model.star_clique(3, 4, 5)
 
+    @requires_torch
     def test_no_clique_edges_if_d_max_zero(self):
         H = eg.star_clique(3, 3, 0)
         clique_nodes = set(range(3, 6))
         for edge in H.e[0]:
             assert not clique_nodes.issubset(edge)
 
+    @requires_torch
     def test_clique_hyperedges_match_combinations(self):
         n_star, n_clique, d_max = 3, 4, 2
         H = eg.star_clique(n_star, n_clique, d_max)
@@ -52,6 +64,7 @@ class TestStarCliqueHypergraph:
         }
         assert expected.issubset(actual)
 
+    @requires_torch
     def test_star_legs_connect_to_center(self):
         H = eg.star_clique(5, 4, 1)
         star_nodes = list(range(5))

@@ -138,21 +138,21 @@ def not_implemented_for(*graph_types):
 
 import functools
 
-import cpp_easygraph
-
 
 def hybrid(cpp_method_name):
     def _hybrid(py_method):
         @functools.wraps(py_method)
-        def method(*args, **kwargs):
-            G = args[0]
+        def method(G, *args, **kwargs):
             if G.cflag and cpp_method_name is not None:
-                try:
-                    cpp_method = getattr(cpp_easygraph, cpp_method_name)
-                    return cpp_method(*args, **kwargs)
-                except AttributeError as e:
-                    print(f"Warning: {e}. Use python method instead.")
-            return py_method(*args, **kwargs)
+                import cpp_easygraph
+
+                cpp_method = getattr(cpp_easygraph, cpp_method_name, None)
+                if cpp_method is not None:
+                    return cpp_method(G, *args, **kwargs)
+                import warnings
+
+                warnings.warn(f"{cpp_method_name} is unavailable. Using Python.", stacklevel=2)
+            return py_method(G, *args, **kwargs)
 
         return method
 

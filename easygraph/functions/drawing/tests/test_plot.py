@@ -1,13 +1,18 @@
 import unittest
 
+from unittest.mock import patch
+
 import easygraph as eg
+import matplotlib as mpl
+
+mpl.use("Agg")
 import matplotlib.pyplot as plt
-import numpy as np
-import statsmodels.api as sm
 
 
+@patch.object(plt, "show", lambda: plt.gcf().canvas.draw())
 class TestPlot(unittest.TestCase):
     def setUp(self):
+        self.figures = set(plt.get_fignums())
         self.ds = eg.datasets.get_graph_karateclub()
         self.edges = [
             (1, 4),
@@ -21,6 +26,10 @@ class TestPlot(unittest.TestCase):
         self.test_graphs = [eg.Graph(), eg.DiGraph()]
         self.test_graphs.append(eg.classes.DiGraph(self.edges))
         self.shs = eg.common_greedy(self.ds, int(len(self.ds.nodes) / 3))
+
+    def tearDown(self):
+        for number in set(plt.get_fignums()) - self.figures:
+            plt.close(number)
 
     def test_plot_Followers(self):
         eg.functions.plot_Followers(self.ds, self.shs)

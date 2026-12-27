@@ -2,7 +2,6 @@ from typing import Dict
 from typing import List
 from typing import Union
 
-import sklearn.metrics as sm
 import torch
 
 from .base import BaseEvaluator
@@ -96,6 +95,8 @@ def f1_score(y_true: torch.LongTensor, y_pred: torch.Tensor, average: str = "mac
         >>> dm.classification.f1_score(y_true, y_pred, "weighted")
         0.41666666666666663
     """
+    import sklearn.metrics as sm
+
     y_true, y_pred = _format_inputs(y_true, y_pred)
     return sm.f1_score(y_true, y_pred, average=average)
 
@@ -123,6 +124,8 @@ def confusion_matrix(y_true: torch.LongTensor, y_pred: torch.Tensor):
                [0, 1, 0, 0],
                [0, 0, 0, 1]])
     """
+    import sklearn.metrics as sm
+
     y_true, y_pred = _format_inputs(y_true, y_pred)
     return sm.confusion_matrix(y_true, y_pred)
 

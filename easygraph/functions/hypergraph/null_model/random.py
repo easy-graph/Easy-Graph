@@ -3,7 +3,11 @@ import random
 import warnings
 
 from collections import defaultdict
+from functools import partial
+from itertools import chain
 from itertools import combinations
+from itertools import islice
+from operator import index
 
 import easygraph as eg
 import numpy as np
@@ -13,6 +17,7 @@ from easygraph.utils.exception import EasyGraphError
 from scipy.special import comb
 
 from .lattice import *
+from .uniform import _index_to_edge
 
 
 __all__ = [
@@ -25,20 +30,34 @@ __all__ = [
 
 
 def uniform_hypergraph_Gnp_parallel(edges, prob):
-    remain_edges = [e for e in edges if random.random() < prob]
-    return remain_edges
+    return [e for e in edges if random.random() < prob]
 
 
 def split_edges(edges, worker):
-    import math
+    # A range of combination ranks can exceed the limit of len(range(...)).
+    if isinstance(edges, range) and edges.step == 1:
+        count = edges.stop - edges.start
+    else:
+        count = len(edges)
+    size = max(1, (count + worker - 1) // worker)
+    return [edges[i : i + size] for i in range(0, count, size)]
 
-    edges_size = len(edges)
-    group_size = math.ceil(edges_size / worker)
-    group_lst = []
-    for i in range(0, edges_size, group_size):
-        group_lst.append(edges[i : i + group_size])
 
-    return group_lst
+def _sample_gnp_ranks(ranks, num_v, k, prob):
+    """Skip geometric runs of rejected combinations in a disjoint rank range."""
+    # As in uniform._sample_block, divide as integers so even a gap larger
+    # than the largest float can land inside the range.
+    rate_num, rate_den = (-math.log1p(-prob)).as_integer_ratio()
+    rank = ranks.start
+    edges = []
+    while rank < ranks.stop:
+        num, den = random.expovariate(1.0).as_integer_ratio()
+        rank += (num * rate_den) // (den * rate_num)
+        if rank >= ranks.stop:
+            break
+        edges.append(_index_to_edge(rank, num_v, k))
+        rank += 1
+    return edges
 
 
 def uniform_hypergraph_Gnp(k: int, num_v: int, prob: float, n_workers=None):
@@ -48,6 +67,7 @@ def uniform_hypergraph_Gnp(k: int, num_v: int, prob: float, n_workers=None):
         ``num_v`` (``int``): The Number of vertices.
         ``k`` (``int``): The Number of vertices in each hyperedge.
         ``prob`` (``float``): Probability of choosing a hyperedge.
+        ``n_workers`` (``int``, optional): Number of worker processes.
 
     Examples:
         >>> import easygraph as eg
@@ -57,34 +77,83 @@ def uniform_hypergraph_Gnp(k: int, num_v: int, prob: float, n_workers=None):
     """
     # similar to BinomialRandomUniform in sagemath, https://doc.sagemath.org/html/en/reference/graphs/sage/graphs/hypergraph_generators.html
 
+    num_v, k = index(num_v), index(k)
     assert num_v > 1, "num_v must be greater than 1"
     assert k > 1, "k must be greater than 1"
     assert 0 <= prob <= 1, "prob must be between 0 and 1"
-    import random
-
     if n_workers is not None:
-        #  use the parallel version for large graph
+        n_workers = index(n_workers)
+        if n_workers <= 0:
+            raise ValueError("n_workers must be greater than 0")
+    if not prob or k > num_v:
+        return eg.Hypergraph(num_v)
 
-        from functools import partial
-        from multiprocessing import Pool
-
-        edges = combinations(range(num_v), k)
-        edges_parallel = split_edges(edges=list(edges), worker=n_workers)
-        local_function = partial(uniform_hypergraph_Gnp_parallel, prob=prob)
-
-        res_edges = []
-
-        with Pool(n_workers) as p:
-            ret = p.imap(local_function, edges_parallel)
-            for res in ret:
-                res_edges.extend(res)
-        res_hypergraph = eg.Hypergraph(num_v=num_v, e_list=res_edges)
-        return res_hypergraph
-
+    # Unranking costs up to k binary searches per selected edge.
+    sparse = prob * k * num_v.bit_length() < 1
+    if sparse:
+        candidates = range(math.comb(num_v, k))
+        sample = partial(_sample_gnp_ranks, num_v=num_v, k=k, prob=prob)
     else:
-        edges = combinations(range(num_v), k)
-        edges = [e for e in edges if random.random() < prob]
-        return eg.Hypergraph(num_v=num_v, e_list=edges)
+        candidates = combinations(range(num_v), k)
+        sample = partial(uniform_hypergraph_Gnp_parallel, prob=prob)
+    if n_workers is None:
+        return eg.Hypergraph(num_v, e_list=sample(candidates))
+
+    from multiprocessing import Pool
+
+    if sparse:
+        batches = split_edges(candidates, n_workers)
+        n_workers = len(batches)
+    else:
+        total = math.comb(num_v, k)
+        n_workers = min(n_workers, total)
+        size = min(4096, (total + n_workers - 1) // n_workers)
+        batches = iter(lambda: tuple(islice(candidates, size)), ())
+    H = eg.Hypergraph(num_v)
+    with Pool(n_workers) as pool:
+        for edges in pool.imap(sample, batches):
+            H.add_hyperedges(edges)
+    return H
+
+
+def _sample_edge_ids(labels, sizes, scale, rng):
+    """Sample incidences in decreasing size order, skipping rejected runs."""
+    if not labels or scale <= 0:
+        return
+    j = 0
+    p = min(scale * sizes[labels[0]], 1)
+    while j < len(labels) and p > 0:
+        if p < 1:
+            r = rng.random()
+            if not r:
+                break
+            j += math.floor(math.log(r) / math.log1p(-p))
+            if j >= len(labels):
+                break
+        label = labels[j]
+        q = min(scale * sizes[label], 1)
+        if rng.random() < q / p:
+            yield label
+        p = q
+        j += 1
+
+
+def _from_edge_columns(num_v, edges):
+    """Keep each sampled column in order, even when memberships coincide."""
+    H = eg.Hypergraph(num_v)
+    group = "main"
+    batch = {}
+    for edge in edges:
+        key = tuple(sorted(edge))
+        # Hypergraph merges identical edges within a group.
+        if key in batch:
+            H.add_hyperedges(list(batch), group_name=group)
+            batch.clear()
+            group = f"repeat_{H.num_groups}"
+        batch[key] = None
+    if batch:
+        H.add_hyperedges(list(batch), group_name=group)
+    return H
 
 
 def dcsbm_hypergraph(k1, k2, g1, g2, omega, seed=None):
@@ -107,7 +176,7 @@ def dcsbm_hypergraph(k1, k2, g1, g2, omega, seed=None):
         This a dictionary where the keys are edge ids
         and the values are the group ids to which the edge belongs.
         The keys must match the keys of k2.
-    omega : 2D numpy array
+    omega : 2D array or nested list
         This is a matrix with entries which specify the number of edges
         between a given node community and edge community.
         The number of rows must match the number of node communities
@@ -134,6 +203,8 @@ def dcsbm_hypergraph(k1, k2, g1, g2, omega, seed=None):
     returns a warning but still runs. The sum of k1 (and k2) and omega should be the
     same. If they are not the same, this function returns a warning but still runs and
     the number of entries in the incidence matrix is determined by the omega matrix.
+    Nonempty edge IDs retain their input order and separate incidence columns,
+    even if their sampled memberships coincide.
 
     References
     ----------
@@ -152,8 +223,9 @@ def dcsbm_hypergraph(k1, k2, g1, g2, omega, seed=None):
     >>> H = eg.dcsbm_hypergraph(k1, k2, g1, g2, omega)
 
     """
-    if seed is not None:
-        random.seed(seed)
+    rng = random if seed is None else random.Random(seed)
+    if isinstance(omega, (list, tuple)):
+        omega = np.asarray(omega)
 
     # sort dictionary by degree in decreasing order
     node_labels = [n for n, _ in sorted(k1.items(), key=lambda d: d[1], reverse=True)]
@@ -183,8 +255,6 @@ def dcsbm_hypergraph(k1, k2, g1, g2, omega, seed=None):
         group = g2[label]
         community2_nodes[group].append(label)
 
-    H = eg.Hypergraph(num_v=len(node_labels))
-
     kappa1 = defaultdict(lambda: 0)
     kappa2 = defaultdict(lambda: 0)
     for id, g in g1.items():
@@ -192,50 +262,22 @@ def dcsbm_hypergraph(k1, k2, g1, g2, omega, seed=None):
     for id, g in g2.items():
         kappa2[g] += k2[id]
 
-    tmp_hyperedges = []
-    for group1 in community1_nodes.keys():
-        for group2 in community2_nodes.keys():
-            # for each constant probability patch
-            try:
-                group_constant = omega[group1, group2] / (
-                    kappa1[group1] * kappa2[group2]
-                )
-            except ZeroDivisionError:
-                group_constant = 0
+    members = defaultdict(list)
+    for group1, nodes in community1_nodes.items():
+        for group2, labels in community2_nodes.items():
+            total = kappa1[group1] * kappa2[group2]
+            if not total:
+                continue
+            group_constant = omega[group1, group2] / total
+            for u in nodes:
+                for v in _sample_edge_ids(labels, k2, k1[u] * group_constant, rng):
+                    members[v].append(u)
 
-            for u in community1_nodes[group1]:
-                j = 0
-                v = community2_nodes[group2][j]  # start from beginning every time
-                # max probability
-                p = min(k1[u] * k2[v] * group_constant, 1)
-                while j < len(community2_nodes[group2]):
-                    if p != 1:
-                        r = random.random()
-                        try:
-                            j = j + math.floor(math.log(r) / math.log(1 - p))
-                        except ZeroDivisionError:
-                            j = np.inf
-                    if j < len(community2_nodes[group2]):
-                        v = community2_nodes[group2][j]
-                        q = min((k1[u] * k2[v]) * group_constant, 1)
-                        r = random.random()
-                        if r < q / p:
-                            # no duplicates
-                            if v < len(tmp_hyperedges):
-                                if u not in tmp_hyperedges[v]:
-                                    tmp_hyperedges[v].append(u)
-                            else:
-                                tmp_hyperedges.append([u])
-
-                        p = q
-                        j = j + 1
-
-    H.add_hyperedges(tmp_hyperedges)
-    return H
+    return _from_edge_columns(len(k1), (members[v] for v in k2 if v in members))
 
 
 def watts_strogatz_hypergraph(n, d, k, l, p, seed=None):
-    """
+    """Rewire ring lattice edges, keeping their smallest vertex fixed.
 
     Parameters
     ----------
@@ -249,38 +291,34 @@ def watts_strogatz_hypergraph(n, d, k, l, p, seed=None):
         Overlap between edges
     p  : float
         The probability of rewiring each edge
-    seed
+    seed : int or None
+        Seed for the random number generator.
 
     Returns
     -------
-
+    Hypergraph
+        Each rewired edge has d distinct vertices. Coincident edges remain
+        separate columns.
     """
-    if seed is not None:
-        np.random.seed(seed)
     H = ring_lattice(n, d, k, l)
-    to_remove = []
-    to_add = []
-    H_edges = H.e[0]
-    for e in H_edges:
-        if np.random.random() < p:
-            to_remove.append(e)
+    if not p:
+        return H
+    # Keep np.random.seed effective. Generator.choice can sample small
+    # subsets without permuting all n vertices for every edge.
+    if seed is None:
+        seed = np.random.randint(2**31)
+    rng = np.random.default_rng(seed)
+    kept, rewired = [], []
+    for e in H.e[0]:
+        if rng.random() < p:
             node = min(e)
-            neighbors = np.random.choice(H.v, size=d - 1)
-            to_add.append(np.append(neighbors, node))
-
-    for e in to_remove:
-        if e in H_edges:
-            H_edges.remove(e)
-
-    for e in to_add:
-        H_edges.append(e)
-
-    H = eg.Hypergraph(num_v=n, e_list=H_edges)
-    # H.remove_hyperedges(to_remove)
-    # print("watts_strogatz:",H.e)
-    # H.add_hyperedges(to_add)
-
-    return H
+            # Leave a gap for the fixed endpoint in the sampled vertex IDs.
+            neighbors = rng.choice(n - 1, size=d - 1, replace=False)
+            neighbors += neighbors >= node
+            rewired.append((node, *neighbors))
+        else:
+            kept.append(e)
+    return _from_edge_columns(n, chain(kept, rewired))
 
 
 def chung_lu_hypergraph(k1, k2, seed=None):
@@ -312,6 +350,8 @@ def chung_lu_hypergraph(k1, k2, seed=None):
     -----
     The sums of k1 and k2 should be the same. If they are not the same,
     this function returns a warning but still runs.
+    Nonempty edge IDs retain their input order and separate incidence columns,
+    even if their sampled memberships coincide.
 
     References
     ----------
@@ -328,14 +368,11 @@ def chung_lu_hypergraph(k1, k2, seed=None):
     >>> H = eg.chung_lu_hypergraph(k1, k2)
 
     """
-    if seed is not None:
-        random.seed(seed)
+    rng = random if seed is None else random.Random(seed)
 
     # sort dictionary by degree in decreasing order
     node_labels = [n for n, _ in sorted(k1.items(), key=lambda d: d[1], reverse=True)]
     edge_labels = [m for m, _ in sorted(k2.items(), key=lambda d: d[1], reverse=True)]
-
-    m = len(k2)
 
     if sum(k1.values()) != sum(k2.values()):
         warnings.warn(
@@ -344,37 +381,12 @@ def chung_lu_hypergraph(k1, k2, seed=None):
 
     S = sum(k1.values())
 
-    H = eg.Hypergraph(len(node_labels))
-
-    tmp_hyperedges = []
-    for u in node_labels:
-        j = 0
-        v = edge_labels[j]  # start from beginning every time
-        p = min((k1[u] * k2[v]) / S, 1)
-
-        while j < m:
-            if p != 1:
-                r = random.random()
-                try:
-                    j = j + math.floor(math.log(r) / math.log(1 - p))
-                except ZeroDivisionError:
-                    j = np.inf
-
-            if j < m:
-                v = edge_labels[j]
-                q = min((k1[u] * k2[v]) / S, 1)
-                r = random.random()
-                if r < q / p:
-                    # no duplicates
-                    if v < len(tmp_hyperedges):
-                        tmp_hyperedges[v].append(u)
-                    else:
-                        tmp_hyperedges.append([u])
-                p = q
-                j = j + 1
-
-    H.add_hyperedges(tmp_hyperedges)
-    return H
+    members = defaultdict(list)
+    if S:
+        for u in node_labels:
+            for v in _sample_edge_ids(edge_labels, k2, k1[u] / S, rng):
+                members[v].append(u)
+    return _from_edge_columns(len(k1), (members[v] for v in k2 if v in members))
 
 
 def random_hypergraph(N, ps, order=None, seed=None):

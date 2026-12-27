@@ -1,9 +1,10 @@
 from collections import defaultdict
 from collections import deque
+from sys import float_info
 
 import easygraph as eg
 
-from easygraph.functions.community.modularity import *
+from easygraph.functions.community.modularity import modularity
 
 
 __all__ = ["louvain_communities", "louvain_partitions"]
@@ -25,7 +26,7 @@ def louvain_communities(G, weight="weight", threshold=0.00002):
     easily be calculated by the following formula (combining [1]_ [2]_ and some algebra):
 
     .. math::
-        \Delta Q = \frac{k_{i,in}}{2m} - \gamma\frac{ \Sigma_{tot} \cdot k_i}{2m^2}
+        \Delta Q = \frac{k_{i,in}}{m} - \gamma\frac{ \Sigma_{tot} \cdot k_i}{2m^2}
 
     where $m$ is the size of the graph, $k_{i,in}$ is the sum of the weights of the links
     from $i$ to nodes in $C$, $k_i$ is the sum of the weights of the links incident to node $i$,
@@ -38,7 +39,8 @@ def louvain_communities(G, weight="weight", threshold=0.00002):
         \Delta Q = \frac{k_{i,in}}{m}
         - \gamma\frac{k_i^{out} \cdot\Sigma_{tot}^{in} + k_i^{in} \cdot \Sigma_{tot}^{out}}{m^2}
 
-    where $k_i^{out}$, $k_i^{in}$ are the outer and inner weighted degrees of node $i$ and
+    Here $k_{i,in}$ counts links in both directions between $i$ and $C$,
+    $k_i^{out}$, $k_i^{in}$ are the outer and inner weighted degrees of node $i$ and
     $\Sigma_{tot}^{in}$, $\Sigma_{tot}^{out}$ are the sum of in-going and out-going links incident
     to nodes in $C$.
 
@@ -69,8 +71,7 @@ def louvain_communities(G, weight="weight", threshold=0.00002):
 
     Notes
     -----
-    The order in which the nodes are considered can affect the final output. In the algorithm
-    the ordering happens using a random shuffle.
+    Nodes are visited in graph order, which can affect the final partition.
 
     References
     ----------
@@ -85,11 +86,8 @@ def louvain_communities(G, weight="weight", threshold=0.00002):
     --------
     louvain_partitions
     """
-    if len(G) == 0 or G.size(weight=weight) == 0:
-        return [{n} for n in G.nodes]
     d = louvain_partitions(G, weight, threshold)
     q = deque(d, maxlen=1)
-    #    q.append(d)
     return q.pop()
 
 
@@ -132,46 +130,49 @@ def louvain_partitions(G, weight="weight", threshold=0.0000001):
     louvain_communities
     """
     if len(G) == 0 or G.size(weight=weight) == 0:
-        yield [{n} for n in G.nodes]
+        yield [{u} for u in G.nodes]
         return
-    partition = [{u} for u in G.nodes]
-    mod = modularity(G, partition)
     is_directed = G.is_directed()
     if G.is_multigraph():
         G = _convert_multigraph(G, weight, is_directed)
     else:
         graph = G.__class__()
-        graph.add_nodes_from(G)
-        graph.add_edges_from(G.edges, weight=1)
+        graph.add_nodes_from(G.nodes)
+        graph.add_edges_from(
+            (u, v, {"weight": 1 if weight is None else float(data.get(weight, 1))})
+            for u, v, data in G.edges
+        )
         G = graph
 
+    partition = [{u} for u in G.nodes]
     m = G.size(weight="weight")
-    partition, inner_partition, improvement = _one_level(G, m, partition, is_directed)
-    improvement = True
-    while improvement:
-        # gh-5901 protect the sets in the yielded list from further manipulation here
-
-        yield [s.copy() for s in partition]
-        new_mod = modularity(G, inner_partition, weight="weight")
-        if new_mod - mod <= threshold:
-            return
-        mod = new_mod
-        """
-        for node1, node2, wt in G.edges:
-            print(node1,node2,wt)
-        print("\n")
-        """
-        G = _gen_graph(G, inner_partition)
-        """
-        for node1, node2, wt in G.edges:
-            print(node1,node2,wt)
-        """
-        partition, inner_partition, improvement = _one_level(
-            G, m, partition, is_directed, 1
+    if m == 0:
+        yield partition
+        return
+    mod = modularity(G, partition, weight="weight")
+    first = True
+    while True:
+        next_partition, inner_partition, new_mod = _one_level(
+            G, m, partition, is_directed=is_directed, level_mod=mod
         )
+        if new_mod is None:
+            if first:
+                yield partition
+            return
+
+        partition = next_partition
+        yield [s.copy() for s in partition]
+        if len(partition) == 1 or new_mod - mod <= threshold:
+            return
+        first = False
+        mod = new_mod
+        G = _gen_graph(G, inner_partition)
 
 
-def _one_level(G, m, partition, resolution=1, is_directed=False, seed=None, tes=0):
+def _one_level(
+    G, m, partition, resolution=1, is_directed=False, seed=None, tes=0,
+    level_mod=float("-inf"),
+):
     """Calculate one level of the Louvain partitions tree
 
     Parameters
@@ -189,108 +190,108 @@ def _one_level(G, m, partition, resolution=1, is_directed=False, seed=None, tes=
     seed : integer, random_state, or None (default)
         Indicator of random number generation state.
         See :ref:`Randomness<randomness>`.
+    level_mod : float
+        Modularity before the first sweep. Return the improved score with
+        the partitions, or None if no sweep improved it.
 
     """
-    node2com = {u: i for i, u in enumerate(G.nodes)}
-    inner_partition = [{u} for u in G.nodes]
-    """
+    nodes = list(G.nodes)
+    node2com = {u: i for i, u in enumerate(nodes)}
+    # Loops contribute to degree but stay internal for every possible move.
+    nbrs = {
+        u: {v: data["weight"] for v, data in row.items() if v != u}
+        for u, row in G.adj.items()
+    }
     if is_directed:
-        in_degrees = dict(G.in_degree(weight="weight"))
-        out_degrees = dict(G.out_degree(weight="weight"))
-        Stot_in = list(in_degrees.values())
-        Stot_out = list(out_degrees.values())
-        # Calculate weights for both in and out neighbours
-        nbrs = {}
-        for u in G:
-            nbrs[u] = defaultdict(float)
-            for _, n, wt in G.out_edges(u, data="weight"):
-                nbrs[u][n] += wt
-            for n, _, wt in G.in_edges(u, data="weight"):
-                nbrs[u][n] += wt
-        pass
+        in_degrees = G.in_degree(weight="weight")
+        out_degrees = G.out_degree(weight="weight")
+        Stot_in = [in_degrees[u] for u in nodes]
+        Stot_out = [out_degrees[u] for u in nodes]
+        for u, row in G.pred.items():
+            for v, data in row.items():
+                if u != v:
+                    nbrs[u][v] = nbrs[u].get(v, 0) + data["weight"]
     else:
-    """
-    degrees = dict(G.degree(weight="weight"))
-    Stot = []
-    for i in G:
-        Stot.append(len(G[i]))
+        degrees = G.degree(weight="weight")
+        Stot = [degrees[u] for u in nodes]
 
-    # for c in Stot:
-    #    print(c)
-
-    nbrs = {u: {v: data["weight"] for v, data in G[u].items() if v != u} for u in G}
-    rand_nodes = list(G.nodes)
-    # seed.shuffle(rand_nodes)
-    nb_moves = 1
-    improvement = False
-    while nb_moves > 0:
-        # print(nb_moves)
-
-        nb_moves = 0
-        for u in rand_nodes:
-            best_mod = 0
-            best_com = node2com[u]
+    # Allow for rounding in the degree shares and both insertion scores.
+    roundoff = 8 * float_info.epsilon
+    inner_partition = None
+    while True:
+        moved = False
+        for u in nodes:
+            current = best_com = node2com[u]
             weights2com = _neighbor_weights(nbrs[u], node2com)
-            """
+            # Compare insertion scores after removing u. Divide degrees by
+            # m first to avoid squaring very large or very small weights.
+            current_weight = weights2com.get(current, 0)
             if is_directed:
                 in_degree = in_degrees[u]
                 out_degree = out_degrees[u]
-                Stot_in[best_com] -= in_degree
-                Stot_out[best_com] -= out_degree
-                remove_cost = (
-                    -weights2com[best_com] / m
-                    + (out_degree * Stot_in[best_com] + in_degree * Stot_out[best_com])
-                    / m**2
-                )
+                in_share = resolution * (in_degree / m)
+                out_share = resolution * (out_degree / m)
+                remaining_in = Stot_in[current] - in_degree
+                remaining_out = Stot_out[current] - out_degree
+                current_cost = out_share * remaining_in + in_share * remaining_out
             else:
-            """
-            degree = degrees[u]
-            Stot[best_com] -= degree
-            remove_cost = -weights2com[best_com] / m + (Stot[best_com] * degree) / (
-                2 * m**2
-            )
+                degree = degrees[u]
+                share = resolution * (degree / m) / 2
+                remaining = Stot[current] - degree
+                current_cost = share * remaining
+            current_score = current_weight - current_cost
+            best_mod = 0
             for nbr_com, wt in weights2com.items():
-                """
+                if nbr_com == current:
+                    continue
                 if is_directed:
-                    gain = (
-                        remove_cost
-                        + wt / m
-                        - (
-                            out_degree * Stot_in[nbr_com]
-                            + in_degree * Stot_out[nbr_com]
-                        )
-                        / m**2
-                    )
+                    cost = out_share * Stot_in[nbr_com] + in_share * Stot_out[nbr_com]
                 else:
-                """
-                gain = remove_cost + wt / m - (Stot[nbr_com] * degree) / (2 * m**2)
-                if gain > best_mod:
+                    cost = share * Stot[nbr_com]
+                delta = (wt - cost) - current_score
+                gain = delta / m
+                # A tie can look positive after cancellation. Scale the error
+                # by the operands, even when the original community is empty.
+                if gain > best_mod and abs(delta) > roundoff * max(
+                    abs(wt), abs(cost), abs(current_weight), abs(current_cost)
+                ):
                     best_mod = gain
                     best_com = nbr_com
-            """
-            if is_directed:
-                Stot_in[best_com] += in_degree
-                Stot_out[best_com] += out_degree
-            else:
-            """
-            Stot[best_com] += degree
 
-            if best_com != node2com[u]:
-                com = G.nodes[u].get("nodes", {u})
-                partition[node2com[u]].difference_update(com)
-                inner_partition[node2com[u]].remove(u)
-                partition[best_com].update(com)
-                inner_partition[best_com].add(u)
-                improvement = True
-                nb_moves += 1
+            if best_com != current:
+                if is_directed:
+                    Stot_in[current] = remaining_in
+                    Stot_out[current] = remaining_out
+                    Stot_in[best_com] += in_degree
+                    Stot_out[best_com] += out_degree
+                else:
+                    Stot[current] = remaining
+                    Stot[best_com] += degree
+                moved = True
                 node2com[u] = best_com
-    partition = list(filter(len, partition))
-    inner_partition = list(filter(len, inner_partition))
 
-    # for c in partition:
-    # print(c)
+        if not moved:
+            break
+        # Recheck the whole sweep independently of incremental degree totals.
+        # Keep the last improving partition if roundoff caused a cycle.
+        groups = [[] for _ in nodes]
+        for u, group in node2com.items():
+            groups[group].append(u)
+        groups = list(filter(len, groups))
+        score = modularity(G, groups, weight="weight")
+        if score > level_mod:
+            level_mod = score
+            inner_partition = groups
+        else:
+            break
 
-    return partition, inner_partition, improvement
+    if inner_partition is None:
+        return partition, None, None
+
+    # Expand each contracted node once, without storing sets as node attributes.
+    members = dict(zip(nodes, partition))
+    expanded = [{v for u in part for v in members[u]} for part in inner_partition]
+    return expanded, inner_partition, level_mod
 
 
 def _neighbor_weights(nbrs, node2com):
@@ -313,30 +314,22 @@ def _neighbor_weights(nbrs, node2com):
 def _gen_graph(G, partition):
     """Generate a new graph based on the partitions of a given graph"""
     H = G.__class__()
+    H.add_nodes_from(range(len(partition)))
     node2com = {}
     for i, part in enumerate(partition):
-        nodes = set()
         for node in part:
             node2com[node] = i
-            nodes.update(G.nodes[node].get("nodes", {node}))
-        H.add_node(i, nodes=nodes)
 
-    for node1, node2, wt in G.edges:
+    # Reading H[com1] after each insertion rebuilds the entire native row.
+    directed = G.is_directed()
+    weights = defaultdict(float)
+    for node1, node2, data in G.edges:
         com1 = node2com[node1]
         com2 = node2com[node2]
-        wt = wt["weight"]
-        try:
-            temp = H[com1][com2]["weight"]
-        except KeyError:
-            temp = 0
-        H.add_edge(com1, com2, weight=wt + temp)
-        """
-        if wt:
-            wt = wt["weight"]
-            H.add_edge(com1, com2, weight=wt)
-        else:
-            H.add_edge(com1, com2, weight=1)
-        """
+        if not directed and com1 > com2:
+            com1, com2 = com2, com1
+        weights[com1, com2] += data["weight"]
+    H.add_weighted_edges_from((u, v, w) for (u, v), w in weights.items())
     return H
 
 
@@ -346,8 +339,9 @@ def _convert_multigraph(G, weight, is_directed):
         H = eg.DiGraph()
     else:
         H = eg.Graph()
-    H.add_nodes_from(G)
-    for u, v, wt in G.edges(data=weight, default=1):
+    H.add_nodes_from(G.nodes)
+    for u, v, _, data in G.edges:
+        wt = 1 if weight is None else float(data.get(weight, 1))
         if H.has_edge(u, v):
             H[u][v]["weight"] += wt
         else:

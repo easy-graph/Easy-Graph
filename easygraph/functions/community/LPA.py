@@ -1,13 +1,12 @@
-import copy
 import random
 
 from collections import defaultdict
-from queue import Queue
 
 import easygraph as eg
 import numpy as np
 
-from easygraph.utils import *
+from easygraph.exception import EasyGraphAlgorithmError
+from easygraph.utils import not_implemented_for
 
 
 __all__ = [
@@ -26,7 +25,8 @@ def LPA(G):
     a label that the maximum number of their neighbors have. If there are more than one nodes fit and
     available, choose a label randomly. Finally, nodes having the same labels are grouped together as
     communities. In case two or more disconnected groups of nodes have the same label, we run a simple
-    breadth-first search to separate the disconnected communities
+    breadth-first search to separate the disconnected communities. On directed
+    graphs, labels come from successors and groups are weakly connected.
 
     Parameters
     ----------
@@ -37,6 +37,11 @@ def LPA(G):
     ----------
     communities : dictionary
       key: serial number of community , value: nodes in the community.
+
+    Raises
+    ------
+    EasyGraphAlgorithmError
+      If labels do not converge within max(500, number of nodes) iterations.
 
     Examples
     ----------
@@ -57,9 +62,9 @@ def LPA(G):
     for node in nodes:
         label_dict[node] = i
         i = i + 1
-    loop_count = 0
-    while True:
-        loop_count += 1
+    # Allow a label to traverse a long chain, but bound directed oscillations.
+    max_iter = max(500, len(nodes))
+    for _ in range(max_iter):
         random.shuffle(nodes)
         for node in nodes:
             labels = SelectLabels(G, node, label_dict)
@@ -72,6 +77,10 @@ def LPA(G):
         label_dict = Next_label_dict
         if estimate_stop_cond(G, label_dict) is True:
             break
+    else:
+        raise EasyGraphAlgorithmError(
+            f"LPA did not converge after {max_iter} iterations."
+        )
     for node in label_dict.keys():
         label = label_dict[node]
         if label not in cluster_community.keys():
@@ -94,8 +103,8 @@ def SLPA(G, T, r):
       A easygraph graph.
     T : int
       The number of iterations, In general, T is set greater than 20, which produces relatively stable outputs.
-    r : int
-      a threshold between 0 and 1.
+    r : float
+      Keep labels whose frequency is at least this threshold between 0 and 1.
 
     Returns
     -------
@@ -133,7 +142,7 @@ def SLPA(G, T, r):
                 total = float(sum(memory[speaker].values()))
                 keys = list(memory[speaker].keys())
                 index = np.random.multinomial(
-                    1, [round(freq / total, 2) for freq in memory[speaker].values()]
+                    1, [freq / total for freq in memory[speaker].values()]
                 ).argmax()
                 chosen_label = keys[index]
                 labels[chosen_label] += 1
@@ -146,8 +155,10 @@ def SLPA(G, T, r):
 
     for node, labels in memory.items():
         name_list = []
+        # A listener without speakers retains just its initial observation.
+        total = sum(labels.values())
         for label_name, label_number in labels.items():
-            if round(label_number / float(T + 1), 2) < r:
+            if label_number / total < r:
                 name_list.append(label_name)
         for name in name_list:
             del labels[name]
@@ -162,7 +173,7 @@ def SLPA(G, T, r):
                 communities[label] = {node}
 
     # Remove nested communities
-    RemoveNested(communities)
+    RemoveNested(communities, memory)
 
     # Check Connectivity
     result_community = CheckConnectivity(G, communities)
@@ -188,15 +199,16 @@ def HANP(G, m, delta, threshod=1, hier_open=0, combine_open=0):
     G : graph
       A easygraph graph
     m : float
-      Used to calculate score, when m > 0, more preference is given to node with more neighbors; m < 0, less
+      Positive values favor higher weighted degrees. Negative values favor
+      lower degrees, with zero contribution from neighbors of degree zero.
     delta : float
       Hop attenuation
     threshod : float
       Between 0 and 1, only update node whose number of neighbors sharing the maximal label is less than the threshod.
       e.g., threshod == 1 means updating all nodes.
     hier_open :
-      1 means using geodesic distance as the score measure.
-      0 means not.
+      Set to 1 to use geodesic distance for hop attenuation.
+      If all distances from the label origin are zero, there is no attenuation.
     combine_open :
       this option is valid only when hier_open = 1
       1 means When an equilibrium is reached, treat newly combined communities as a single node.
@@ -364,38 +376,22 @@ def BMLPA(G, p):
         return {1: [nodes[0]]}
     cores = Rough_Cores(G)
     nodes = G.nodes
-    i = 0
-    old_label_dict = dict()
-    new_label_dict = dict()
-    for core in cores:
+    old_label_dict = {node: {} for node in nodes}
+    for i, core in enumerate(cores):
         for node in core:
-            if node not in old_label_dict:
-                old_label_dict[node] = {i: 1}
-            else:
-                old_label_dict[node][i] = 1
-            i += 1
+            old_label_dict[node][i] = 1
     oldMin = dict()
-    loop_count = 0
-    old_label_dictx = dict()
-    while True:
-        loop_count += 1
-        old_label_dictx = old_label_dict
+    for loop_count in range(1, 501):
+        new_label_dict = {}
         for node in nodes:
             Propagate_bbc(G, node, old_label_dict, new_label_dict, p)
-        if loop_count > 50 and old_label_dict == old_label_dictx:
+        if old_label_dict == new_label_dict:
             break
-        Min = dict()
-        if Id(old_label_dict) == Id(new_label_dict):
-            Min = mc(count(old_label_dict), count(new_label_dict))
-        else:
-            Min = count(new_label_dict)
-        if loop_count > 500:
+        Min = count(new_label_dict)
+        if Min == oldMin:
             break
-        if Min != oldMin:
-            old_label_dict = copy.deepcopy(new_label_dict)
-            oldMin = copy.deepcopy(Min)
-        else:
-            break
+        old_label_dict = new_label_dict
+        oldMin = Min
     print("After %d iterations, BMLPA complete." % loop_count)
     communities = dict()
     for node in nodes:
@@ -404,22 +400,25 @@ def BMLPA(G, p):
                 communities[label].add(node)
             else:
                 communities[label] = {node}
-    RemoveNested(communities)
+    RemoveNested(communities, old_label_dict)
     result_community = CheckConnectivity(G, communities)
     return result_community
 
 
-def RemoveNested(communities):
+def RemoveNested(communities, memberships=None):
     nestedCommunities = set()
-    keys = list(communities.keys())
-    for i, label0 in enumerate(keys[:-1]):
-        comm0 = communities[label0]
-        for label1 in keys[i + 1 :]:
-            comm1 = communities[label1]
-            if comm0.issubset(comm1):
-                nestedCommunities.add(label0)
-            elif comm0.issuperset(comm1):
-                nestedCommunities.add(label1)
+    for label, members in communities.items():
+        # A superset must also contain the member with the fewest labels.
+        candidates = communities
+        if memberships is not None and members:
+            node = min(members, key=lambda node: len(memberships[node]))
+            candidates = memberships[node]
+        for other in candidates:
+            if other == label or other in nestedCommunities:
+                continue
+            if members.issubset(communities[other]):
+                nestedCommunities.add(label)
+                break
     for comm in nestedCommunities:
         del communities[comm]
 
@@ -427,20 +426,17 @@ def RemoveNested(communities):
 def SelectLabels(G, node, label_dict):
     adj = G.adj
     count = {}
-    count_items = []
     for neighbor in adj[node]:
         neighbor_label = label_dict[neighbor]
         count[neighbor_label] = count.get(neighbor_label, 0) + 1
-        count_items = sorted(count.items(), key=lambda x: x[1], reverse=True)
-    labels = [k for k, v in count_items if v == count_items[0][1]]
-    return labels
+    maximum = max(count.values(), default=0)
+    return [k for k, v in count.items() if v == maximum]
 
 
 def estimate_stop_cond(G, label_dict):
     for node in G.nodes:
-        if SelectLabels(G, node, label_dict) != [] and (
-            label_dict[node] not in SelectLabels(G, node, label_dict)
-        ):
+        labels = SelectLabels(G, node, label_dict)
+        if labels and label_dict[node] not in labels:
             return False
     return True
 
@@ -452,9 +448,11 @@ def SelectLabels_HANP(G, node, label_dict, score_dict, degrees, m, threshod):
     for neighbor in adj[node]:
         neighbor_label = label_dict[neighbor]
         cnt[neighbor_label] += 1
+        degree = degrees[neighbor]
+        preference = 0 if degree == 0 and m < 0 else degree ** m
         count[neighbor_label] += (
             score_dict[neighbor_label]
-            * (degrees[neighbor] ** m)
+            * preference
             * adj[node][neighbor].get("weight", 1)
         )
     count_items = sorted(count.items(), key=lambda x: x[1], reverse=True)
@@ -475,6 +473,8 @@ def HopAttenuation_Hier(G, node, label_dict, node_dict, distance_dict):
     ori_node = node_dict[label]
     for _, distancex in distance_dict[ori_node].items():
         Max_distance = max(Max_distance, distancex)
+    if Max_distance == 0:
+        return 0
     for neighbor in adj[node]:
         if label_dict[neighbor] == label:
             distance = min(distance, distance_dict[ori_node][neighbor])
@@ -553,6 +553,7 @@ def CombineNodes(
                         if j not in edge[i]:
                             edge[i][j] = 0
                         edge[i][j] += adj[unode][vnode].get("weight", 1)
+    Gx.add_nodes_from(nodesx)
     for unode in edge:
         for vnode, w in edge[unode].items():
             if unode < vnode:
@@ -608,44 +609,30 @@ def ShowRecord(records):
 
 
 def CheckConnectivity(G, communities):
-    result_community = dict()
-    community = [list(community) for label, community in communities.items()]
-    communityx = []
-    for nodes in community:
-        BFS(G, nodes, communityx)
-    i = 0
-    for com in communityx:
-        i += 1
-        result_community[i] = com
-    return result_community
+    """Split each label into weakly connected components, allowing overlap."""
+    components = []
+    for members in communities.values():
+        BFS(G, list(members), components)
+    return dict(enumerate(components, 1))
 
 
 def BFS(G, nodes, result):
-    # check the nodes in G are connected or not. if not, desperate the nodes into different connected subgraphs.
-    if len(nodes) == 0:
-        return
     if len(nodes) == 1:
         result.append(nodes)
         return
-    adj = G.adj
-    queue = Queue()
-    queue.put(nodes[0])
-    seen = set()
-    seen.add(nodes[0])
-    count = 0
-    while queue.empty() == 0:
-        vertex = queue.get()
-        count += 1
-        for w in adj[vertex]:
-            if w in nodes and w not in seen:
-                queue.put(w)
-                seen.add(w)
-    if count != len(nodes):
-        result.append([w for w in seen])
-        return BFS(G, [w for w in nodes if w not in seen], result)
-    else:
-        result.append(nodes)
-        return
+    unseen = set(nodes)
+    for start in nodes:
+        if start not in unseen:
+            continue
+        unseen.remove(start)
+        component = [start]
+        for vertex in component:
+            for neighbor in G.all_neighbors(vertex):
+                if neighbor in unseen:
+                    unseen.remove(neighbor)
+                    component.append(neighbor)
+        # Keep the original member order for a connected community.
+        result.append(nodes if len(component) == len(nodes) else component)
 
 
 def Rough_Cores(G):
@@ -700,11 +687,9 @@ def Rough_Cores(G):
 
 
 def Normalizer(l):
-    Sum = 0
+    total = sum(l.values())
     for identifier, coefficient in l.items():
-        Sum += coefficient
-    for identifier, coefficient in l.items():
-        l[identifier] = round(coefficient / Sum, 2)
+        l[identifier] = coefficient / total
 
 
 def Propagate_bbc(G, x, source, dest, p):
@@ -736,11 +721,7 @@ def Id(l):
 
 
 def Id1(x):
-    ids = []
-    for identifier, _ in x.items():
-        if identifier not in ids:
-            ids.append(identifier)
-    return ids
+    return list(x)
 
 
 def count(l):

@@ -1,3 +1,5 @@
+import os
+
 import requests
 
 from easygraph.utils.exception import EasyGraphError
@@ -16,29 +18,23 @@ def request_text_from_url(url):
 
 
 class cat_edge_Cooking:
+    """Load cooking hyperedges and their labels, optionally from a local directory.
+
+    Node and label IDs are one-based line numbers in the respective name files.
+    """
+
     def __init__(self, data_root=None):
-        self.data_root = "https://" if data_root is not None else data_root
+        self.data_root = data_root
         self.hyperedges_path = "https://gitlab.com/easy-graph/easygraph-data-cat-edge-cooking/-/raw/main/hyperedges.txt?inline=false"
         self.edge_labels_path = "https://gitlab.com/easy-graph/easygraph-data-cat-edge-cooking/-/raw/main/hyperedge-labels.txt?ref_type=heads&inline=false"
         self.node_names_path = "https://gitlab.com/easy-graph/easygraph-data-cat-edge-cooking/-/raw/main/main/node-labels.txt?ref_type=heads&inline=false"
         self.label_names_path = "https://gitlab.com/easy-graph/easygraph-data-cat-edge-cooking/-/raw/main/hyperedge-label-identities.txt?ref_type=heads&inline=false"
-        # self.hyperedges_path = []
-        # self.edge_labels_path = []
-        # self.node_names_path = []
-        # self.label_names_path = []
         self.generate_hypergraph(
             hyperedges_path=self.hyperedges_path,
             edge_labels_path=self.edge_labels_path,
             node_names_path=self.node_names_path,
             label_names_path=self.label_names_path,
         )
-        self._content = {
-            "num_classes": len(self._label_names),
-            "num_vertices": len(self._node_labels),
-            "num_edges": len(self._hyperedges),
-            "edge_list": self._hyperedges,
-            "labels": self._node_labels,
-        }
 
     def __getitem__(self, key: str):
         return self._content[key]
@@ -72,33 +68,47 @@ class cat_edge_Cooking:
     def generate_hypergraph(
         self,
         hyperedges_path=None,
-        node_labels_path=None,
+        edge_labels_path=None,
         node_names_path=None,
         label_names_path=None,
     ):
-        def fun(data):
-            data = int(data) - 1
-            return data
+        def read(path):
+            if self.data_root is None:
+                return request_text_from_url(path)
+            filename = os.path.basename(path.split("?", 1)[0])
+            with open(os.path.join(self.data_root, filename)) as f:
+                return f.read()
 
-        hyperedges_info = request_text_from_url(hyperedges_path)
-        hyperedges_info = hyperedges_info.strip()
-        hyperedges_lst = hyperedges_info.split("\n")
-        for hyperedge in hyperedges_lst:
-            hyperedge = hyperedge.strip()
-            hyperedge = [int(i) - 1 for i in hyperedge.split(" ")]
-            self._hyperedges.append(tuple(hyperedge))
-        # print(self.hyperedges)
+        def name_index(value, names, kind):
+            number = int(value)
+            if not 1 <= number <= len(names):
+                raise EasyGraphError(
+                    f"Cooking {kind} ID {number} has no matching name (expected 1..{len(names)})."
+                )
+            return number - 1
 
-        edge_labels_info = request_text_from_url(self.edge_labels_path)
-        process_node_labels_info = self.process_label_txt(
-            node_labels_info, transform_fun=fun
+        node_names = self.process_label_txt(read(node_names_path))
+        label_names = self.process_label_txt(read(label_names_path))
+        hyperedges = [
+            tuple(name_index(node, node_names, "node") for node in line.split())
+            for line in read(hyperedges_path).splitlines()
+            if line.strip()
+        ]
+        labels = self.process_label_txt(
+            read(edge_labels_path),
+            transform_fun=lambda x: name_index(x, label_names, "label"),
         )
-        self._edge_labels = process_edge_labels_info()
-
-        node_names_info = request_text_from_url(node_names_path)
-        process_node_names_info = self.process_label_txt(node_names_info)
-        self._node_names = process_node_names_info
-
-        label_names_info = request_text_from_url(label_names_path)
-        process_label_names_info = self.process_label_txt(label_names_info)
-        self._label_names = process_label_names_info
+        if len(labels) != len(hyperedges):
+            raise EasyGraphError("Expected one label per cooking hyperedge.")
+        self._node_names = node_names
+        self._label_names = label_names
+        self._hyperedges = hyperedges
+        self._edge_labels = labels
+        self._content = {
+            "num_classes": len(self._label_names),
+            "num_vertices": len(self._node_names),
+            "num_edges": len(self._hyperedges),
+            "edge_list": self._hyperedges,
+            "labels": self._edge_labels,
+            "edge_labels": self._edge_labels,
+        }

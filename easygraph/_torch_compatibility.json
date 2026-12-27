@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "checked_at": "2026-10-12T06:05:18+00:00",
+  "checked_at": "2026-12-26T18:29:36+00:00",
   "source_url": "https://pypi.org/pypi/torch/json",
   "official_install_url": "https://pytorch.org/get-started/locally/",
   "minimum_torch_version": "2.0",
@@ -227,21 +227,21 @@
     {
       "python_version": "3.11",
       "target_id": "linux_x86_64",
-      "torch_version": "2.14.1",
+      "torch_version": "2.16.0",
       "minimum_torch_version": "2.0.0",
       "minimum_macos_version": null
     },
     {
       "python_version": "3.11",
       "target_id": "linux_aarch64",
-      "torch_version": "2.14.1",
+      "torch_version": "2.16.0",
       "minimum_torch_version": "2.0.0",
       "minimum_macos_version": null
     },
     {
       "python_version": "3.11",
       "target_id": "windows_amd64",
-      "torch_version": "2.14.1",
+      "torch_version": "2.16.0",
       "minimum_torch_version": "2.0.0",
       "minimum_macos_version": null
     },
@@ -262,28 +262,28 @@
     {
       "python_version": "3.11",
       "target_id": "macos_arm64",
-      "torch_version": "2.14.1",
+      "torch_version": "2.16.0",
       "minimum_torch_version": "2.0.0",
       "minimum_macos_version": "11.0"
     },
     {
       "python_version": "3.12",
       "target_id": "linux_x86_64",
-      "torch_version": "2.14.1",
+      "torch_version": "2.16.0",
       "minimum_torch_version": "2.2.0",
       "minimum_macos_version": null
     },
     {
       "python_version": "3.12",
       "target_id": "linux_aarch64",
-      "torch_version": "2.14.1",
+      "torch_version": "2.16.0",
       "minimum_torch_version": "2.2.0",
       "minimum_macos_version": null
     },
     {
       "python_version": "3.12",
       "target_id": "windows_amd64",
-      "torch_version": "2.14.1",
+      "torch_version": "2.16.0",
       "minimum_torch_version": "2.2.0",
       "minimum_macos_version": null
     },
@@ -304,28 +304,28 @@
     {
       "python_version": "3.12",
       "target_id": "macos_arm64",
-      "torch_version": "2.14.1",
+      "torch_version": "2.16.0",
       "minimum_torch_version": "2.2.0",
       "minimum_macos_version": "11.0"
     },
     {
       "python_version": "3.13",
       "target_id": "linux_x86_64",
-      "torch_version": "2.14.1",
+      "torch_version": "2.16.0",
       "minimum_torch_version": "2.5.0",
       "minimum_macos_version": null
     },
     {
       "python_version": "3.13",
       "target_id": "linux_aarch64",
-      "torch_version": "2.14.1",
+      "torch_version": "2.16.0",
       "minimum_torch_version": "2.6.0",
       "minimum_macos_version": null
     },
     {
       "python_version": "3.13",
       "target_id": "windows_amd64",
-      "torch_version": "2.14.1",
+      "torch_version": "2.16.0",
       "minimum_torch_version": "2.6.0",
       "minimum_macos_version": null
     },
@@ -346,28 +346,28 @@
     {
       "python_version": "3.13",
       "target_id": "macos_arm64",
-      "torch_version": "2.14.1",
+      "torch_version": "2.16.0",
       "minimum_torch_version": "2.6.0",
       "minimum_macos_version": "11.0"
     },
     {
       "python_version": "3.14",
       "target_id": "linux_x86_64",
-      "torch_version": "2.14.1",
+      "torch_version": "2.16.0",
       "minimum_torch_version": "2.9.0",
       "minimum_macos_version": null
     },
     {
       "python_version": "3.14",
       "target_id": "linux_aarch64",
-      "torch_version": "2.14.1",
+      "torch_version": "2.16.0",
       "minimum_torch_version": "2.9.0",
       "minimum_macos_version": null
     },
     {
       "python_version": "3.14",
       "target_id": "windows_amd64",
-      "torch_version": "2.14.1",
+      "torch_version": "2.16.0",
       "minimum_torch_version": "2.9.0",
       "minimum_macos_version": null
     },
@@ -388,29 +388,29 @@
     {
       "python_version": "3.14",
       "target_id": "macos_arm64",
-      "torch_version": "2.14.1",
+      "torch_version": "2.16.0",
       "minimum_torch_version": "2.9.0",
       "minimum_macos_version": "11.0"
     },
     {
       "python_version": "3.15",
       "target_id": "linux_x86_64",
-      "torch_version": null,
-      "minimum_torch_version": null,
+      "torch_version": "2.16.0",
+      "minimum_torch_version": "2.15.0",
       "minimum_macos_version": null
     },
     {
       "python_version": "3.15",
       "target_id": "linux_aarch64",
-      "torch_version": null,
-      "minimum_torch_version": null,
+      "torch_version": "2.16.0",
+      "minimum_torch_version": "2.15.0",
       "minimum_macos_version": null
     },
     {
       "python_version": "3.15",
       "target_id": "windows_amd64",
-      "torch_version": null,
-      "minimum_torch_version": null,
+      "torch_version": "2.16.0",
+      "minimum_torch_version": "2.15.0",
       "minimum_macos_version": null
     },
     {
@@ -430,9 +430,9 @@
     {
       "python_version": "3.15",
       "target_id": "macos_arm64",
-      "torch_version": null,
-      "minimum_torch_version": null,
-      "minimum_macos_version": null
+      "torch_version": "2.16.0",
+      "minimum_torch_version": "2.15.0",
+      "minimum_macos_version": "14.0"
     }
   ]
 }

@@ -1,6 +1,8 @@
 import abc
 
 from collections import defaultdict
+from copy import deepcopy
+from itertools import chain
 from pathlib import Path
 from typing import Any
 from typing import Dict
@@ -12,10 +14,37 @@ from typing import Union
 import numpy as np
 import torch
 
+from easygraph.classes.graph import _CacheAwareEdgeAttrDict
 from easygraph.utils.exception import EasyGraphError
 
 
 __all__ = ["load_structure", "BaseHypergraph"]
+
+
+class _HyperedgeProperties(_CacheAwareEdgeAttrDict):
+    """Invalidate the affected group when a public edge record is edited."""
+
+    __slots__ = ("_group",)
+
+    def __init__(self, owner, group, data):
+        super().__init__(owner, data)
+        self._group = group
+
+    def _invalidate(self, keys=None):
+        owner = self._owner_ref()
+        if owner is not None:
+            owner._clear_cache(self._group)
+
+    # Keep saved and cloned data as plain dicts without owner references.
+    def __deepcopy__(self, memo):
+        record = {}
+        memo[id(self)] = record
+        for key, value in self.items():
+            record[deepcopy(key, memo)] = deepcopy(value, memo)
+        return record
+
+    def __reduce_ex__(self, protocol):
+        return dict, (), None, None, iter(self.items())
 
 
 def load_structure(file_path: Union[str, Path]):
@@ -186,7 +215,7 @@ class BaseHypergraph:
         if "w_e2v" in e1 and "w_e2v" in e2:
             for _idx in range(len(e1["w_e2v"])):
                 _e["w_e2v"] = _func[op](e1["w_e2v"][_idx], e2["w_e2v"][_idx])
-        _e["w_e"] = _func[op](e1["w_e"], e2["w_e"])
+        _e["w_e"] = _func[op](e1.get("w_e", 1.0), e2["w_e"])
         return _e
 
     @staticmethod
@@ -317,64 +346,48 @@ class BaseHypergraph:
         return H
 
     def _fetch_H_of_group(self, direction: str, group_name: str):
-        r"""Fetch the H matrix of the specified hyperedge group with ``torch.sparse_coo_tensor`` format.
+        return self._fetch_H(direction, group_name)
 
-        Args:
-            ``direction`` (``str``): The direction of hyperedges can be either ``'v2e'`` or ``'e2v'``.
-            ``group_name`` (``str``): The name of the group.
-        """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
+    def _fetch_R_of_group(self, direction: str, group_name: Optional[str] = None):
+        """Read connection weights in edge order for one group or the whole graph."""
         assert direction in ["v2e", "e2v"], "direction must be one of ['v2e', 'e2v']"
-        if direction == "v2e":
-            select_idx = 0
+        if group_name is None:
+            groups = self._raw_groups.values()
+            cache = self.cache
         else:
-            select_idx = 1
-        num_e = len(self._raw_groups[group_name])
-        e_idx, v_idx = [], []
-        for _e_idx, e in enumerate(self._raw_groups[group_name].keys()):
-            sub_e = e[select_idx]
-            v_idx.extend(sub_e)
-            e_idx.extend([_e_idx] * len(sub_e))
+            groups = (self._raw_groups[group_name],)
+            cache = self.group_cache[group_name]
+        name = f"R_{direction}"
+        if name in cache:
+            return cache[name]
+        key = f"w_{direction}"
+        if not any(key in record for group in groups for record in group.values()):
+            if group_name is None:
+                cache[name] = getattr(self, f"H_{direction}")
+            else:
+                cache[name] = getattr(self, f"H_{direction}_of_group")(group_name)
+            return cache[name]
 
-        H = torch.sparse_coo_tensor(
-            torch.tensor([v_idx, e_idx], dtype=torch.long),
-            torch.ones(len(v_idx)),
-            torch.Size([self.num_v, num_e]),
-            device=self.device,
-        ).coalesce()
-        return H
-
-    def _fetch_R_of_group(self, direction: str, group_name: str):
-        r"""Fetch the R matrix of the specified hyperedge group with ``torch.sparse_coo_tensor`` format.
-
-        Args:
-            ``direction`` (``str``): The direction of hyperedges can be either ``'v2e'`` or ``'e2v'``.
-            ``group_name`` (``str``): The name of the group.
-        """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        assert direction in ["v2e", "e2v"], "direction must be one of ['v2e', 'e2v']"
-        if direction == "v2e":
-            select_idx = 0
-        else:
-            select_idx = 1
-        num_e = len(self._raw_groups[group_name])
+        # A nested weight list can change without a dictionary notification.
+        select_idx = 0 if direction == "v2e" else 1
         e_idx, v_idx, w_list = [], [], []
-        for _e_idx, e in enumerate(self._raw_groups[group_name].keys()):
+        records = chain.from_iterable(group.items() for group in groups)
+        for _e_idx, (e, record) in enumerate(records):
             sub_e = e[select_idx]
+            weights = record.get(key)
+            if weights is None:
+                weights = [1.0] * len(sub_e)
+            elif len(weights) != len(sub_e):
+                raise EasyGraphError(f"Expected one {key} weight per connection")
             v_idx.extend(sub_e)
             e_idx.extend([_e_idx] * len(sub_e))
-            w_list.extend(self._raw_groups[group_name][e][f"w_{direction}"])
-        R = torch.sparse_coo_tensor(
-            torch.vstack([v_idx, e_idx]),
-            torch.tensor(w_list),
-            torch.Size([self.num_v, num_e]),
+            w_list.extend(weights)
+        return torch.sparse_coo_tensor(
+            torch.tensor([v_idx, e_idx], dtype=torch.long),
+            torch.tensor(w_list, dtype=torch.get_default_dtype()),
+            (self.num_v, sum(map(len, groups))),
             device=self.device,
         ).coalesce()
-        return R
 
     def _fetch_W_of_group(self, group_name: str):
         r"""Fetch the W matrix of the specified hyperedge group with ``torch.sparse_coo_tensor`` format.
@@ -448,7 +461,7 @@ class BaseHypergraph:
         merge_op: str,
         group_name: str,
     ):
-        r"""Add a hyperedge to the specified hyperedge group.
+        r"""Add a hyperedge and return whether it merged with an existing one.
 
         Args:
             ``hyperedge_code`` (``Tuple[List[int], List[int]]``): The hyperedge code.
@@ -456,16 +469,15 @@ class BaseHypergraph:
             ``merge_op`` (``str``): The merge operation for the conflicting hyperedges.
             ``group_name`` (``str``): The target hyperedge group to add this hyperedge.
         """
-        if group_name not in self._raw_groups:
-            self._raw_groups[group_name] = {}
-            self._raw_groups[group_name][hyperedge_code] = content
-        else:
-            if hyperedge_code not in self._raw_groups[group_name]:
-                self._raw_groups[group_name][hyperedge_code] = content
-            else:
-                self._raw_groups[group_name][hyperedge_code] = self._merge_hyperedges(
-                    self._raw_groups[group_name][hyperedge_code], content, merge_op
-                )
+        group = self._raw_groups.setdefault(group_name, {})
+        record = group.get(hyperedge_code)
+        if record is None:
+            group[hyperedge_code] = content
+            return False
+        # Keep public e_property references live. The caller invalidates the
+        # group once after inserting the batch.
+        dict.update(record, self._merge_hyperedges(record, content, merge_op))
+        return True
 
     def remove_hyperedges(
         self,
@@ -534,6 +546,7 @@ class BaseHypergraph:
         r"""Return the vertex weights of the hypergraph."""
         if self._v_weight is None:
             self._v_weight = [1.0] * self.num_v
+            self.cache.pop("W_v", None)
         return self._v_weight
 
     @v_weight.setter
@@ -564,9 +577,20 @@ class BaseHypergraph:
 
     @property
     def e_property(self):
+        """Return group lists of live hyperedge attributes in edge order.
+
+        Assign a numeric ``w_e`` to replace a weight. Removing it restores the
+        default weight of one. Optional ``w_v2e`` and ``w_e2v`` lists follow the
+        vertex order of each stored edge. Editing the group lists does not
+        change membership.
+        """
         group_e_property = {}
-        for group in self._raw_groups:
-            group_e_property[group] = list(self._raw_groups[group].values())
+        for group, records in self._raw_groups.items():
+            # Only exposed records need to observe in-place edits.
+            for code, record in records.items():
+                if not isinstance(record, _HyperedgeProperties):
+                    records[code] = _HyperedgeProperties(self, group, record)
+            group_e_property[group] = list(records.values())
         return group_e_property
 
     @property
@@ -613,10 +637,15 @@ class BaseHypergraph:
     @property
     def W_v(self) -> torch.Tensor:
         r"""Return the vertex weight matrix of the hypergraph."""
-        if self.cache["W_v"] is None:
-            self.cache["W_v"] = torch.tensor(
-                self.v_weight, dtype=torch.float, device=self.device
+        # Once the list is exposed, edits can bypass the property setter.
+        if self._v_weight is not None:
+            return torch.tensor(
+                self._v_weight, dtype=torch.float, device=self.device
             ).view(-1, 1)
+        if self.cache.get("W_v") is None:
+            self.cache["W_v"] = torch.ones(
+                (self.num_v, 1), dtype=torch.float, device=self.device
+            )
         return self.cache["W_v"]
 
     @property
@@ -654,13 +683,21 @@ class BaseHypergraph:
             ``group_name`` (``str``): The name of the specified hyperedge group.
         """
 
+    def _join_groups(self, key, of_group):
+        """Combine sparse vertex-by-edge blocks in public group order."""
+        if key not in self.cache:
+            blocks = [of_group(name) for name in self.group_names]
+            if not blocks:
+                return self.H
+            self.cache[key] = (
+                blocks[0] if len(blocks) == 1 else torch.cat(blocks, dim=1).coalesce()
+            )
+        return self.cache[key]
+
     @property
     def H_v2e(self) -> torch.Tensor:
         r"""Return the hypergraph incidence matrix with ``sparse matrix`` format."""
-        if self.cache.get("H_v2e") is None:
-            _tmp = [self.H_v2e_of_group(name) for name in self.group_names]
-            self.cache["H_v2e"] = torch.cat(_tmp, dim=1)
-        return self.cache["H_v2e"]
+        return self._join_groups("H_v2e", self.H_v2e_of_group)
 
     def H_v2e_of_group(self, group_name: str) -> torch.Tensor:
         r"""Return the hypergraph incidence matrix with ``sparse matrix`` format in the specified hyperedge group.
@@ -680,10 +717,7 @@ class BaseHypergraph:
     @property
     def H_e2v(self) -> torch.Tensor:
         r"""Return the hypergraph incidence matrix with ``sparse matrix`` format."""
-        if self.cache.get("H_e2v") is None:
-            _tmp = [self.H_e2v_of_group(name) for name in self.group_names]
-            self.cache["H_e2v"] = torch.cat(_tmp, dim=1)
-        return self.cache["H_e2v"]
+        return self._join_groups("H_e2v", self.H_e2v_of_group)
 
     def H_e2v_of_group(self, group_name: str) -> torch.Tensor:
         r"""Return the hypergraph incidence matrix with ``sparse matrix`` format in the specified hyperedge group.
@@ -704,10 +738,7 @@ class BaseHypergraph:
     def R_v2e(self) -> torch.Tensor:
         r"""Return the weight matrix of connections (vertices point to hyperedges) with ``sparse matrix`` format.
         """
-        if self.cache.get("R_v2e") is None:
-            _tmp = [self.R_v2e_of_group(name) for name in self.group_names]
-            self.cache["R_v2e"] = torch.cat(_tmp, dim=1)
-        return self.cache["R_v2e"]
+        return self._fetch_R_of_group("v2e")
 
     def R_v2e_of_group(self, group_name: str) -> torch.Tensor:
         r"""Return the weight matrix of connections (vertices point to hyperedges) with ``sparse matrix`` format in the specified hyperedge group.
@@ -718,20 +749,13 @@ class BaseHypergraph:
         assert (
             group_name in self.group_names
         ), f"The specified {group_name} is not in existing hyperedge groups."
-        if self.group_cache[group_name].get("R_v2e") is None:
-            self.group_cache[group_name]["R_v2e"] = self._fetch_R_of_group(
-                "v2e", group_name
-            )
-        return self.group_cache[group_name]["R_v2e"]
+        return self._fetch_R_of_group("v2e", group_name)
 
     @property
     def R_e2v(self) -> torch.Tensor:
         r"""Return the weight matrix of connections (hyperedges point to vertices) with ``sparse matrix`` format.
         """
-        if self.cache.get("R_e2v") is None:
-            _tmp = [self.R_e2v_of_group(name) for name in self.group_names]
-            self.cache["R_e2v"] = torch.cat(_tmp, dim=1)
-        return self.cache["R_e2v"]
+        return self._fetch_R_of_group("e2v")
 
     def R_e2v_of_group(self, group_name: str) -> torch.Tensor:
         r"""Return the weight matrix of connections (hyperedges point to vertices) with ``sparse matrix`` format in the specified hyperedge group.
@@ -742,11 +766,7 @@ class BaseHypergraph:
         assert (
             group_name in self.group_names
         ), f"The specified {group_name} is not in existing hyperedge groups."
-        if self.group_cache[group_name].get("R_e2v") is None:
-            self.group_cache[group_name]["R_e2v"] = self._fetch_R_of_group(
-                "e2v", group_name
-            )
-        return self.group_cache[group_name]["R_e2v"]
+        return self._fetch_R_of_group("e2v", group_name)
 
     # spectral-based smoothing
     def smoothing(self, X: torch.Tensor, L: torch.Tensor, lamb: float) -> torch.Tensor:

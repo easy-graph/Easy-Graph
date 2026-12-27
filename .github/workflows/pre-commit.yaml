@@ -5,9 +5,14 @@ on:
   pull_request:
     branches:
       - pybind11
+      - test/release-1.7
   push:
     branches:
       - pybind11
+      - test/release-1.7
+
+permissions:
+  contents: read
 
 jobs:
   pre-commit:
@@ -16,6 +21,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         fetch-depth: 0
+        persist-credentials: false
 
     - uses: actions/setup-python@v5
       with:

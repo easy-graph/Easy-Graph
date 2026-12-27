@@ -1,5 +1,7 @@
-import os
 import unittest
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from easygraph import DiGraph
 
@@ -88,10 +90,9 @@ class TestDiGraph(unittest.TestCase):
         self.assertEqual(G_copy.adj["copyA"]["copyB"]["weight"], 42)
 
     def test_file_add_edges(self):
-        fname = "temp_edges.txt"
-        with open(fname, "w") as f:
-            f.write("1 2 3.5\n2 3 4.5\n")
-        self.G.add_edges_from_file(fname, weighted=True)
-        os.remove(fname)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "edges.txt"
+            path.write_text("1 2 3.5\n2 3 4.5\n", encoding="utf-8")
+            self.G.add_edges_from_file(str(path), weighted=True)
         self.assertEqual(self.G.adj["1"]["2"]["weight"], 3.5)
         self.assertEqual(self.G.adj["2"]["3"]["weight"], 4.5)

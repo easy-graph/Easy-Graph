@@ -1,12 +1,17 @@
-#!/usr/bin/env python3
-#
-# from pathlib import Path
-# from subprocess import run
-#
-#
-# script_test_cpp_easygraph_path = Path(__file__).parent / "script_test_cpp_easygraph.py"
-#
-#
-# def test_cpp_easygraph():
-#     p = run(["python3", str(script_test_cpp_easygraph_path)])
-#     assert p.returncode == 0
+import easygraph as eg
+import pytest
+
+from easygraph.tests import require_cpp
+from easygraph.tests import script_test_cpp_easygraph
+
+
+@pytest.mark.parametrize("name", ["Graph", "DiGraph"])
+def test_cpp_easygraph(name, tmp_path, monkeypatch):
+    require_cpp()
+    monkeypatch.chdir(tmp_path)
+    existing = tmp_path / "test.txt"
+    existing.write_bytes(b"keep this file")
+
+    tester = script_test_cpp_easygraph.Tester(getattr(eg, name), getattr(eg, name + "C"))
+    tester.test()
+    assert existing.read_bytes() == b"keep this file"

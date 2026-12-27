@@ -52,7 +52,8 @@ class TestAGraph:
         G = eg.Graph(name="test")
         A = eg.to_agraph(G)
         H = eg.from_agraph(A)
-        assert G.name == "test"
+        assert A.name == H.name == "test"
+        assert eg.from_agraph(pygraphviz.AGraph(name="only_name")).name == "only_name"
 
     def test_undirected(self):
         self.agraph_checks(eg.Graph())

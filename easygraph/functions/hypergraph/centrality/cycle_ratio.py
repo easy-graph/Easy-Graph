@@ -1,4 +1,3 @@
-import copy
 import itertools
 
 import easygraph as eg
@@ -14,7 +13,17 @@ __all__ = [
 
 
 def my_all_shortest_paths(G, source, target):
-    pred = eg.predecessor(G, source)
+    """Yield all shortest paths and warn once for a missing endpoint."""
+    from easygraph.functions._node_checks import warn_missing
+    from easygraph.functions.basic.predecessor_path_based import _predecessors
+
+    if source not in G:
+        warn_missing(source, "Source node")
+        return
+    if target not in G:
+        warn_missing(target, "Target node")
+        return
+    pred, _ = _predecessors(G, source, target)
     if target not in pred:
         raise eg.EasyGraphNoPath(
             f"Target {target} cannot be reached from given sources"
@@ -56,65 +65,82 @@ def getandJudgeSimpleCircle(objectList, G):  # 这里添加 G 作为参数
 
 
 def getSmallestCycles(G, NodeGirth, Coreness, DEF_IMPOSSLEN):
-    NodeList = list(G.nodes)
-    NodeList.sort()
-    # setp 1
-    curCyc = list()
-    for ix in NodeList[:-2]:  # v1
-        if NodeGirth[ix] == 0:
-            continue
-        curCyc.append(ix)
-        for jx in NodeList[NodeList.index(ix) + 1 : -1]:  # v2
-            if NodeGirth[jx] == 0:
-                continue
-            curCyc.append(jx)
-            if G.has_edge(ix, jx):
-                for kx in NodeList[NodeList.index(jx) + 1 :]:  # v3
-                    if NodeGirth[kx] == 0:
-                        continue
-                    if G.has_edge(kx, ix):
-                        curCyc.append(kx)
-                        if G.has_edge(kx, jx):
-                            yield tuple(curCyc)  # 这里改为 yield
-                            for i in curCyc:
-                                NodeGirth[i] = 3
-                        curCyc.pop()
-            curCyc.pop()
-        curCyc.pop()
+    """Yield the union of shortest cycles through each vertex, updating its girth."""
+    nodes = [u for u in G.nodes if NodeGirth[u] != 0]
+    try:
+        nodes = sorted(nodes)
+    except TypeError:
+        pass  # Use insertion order for incomparable labels.
+    order = {u: i for i, u in enumerate(nodes)}
 
-    # setp 2
-    ResiNodeList = []  # Residual Node List
-    for nod in NodeList:
-        if NodeGirth[nod] == DEF_IMPOSSLEN:
-            ResiNodeList.append(nod)
-    if len(ResiNodeList) == 0:
+    # Every triangle is a shortest cycle. Visit each one once.
+    for u in nodes:
+        later = [v for v in G.neighbors(u) if v in order and order[u] < order[v]]
+        later.sort(key=order.get)
+        for v, w in itertools.combinations(later, 2):
+            if G.has_edge(v, w):
+                NodeGirth[u] = NodeGirth[v] = NodeGirth[w] = 3
+                yield (u, v, w)
+
+    residual = [u for u in nodes if NodeGirth[u] == DEF_IMPOSSLEN]
+    if not residual:
         return
-    else:
-        visitedNodes = dict.fromkeys(ResiNodeList, set())
-        for nod in ResiNodeList:
-            if Coreness[nod] == 2 and NodeGirth[nod] < DEF_IMPOSSLEN:
+
+    # Only adjacency matters for simple cycles. Work on independent rows so
+    # that removing an edge never changes the caller's graph or its attributes.
+    work = eg.Graph()
+    work.add_nodes_from(nodes)
+    work.add_edges_from(
+        (u, v)
+        for u in nodes
+        for v in G.neighbors(u)
+        if v in order and order[u] < order[v]
+    )
+    adj = work.adj
+    visited = set()
+    # A single edge can have exponentially many shortest detours, none of
+    # which need be shortest for a vertex. Find the girths before listing ties.
+    edges = []
+    for u in residual:
+        if u in visited:
+            continue
+        for v in list(adj[u]):
+            if v in visited:
                 continue
-            for nei in list(G.neighbors(nod)):
-                if Coreness[nei] == 2 and NodeGirth[nei] < DEF_IMPOSSLEN:
-                    continue
-                if not nei in visitedNodes.keys() or not nod in visitedNodes[nei]:
-                    visitedNodes[nod].add(nei)
-                    if nei not in visitedNodes.keys():
-                        visitedNodes[nei] = set([nod])
-                    else:
-                        visitedNodes[nei].add(nod)
-                    if Coreness[nei] == 2 and NodeGirth[nei] < DEF_IMPOSSLEN:
-                        continue
-                    G.remove_edge(nod, nei)
-                    if eg.single_source_dijkstra(G, nod, nei):
-                        for path in my_all_shortest_paths(G, nod, nei):
-                            lenPath = len(path)
-                            path.sort()
-                            yield tuple(path)  # 这里改为 yield
-                            for i in path:
-                                if NodeGirth[i] > lenPath:
-                                    NodeGirth[i] = lenPath
-                    G.add_edge(nod, nei)
+            work.remove_edge(u, v)
+            _, distance = eg.predecessor(
+                work, u, v, cutoff=max(NodeGirth[u], NodeGirth[v]) - 1, return_seen=True
+            )
+            work.add_edge(u, v)
+            length = distance + 1 if distance >= 0 else DEF_IMPOSSLEN
+            if distance >= 0:
+                edges.append((u, v, length))
+
+            # Every cycle using a degree-two chain uses the entire chain.
+            # One edge therefore supplies the distance for both ends as well.
+            for node, previous in ((u, v), (v, u)):
+                while node not in visited and len(adj[node]) == 2:
+                    NodeGirth[node] = length
+                    visited.add(node)
+                    a, b = adj[node]
+                    previous, node = node, b if previous == a else a
+                NodeGirth[node] = min(NodeGirth[node], length)
+            if u in visited:
+                break
+        visited.add(u)
+
+    # Deduplicate by previously enumerated edges, without retaining cycles.
+    # A shorter cycle through a shared edge does not cover a longer one.
+    covered = {}
+    for u, v, length in edges:
+        if length not in (NodeGirth[u], NodeGirth[v]):
+            continue
+        work.remove_edge(u, v)
+        for path in my_all_shortest_paths(work, u, v):
+            if not any(covered.get(pair) == length for pair in zip(path, path[1:])):
+                yield tuple(sorted(path, key=order.get))
+        work.add_edge(u, v)
+        covered[u, v] = covered[v, u] = length
 
 
 def StatisticsAndCalculateIndicators(SmallestCyclesOfNodes, CycLenDict, SmallestCycles):
@@ -164,27 +190,11 @@ def cycle_ratio_centrality(G):
     {1: 4.083333333333333, 2: 4.083333333333333, 3: 2.6666666666666665, 4: 2.6666666666666665, 5: 1.5}
 
     """
-    NumNode = G.number_of_nodes()  # update
-    DEF_IMPOSSLEN = NumNode + 1  # Impossible simple cycle length
-    NodeGirth = dict()
-    CycLenDict = dict()
-
-    SmallestCyclesOfNodes = {}
-    removeNodes = set()
-    Coreness = dict(zip(list(G.nodes), eg.k_core(G)))
-    for i in list(G.nodes):
-        SmallestCyclesOfNodes[i] = set()
-        if G.degree()[i] <= 1 or Coreness[i] <= 1:
-            NodeGirth[i] = 0
-            removeNodes.add(i)
-        else:
-            NodeGirth[i] = DEF_IMPOSSLEN
-
-    G.remove_nodes_from(removeNodes)
-
-    NodeNum = G.number_of_nodes()
-    for i in range(3, NodeNum + 2):
-        CycLenDict[i] = 0
+    DEF_IMPOSSLEN = G.number_of_nodes() + 1
+    Coreness = dict(zip(G.nodes, eg.k_core(G)))
+    NodeGirth = {u: DEF_IMPOSSLEN if k >= 2 else 0 for u, k in Coreness.items()}
+    SmallestCyclesOfNodes = {u: set() for u in G.nodes}
+    CycLenDict = dict.fromkeys(range(3, DEF_IMPOSSLEN), 0)
 
     SmallestCycles = set(getSmallestCycles(G, NodeGirth, Coreness, DEF_IMPOSSLEN))
     cycle_ratio = StatisticsAndCalculateIndicators(

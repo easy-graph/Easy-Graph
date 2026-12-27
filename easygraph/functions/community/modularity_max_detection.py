@@ -1,7 +1,5 @@
-from easygraph.functions.community.modularity import modularity
-from easygraph.utils import *
+from easygraph.utils import not_implemented_for
 from easygraph.utils.mapped_queue import MappedQueue
-
 
 __all__ = ["greedy_modularity_communities"]
 
@@ -11,7 +9,7 @@ def greedy_modularity_communities(G, weight="weight"):
     """Communities detection via greedy modularity method.
 
     Find communities in graph using Clauset-Newman-Moore greedy modularity
-    maximization. This method currently supports the Graph class.
+    maximization on directed and undirected graphs.
 
     Greedy modularity maximization begins with each node in its own community
     and joins the pair of communities that most increases modularity until no
@@ -22,12 +20,12 @@ def greedy_modularity_communities(G, weight="weight"):
     G : easygraph.Graph or easygraph.DiGraph
 
     weight : string (default : 'weight')
-        The key for edge weight. For undirected graph, it will regard each edge
-        weight as 1.
+        Edge weight attribute. Use None to count each edge once.
 
     Returns
     ----------
-    Yields sets of nodes, one for each community.
+    List of communities in decreasing order of size. A graph with zero
+    total edge weight keeps every node in a separate community.
 
     References
     ----------
@@ -36,46 +34,40 @@ def greedy_modularity_communities(G, weight="weight"):
     "Finding community structure in very large networks." Physical review E 70.6 (2004): 066111.
     """
 
-    # Count nodes and edges
+    # Store one symmetric candidate per adjacent pair. Opposite directed
+    # arcs contribute to the same gain. Loops only affect the null model.
+    label_for_node = list(G)
+    N = len(label_for_node)
+    node_for_label = {label: i for i, label in enumerate(label_for_node)}
+    directed = G.is_directed()
+    a, b = [0.0] * N, [0.0] * N
+    dq_dict = {i: {} for i in range(N)}
+    m = 0.0
+    for u, v, data in G.edges:
+        i, j = node_for_label[u], node_for_label[v]
+        w = 1.0 if weight is None else float(data.get(weight, 1))
+        m += w
+        a[i] += w
+        b[j] += w
+        if not directed:
+            a[j] += w
+            b[i] += w
+        if i != j:
+            dq_dict[i][j] = dq_dict[j][i] = dq_dict[i].get(j, 0.0) + w
+    if not m:
+        return [frozenset((u,)) for u in label_for_node]
 
-    N = len(G.nodes)
-    m = sum(d.get(weight, 1) for u, v, d in G.edges)
-    if N == 0 or m == 0:
-        print("Please input the graph which has at least one edge!")
-        exit()
-    q0 = 1.0 / (2.0 * m)
+    norm = m if directed else 2.0 * m
+    a = [out / norm for out in a]
+    b = [inc / norm for inc in b]
 
-    # Map node labels to contiguous integers
-    label_for_node = {i: v for i, v in enumerate(G.nodes)}
-    node_for_label = {label_for_node[i]: i for i in range(N)}
+    def expected(i, j):
+        return a[i] * b[j] + a[j] * b[i]
 
-    # Calculate degrees
-    k_for_label = G.degree(weight=weight)
-    k = [k_for_label[label_for_node[i]] for i in range(N)]
-
-    # Initialize community and merge lists
     communities = {i: frozenset([i]) for i in range(N)}
-    merges = []
-
-    # Initial modularity
-    partition = [[label_for_node[x] for x in c] for c in communities.values()]
-    q_cnm = modularity(G, partition)
-
-    # Initialize data structures
-    # CNM Eq 8-9 (Eq 8 was missing a factor of 2 (from A_ij + A_ji)
-    # a[i]: fraction of edges within community i
-    # dq_dict[i][j]: dQ for merging community i, j
-    # dq_heap[i][n] : (-dq, i, j) for communitiy i nth largest dQ
-    # H[n]: (-dq, i, j) for community with nth largest max_j(dQ_ij)
-    a = [k[i] * q0 for i in range(N)]
-    dq_dict = {
-        i: {
-            node_for_label[u]: 2 * q0 * d.get(weight, 1) - 2 * k[i] * k[node_for_label[u]] * q0 * q0
-            for u, d in G.adj[label_for_node[i]].items()
-            if node_for_label[u] != i
-        }
-        for i in range(N)
-    }
+    for i, row in dq_dict.items():
+        for j, w in row.items():
+            row[j] = w / m - expected(i, j)
     dq_heap = [
         MappedQueue([(-dq, i, j) for j, dq in dq_dict[i].items()]) for i in range(N)
     ]
@@ -115,9 +107,6 @@ def greedy_modularity_communities(G, weight="weight"):
         # Perform merge
         communities[j] = frozenset(communities[i] | communities[j])
         del communities[i]
-        merges.append((i, j, dq))
-        # New modularity
-        q_cnm += dq
         # Get list of communities connected to merged communities
         i_set = set(dq_dict[i].keys())
         j_set = set(dq_dict[j].keys())
@@ -129,10 +118,10 @@ def greedy_modularity_communities(G, weight="weight"):
             if k in both_set:
                 dq_jk = dq_dict[j][k] + dq_dict[i][k]
             elif k in j_set:
-                dq_jk = dq_dict[j][k] - 2.0 * a[i] * a[k]
+                dq_jk = dq_dict[j][k] - expected(i, k)
             else:
                 # k in i_set
-                dq_jk = dq_dict[i][k] - 2.0 * a[j] * a[k]
+                dq_jk = dq_dict[i][k] - expected(j, k)
             # Update rows j and k
             for row, col in [(j, k), (k, j)]:
                 # Save old value for finding heap index
@@ -192,7 +181,8 @@ def greedy_modularity_communities(G, weight="weight"):
         dq_heap[i] = MappedQueue()
         # Merge i into j and update a
         a[j] += a[i]
-        a[i] = 0
+        b[j] += b[i]
+        a[i] = b[i] = 0
 
     communities = [
         frozenset(label_for_node[i] for i in c) for c in communities.values()

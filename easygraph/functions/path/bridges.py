@@ -1,5 +1,3 @@
-from itertools import chain
-
 import easygraph as eg
 
 from easygraph.utils.decorators import *
@@ -44,26 +42,76 @@ def bridges(G, root=None):
 
     Notes
     -----
-    This is an implementation of the algorithm described in _[1].  An edge is a
-    bridge if and only if it is not contained in any chain. Chains are found
-    using the :func:`chain_decomposition` function.
-
-    Ignoring polylogarithmic factors, the worst-case time complexity is the
-    same as the :func:`chain_decomposition` function,
-    $O(m + n)$, where $n$ is the number of nodes in the graph and $m$ is
-    the number of edges.
-
-    References
-    ----------
-    .. [1] https://en.wikipedia.org/wiki/Bridge_%28graph_theory%29#Bridge-Finding_with_Chain_Decompositions
+    An iterative depth-first search marks a tree edge (u, v) as a bridge
+    when the subtree at v has no other path to u or any ancestor of u.
+    Time is O(n + m), with O(n) extra storage on a simple graph.
     """
-    if root is not None and root not in G.nodes:
-        raise eg.NodeNotFound(f"Node {root} is not in the graph.")
-    chains = chain_decomposition(G, root=root)
-    chain_edges = set(chain.from_iterable(chains))
-    for u, v, t in G.edges:
-        if (u, v) not in chain_edges and (v, u) not in chain_edges:
-            yield u, v
+    # Keep the orientation and iteration order of G.edges without materializing
+    # its complete list of edge attributes. Store only the (at most n-1) cuts.
+    cuts = {}
+    for kind, edge in _cut_events(G, root):
+        if kind == "bridge":
+            u, v = edge
+            cuts.setdefault(u, set()).add(v)
+            cuts.setdefault(v, set()).add(u)
+    adj = G.adj
+    for u in G:
+        if u in cuts:
+            for v in adj[u]:
+                if v in cuts[u]:
+                    cuts[v].remove(u)
+                    yield u, v
+
+
+def _cut_events(G, root=None):
+    """Yield bridges, distinct articulation points and component sizes together."""
+    if root is not None and root not in G:
+        from easygraph.exception import NodeNotFound
+
+        raise NodeNotFound(f"Node {root} is not in the graph.")
+    adj = G.adj
+    entered = {}
+    low = {}
+    cuts = set()
+    for start in G if root is None else (root,):
+        if start in entered:
+            continue
+        first = len(entered)
+        entered[start] = low[start] = first
+        stack = [(start, iter(adj[start]))]
+        children = 0
+        while stack:
+            u, neighbors = stack[-1]
+            for v in neighbors:
+                if v not in entered:
+                    if u == start:
+                        children += 1
+                    entered[v] = low[v] = len(entered)
+                    stack.append((v, iter(adj[v])))
+                    break
+                if len(stack) > 1 and v == stack[-2][0]:
+                    continue
+                if entered[v] < low[u]:
+                    low[u] = entered[v]
+            else:
+                stack.pop()
+                if not stack:
+                    break
+                parent = stack[-1][0]
+                if low[u] < low[parent]:
+                    low[parent] = low[u]
+                if low[u] > entered[parent]:
+                    yield "bridge", (parent, u)
+                if (
+                    parent != start
+                    and low[u] >= entered[parent]
+                    and parent not in cuts
+                ):
+                    cuts.add(parent)
+                    yield "cut", parent
+        if children > 1:
+            yield "cut", start
+        yield "size", len(entered) - first
 
 
 @not_implemented_for("multigraph")
@@ -107,12 +155,7 @@ def has_bridges(G, root=None):
     graph and $m$ is the number of edges.
 
     """
-    try:
-        next(bridges(G, root))
-    except StopIteration:
-        return False
-    else:
-        return True
+    return any(kind == "bridge" for kind, _ in _cut_events(G, root))
 
 
 def chain_decomposition(G, root=None):
@@ -155,25 +198,18 @@ def chain_decomposition(G, root=None):
     for u in nodes:
         visited.add(u)
         # For each nontree edge going out of node u...
-        edges = []
-        for w, v, d in H.edges:
-            if w == u and d["nontree"] == True:
-                edges.append((w, v))
-        # edges = ((u, v) for u, v, d in H.out_edges(u, data="nontree") if d)
-        for u, v in edges:
-            # Create the cycle or cycle prefix starting with the
-            # nontree edge.
-            chain = list(_build_chain(H, u, v, visited))
-            yield chain
+        for v, data in H[u].items():
+            if data["nontree"]:
+                yield list(_build_chain(H, u, v, visited))
 
 
 def dfs_labeled_edges(G, source=None, depth_limit=None):
-    if source is None:
-        # edges for all components
-        nodes = G
-    else:
-        # edges for components with source
-        nodes = [source]
+    if source is not None and source not in G:
+        from easygraph.functions._node_checks import warn_missing
+
+        warn_missing(source, "Source node", "Returning no traversal edges.")
+        return
+    nodes = G if source is None else (source,)
     visited = set()
     if depth_limit is None:
         depth_limit = len(G)

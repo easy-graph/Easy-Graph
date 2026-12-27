@@ -2,6 +2,33 @@ import easygraph as eg
 import pytest
 
 
+@pytest.mark.parametrize("graph_type", [eg.MultiGraph, eg.MultiDiGraph])
+@pytest.mark.parametrize("batch", [False, True], ids=["add_edge", "add_edges_from"])
+@pytest.mark.parametrize(
+    "target, error", [(None, ValueError), ([], TypeError)], ids=["none", "unhashable"]
+)
+def test_invalid_endpoint_preserves_nodes_and_indices(graph_type, batch, target, error):
+    G = graph_type()
+    G.add_node("isolated")
+    G.add_edge(1, 1, key="loop", weight=3)
+    assert G.node_index == {"isolated": 0, 1: 1}
+    assert G.index2node == {0: "isolated", 1: 1}
+
+    with pytest.raises(error):
+        if batch:
+            G.add_edges_from([(2, target)])
+        else:
+            G.add_edge(2, target)
+
+    assert G.node_index == {node: i for i, node in enumerate(G.nodes)}
+    assert G.index2node == dict(enumerate(G.nodes))
+    assert list(G.nodes) == ["isolated", 1]
+    expected = {"isolated": {}, 1: {1: {"loop": {"weight": 3}}}}
+    assert G.adj == expected
+    if G.is_directed():
+        assert G.pred == expected
+
+
 class TestMultiGraph:
     def setup_method(self):
         self.Graph = eg.MultiGraph

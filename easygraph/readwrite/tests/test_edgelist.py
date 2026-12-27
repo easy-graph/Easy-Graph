@@ -93,6 +93,70 @@ def test_read_weighted_edgelist():
     assert edges_equal(G.edges, _expected_edges_weights)
 
 
+@pytest.mark.parametrize("graph_type", [eg.MultiGraph, eg.MultiDiGraph])
+def test_parallel_edges_with_same_key_attribute(graph_type):
+    edges = [
+        ("a", "b", 0, {"key": "x", "weight": 1}),
+        ("a", "b", 1, {"key": "x", "weight": 2}),
+    ]
+    G = graph_type()
+    G.add_edges_from(edges)
+    stream = io.BytesIO()
+    eg.write_edgelist(G, stream)
+    stream.seek(0)
+    H = eg.read_edgelist(stream, create_using=graph_type)
+    assert H.number_of_edges() == 2
+    assert H.edges == edges
+
+
+@pytest.mark.parametrize(
+    "graph_type", [eg.Graph, eg.DiGraph, eg.MultiGraph, eg.MultiDiGraph]
+)
+def test_replace_existing_graph(graph_type):
+    G = graph_type(name="old")
+    G.add_edge(1, 1, weight=9)
+    label = float("nan")
+    G.add_edge(label, label)
+    G.add_node(4)
+    G.ndata["old"] = [1, 2]
+    assert G.number_of_edges() == 2
+    assert eg.read_edgelist(io.BytesIO(), create_using=G) is G
+    assert not G.nodes and not G.edges and not G.graph and not G.ndata
+    assert G.number_of_edges() == 0
+
+    G.add_edge(7, 8)
+    assert eg.parse_edgelist(["2 3"], create_using=G, nodetype=int) is G
+    assert list(G) == [2, 3]
+    assert G.number_of_edges() == 1 and G.has_edge(2, 3)
+    stream = io.BytesIO(b"3 1 2.5\n")
+    assert eg.read_weighted_edgelist(stream, create_using=G, nodetype=int) is G
+    assert G.node_index == {3: 0, 1: 1}
+    expected = (3, 1, 0) if G.is_multigraph() else (3, 1)
+    assert G.edges == [(*expected, {"weight": 2.5})]
+    if G.is_directed():
+        assert G.pred == {3: {}, 1: {3: G[3][1]}}
+
+
+def test_replace_empty_graph_clears_selfloop_option():
+    G = eg.Graph(extra_selfloop=True)
+    assert eg.parse_edgelist([], create_using=G) is G
+    assert not G.extra_selfloop
+
+
+def test_replace_preserves_insertion_hooks():
+    class RecordingGraph(eg.DiGraph):
+        def add_edge(self, u, v, **data):
+            calls.append((u, v, list(self)))
+            super().add_edge(u, v, **data)
+
+    calls = []
+    G = RecordingGraph()
+    G.add_node("old")
+    assert eg.parse_edgelist(["b a", "a c"], create_using=G) is G
+    assert calls == [("b", "a", []), ("a", "c", ["b", "a"])]
+    assert G.edges == [("b", "a", {}), ("a", "c", {})]
+
+
 @pytest.mark.parametrize(
     ("data", "extra_kwargs", "expected"),
     (
@@ -256,7 +320,7 @@ class TestEdgelist:
         os.unlink(fname)
 
     def test_edgelist_graph(self):
-        G = self.G
+        G = self.G.copy()
         (fd, fname) = tempfile.mkstemp()
         eg.write_edgelist(G, fname)
         H = eg.read_edgelist(fname)
@@ -269,7 +333,7 @@ class TestEdgelist:
         os.unlink(fname)
 
     def test_edgelist_digraph(self):
-        G = self.DG
+        G = self.DG.copy()
         (fd, fname) = tempfile.mkstemp()
         eg.write_edgelist(G, fname)
         H = eg.read_edgelist(fname, create_using=eg.DiGraph())

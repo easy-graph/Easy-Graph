@@ -48,10 +48,10 @@ def ring_lattice(n, d, k, l):
     either side.
 
     """
-    from easygraph.classes.hypergraph import Hypergraph
-
     if k < 0:
         raise EasyGraphError("Invalid k value!")
+
+    from easygraph import Hypergraph
 
     if k < 2:
         warn("This creates a completely disconnected hypergraph!")

@@ -1,4 +1,10 @@
-from easygraph.utils import *
+from collections import defaultdict
+
+from easygraph.utils.decorators import not_implemented_for
+from easygraph.utils.misc import split
+from easygraph.utils.misc import split_len
+
+from ._host import worker_limit
 
 
 __all__ = ["laplacian"]
@@ -11,7 +17,8 @@ def laplacian(G, n_workers=None):
     Parameters
     ----------
     G : graph
-        weighted graph
+        Use outgoing adjacency rows, with missing weights equal to one.
+        Each self-loop contributes once to its row.
 
     Returns
     -------
@@ -31,94 +38,89 @@ def laplacian(G, n_workers=None):
     Information Sciences, Volume 194, Pages 240-253, 2012.
 
     """
+    from math import frexp
+
+    from numpy import generic
+    from numpy import ndarray
+
+    n_workers = worker_limit(n_workers)
     adj = G.adj
-    from collections import defaultdict
 
-    X = defaultdict(int)
-    W = defaultdict(int)
-    CL = {}
+    def weight(attrs):
+        if not attrs:
+            return 1
+        w = attrs.get("weight", 1)
+        if isinstance(w, generic) or (type(w) is ndarray and w.ndim == 0):
+            return w.item()
+        return w
 
-    if n_workers is not None:
-        # use the parallel version for large graph
-        import random
+    # Energy and losses are both quadratic. Use one scale for all chunks
+    # before squaring floats, keeping integer-only sums exact.
+    scale = 0
+    floating = False
+    for neighbors in adj.values():
+        for attrs in neighbors.values():
+            w = weight(attrs)
+            floating = floating or isinstance(w, float)
+            magnitude = abs(w)
+            if magnitude > scale:
+                scale = magnitude
+    # A power of two shifts the exponent without rounding ordinary weights.
+    scale = 2.0 ** (frexp(scale)[1] - 1) if floating and scale else None
 
-        from functools import partial
+    # Dictionary lookup identifies loops even for NaN. Only positions and
+    # weights cross process boundaries, so labels retain their identity.
+    positions = {node: i for i, node in enumerate(G)}
+
+    def rows(nodes):
+        for u in nodes:
+            row = []
+            for v, attrs in adj[u].items():
+                w = weight(attrs)
+                row.append((positions[v], w if scale is None else w / scale))
+            if row:
+                yield positions[u], row
+
+    if n_workers is None or n_workers == 1:
+        energy, losses = _energy_losses(rows(positions), len(positions))
+    else:
         from multiprocessing import Pool
 
-        nodes = list(G.nodes)
-        random.shuffle(nodes)
-
+        nodes = list(positions)
         if len(nodes) > n_workers * 30000:
-            nodes = split_len(nodes, step=30000)
+            chunks = split_len(nodes, step=30000)
         else:
-            nodes = split(nodes, n_workers)
-
-        local_function = partial(initialize_parallel, G=G, adj=adj)
-        with Pool(n_workers) as p:
-            ret = p.imap(local_function, nodes)
-            resX, resW = [], []
-            for i in ret:
-                for x in i:
-                    resX.append(x[0])
-                    resW.append(x[1])
-            X = dict(resX)
-            W = dict(resW)
-            ELG = sum(X[i] * X[i] for i in G) + sum(W[i] for i in G)
-        local_function = partial(laplacian_parallel, G=G, X=X, W=W, adj=adj, ELG=ELG)
-        with Pool(n_workers) as p:
-            ret = p.imap(local_function, nodes)
-            res = [x for i in ret for x in i]
-        CL = dict(res)
-
-    else:
-        # use np-parallel version for small graph
-        for i in G:
-            for j in G:
-                if i in G and j in G[i]:
-                    X[i] += adj[i][j].get("weight", 1)
-                    W[i] += adj[i][j].get("weight", 1) * adj[i][j].get("weight", 1)
-        ELG = sum(X[i] * X[i] for i in G) + sum(W[i] for i in G)
-        for i in G:
-            import copy
-
-            Xi = copy.deepcopy(X)
-            for j in G:
-                if j in adj.keys() and i in adj[j].keys():
-                    Xi[j] -= adj[j][i].get("weight", 1)
-            Xi[i] = 0
-            ELGi = sum(Xi[i] * Xi[i] for i in G) + sum(W[i] for i in G) - 2 * W[i]
-            if ELG:
-                CL[i] = (float)(ELG - ELGi) / ELG
-    return CL
+            chunks = split(nodes, n_workers)
+        if not chunks:
+            return {}
+        energy = 0
+        losses = [0] * len(nodes)
+        batches = (list(rows(chunk)) for chunk in chunks)
+        with Pool(min(n_workers, len(chunks))) as pool:
+            for subtotal, changes in pool.imap(_energy_losses, batches):
+                energy += subtotal
+                for node, change in changes.items():
+                    losses[node] += change
+    if not energy:
+        return {}
+    return {node: losses[i] / energy for node, i in positions.items()}
 
 
-def initialize_parallel(nodes, G, adj):
-    ret = []
-    for i in nodes:
-        X = 0
-        W = 0
-        for j in G:
-            if j in G[i]:
-                X += adj[i][j].get("weight", 1)
-                W += adj[i][j].get("weight", 1) * adj[i][j].get("weight", 1)
-        ret.append([[i, X], [i, W]])
-    return ret
-
-
-def laplacian_parallel(nodes, G, X, W, adj, ELG):
-    ret = []
-    for i in nodes:
-        import copy
-
-        Xi = copy.deepcopy(X)
-        for j in G:
-            if j in adj.keys() and i in adj[j].keys():
-                Xi[j] -= adj[j][i].get("weight", 1)
-        Xi[i] = 0
-        ELGi = sum(Xi[i] * Xi[i] for i in G) + sum(W[i] for i in G) - 2 * W[i]
-        if ELG:
-            ret.append([i, (float)(ELG - ELGi) / ELG])
-    return ret
+def _energy_losses(rows, size=None):
+    energy = 0
+    # Each worker only needs to return the nodes touched by its rows.
+    losses = defaultdict(int) if size is None else [0] * size
+    for u, row in rows:
+        strength = sum(w for _, w in row)
+        value = strength * strength + sum(w * w for _, w in row)
+        energy += value
+        losses[u] += value
+        # Deleting v costs strength**2 - (strength - w)**2 + w**2
+        # in row u. A loop was already counted with its entire row.
+        for v, w in row:
+            if v != u:
+                losses[v] += 2 * strength * w
+    return energy, losses
 
 
 def sort(data):

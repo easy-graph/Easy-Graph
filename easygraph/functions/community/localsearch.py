@@ -178,47 +178,44 @@ def max_degree_hierarchy_dag(G, selfloop_nodes=None):
     '''
     D = eg.DiGraph()
     D.add_nodes_from(G)
-    for v in G.nodes:
-        # degree_list = [G.degree(nn) for nn in G.neighbors(v)]
-        degree_list = []
-        for nn in G.neighbors(v):
-            if nn in selfloop_nodes:
-                degree_list.append(G.degree()(nn) + 1)
-            else:
-                degree_list.append(G.degree()[nn])
-        if len(degree_list) > 0:
-            knnmax = max(degree_list)
-            # print(G.degree()[v])
-            if knnmax >= G.degree()[v]:  # can also use np.argmax() here
-                # has neighbours with the largest degree so add all of the edges to this neighbour
-                # here edge points from low degree to high degree, points towards tree root
-                e_list = [(v, nn) for nn in G.neighbors(v) if G.degree()[nn] == knnmax and (not D.has_edge(nn, v))]
-                D.add_edges_from(e_list)
-        else:
-            continue
-    # print("! With "+str(G.number_of_nodes())+" nodes, from "+str(G.number_of_edges())+" to "+str(D.number_of_edges())+" edges in Maximum Degree DAG")
-    #     print(D.edges())
+    # Never change the degree dictionary cached by the input graph.
+    degree = dict(G.degree())
+    for node in set(selfloop_nodes or ()):
+        if node in degree:
+            degree[node] += 1
+    for v in G:
+        neighbors = [w for w in G.neighbors(v) if w != v]
+        if neighbors:
+            largest = max(map(degree.__getitem__, neighbors))
+            if largest >= degree[v]:
+                D.add_edges_from(
+                    (v, w) for w in neighbors
+                    if degree[w] == largest and not D.has_edge(w, v)
+                )
+    if G.is_directed():
+        # Equal-degree arcs can close a cycle with no root. Drop only DFS
+        # back edges so acyclic ties remain available to the random tree.
+        active = {}
+        back_edges = []
+        for start in D:
+            if start in active:
+                continue
+            stack = [(start, D.neighbors(start))]
+            while stack:
+                node, neighbors = stack[-1]
+                active[node] = True
+                for child in neighbors:
+                    if child not in active:
+                        stack.append((child, D.neighbors(child)))
+                        break
+                    if active[child]:
+                        back_edges.append((node, child))
+                else:
+                    active[node] = False
+                    stack.pop()
+        D.remove_edges_from(back_edges)
     return D
 
-
-# def full_degree_hierarchy_dag(G,selfloop_nodes=None):
-# '''
-# [DEPRECATED] Create a full degree hierarchy DAG from a simple graph G,
-# which is a variant of the algorithm presented in our paper.
-# All edges are directed from lower to higher degree nodes, only edges not included are those between equal degree nodes.
-# Input: G -- a simple graph of one component
-# Return: D -- A directed acyclic graph
-# '''
-# D = eg.DiGraph()
-# D.add_nodes_from(G)
-# for v in G.nodes:
-# kv = G.degree(v)
-# if v in selfloop_nodes:
-# kv+=1
-# e_list = [(v,nn) for nn in G.neighbors(v) if G.degree(nn)>kv]  # point to larger degree node
-# D.add_edges_from( e_list )
-# # print("! With "+str(G.number_of_nodes())+" nodes, from "+str(G.number_of_edges())+" to "+str(D.number_of_edges())+" edges in Full Degree DAG")
-# return D
 
 def degree_hierarchy_random_tree(G, maximum_tree=True, random_seed=None, selfloop_nodes=None):
     '''
@@ -244,50 +241,33 @@ def degree_hierarchy_random_tree(G, maximum_tree=True, random_seed=None, selfloo
     D --- A directed acyclic graph (DAG)
     tree_edge_list --- list of edges in terms of node ID used in G of a shortest path tree in G
     '''
-    if random_seed != None:
-        random.seed(random_seed)
-
-    if maximum_tree:
-        D = max_degree_hierarchy_dag(G, selfloop_nodes)
-        # D is a DAG in Fig. 1b in the main text of our paper
-    # else:
-    #     D=full_degree_hierarchy_dag(G,selfloop_nodes)
-    # This is a DEPRECATED variant DAG (not the one we used in our paper)
+    rng = random if random_seed is None else random.Random(random_seed)
+    if not maximum_tree:
+        raise ValueError("Only maximum_tree=True is supported")
+    D = max_degree_hierarchy_dag(G, selfloop_nodes)
 
     node_queue = Queue(maxsize=0)
-    # start queue for BFS from all the root nodes
-    # Each entry in queue is tuple (parent_node, node, shortest_distance_to_root)
-    parent_node = None
-    shortest_distance_to_root = 0
+    outgoing = D.out_degree()
     for root_node in D:
-        if D.out_degree()[root_node] == 0:
-            # print("Adding root node "+str(root_node))
-            node_queue.put((None, root_node, shortest_distance_to_root))
-    number_of_ties = 0
-    # now we have all local leaders in the queue
+        if outgoing[root_node] == 0:
+            D.nodes[root_node].update(rootnode=root_node, parentnode=None, distancetoroot=0)
+            node_queue.put(root_node)
 
+    # All candidate parents at the same depth are processed before their
+    # children. A tie can change the parent without enqueuing another path.
     while not node_queue.empty():
-        parent_node, next_node, shortest_distance_to_root = node_queue.get()
-
-        if "distancetoroot" in D.nodes[next_node]:
-            if D.nodes[next_node]["distancetoroot"] < shortest_distance_to_root:
-                continue  # already found a quicker way from next_node to a root node
-            if D.nodes[next_node]["distancetoroot"] == shortest_distance_to_root:
-                number_of_ties += 1
-                if random.random() < 0.5:
-                    continue  # a simple way to implement randomness where there is a choice of shortest path roots
-
-        if parent_node == None:  # Must be a root node (i.e., a local leader)
-            D.nodes[next_node]["rootnode"] = next_node
-        else:
-            D.nodes[next_node]["rootnode"] = D.nodes[parent_node]["rootnode"]
-        D.nodes[next_node]["parentnode"] = parent_node
-        D.nodes[next_node]["distancetoroot"] = shortest_distance_to_root
-        # print(next_node,parent_node,shortest_distance_to_root)
-        nn_list = [(next_node, nn, shortest_distance_to_root + 1) for nn in
-                   D.predecessors(next_node)]  # get all neighbors of the next_node
-        for nn in nn_list:
-            node_queue.put(nn)
+        parent_node = node_queue.get()
+        parent = D.nodes[parent_node]
+        distance = parent["distancetoroot"] + 1
+        for node in D.predecessors(parent_node):
+            child = D.nodes[node]
+            if "distancetoroot" not in child:
+                child["distancetoroot"] = distance
+                node_queue.put(node)
+            elif child["distancetoroot"] != distance or rng.random() < 0.5:
+                continue
+            child["parentnode"] = parent_node
+            child["rootnode"] = parent["rootnode"]
     tree_edge_list = []
 
     for node in D:
@@ -295,7 +275,6 @@ def degree_hierarchy_random_tree(G, maximum_tree=True, random_seed=None, selfloo
         if parent_node != None:
             tree_edge_list.append((parent_node, node))
 
-    # print("! In degree_hierarchy_random_tree broke "+str(number_of_ties)+" ties at random")
     return D, tree_edge_list
 
 
@@ -345,6 +324,8 @@ def choose_center(multi_sort):
         delta.append(abs(y[i] - y[i - 1]))
     # delta = np.array(delta) #
     delta_nozero = [i for i in delta if i != 0]
+    if not delta_nozero:
+        return 0
     delta_std = np.std(delta_nozero)
     center_num = 0
     for i in range(len(delta)):
@@ -354,39 +335,40 @@ def choose_center(multi_sort):
     return center_num
 
 
-# Local-BFS (LBFS) from a local leader to determine its superior along hierarchy (or termed as finding hidden directionality of a local leader)
-# This LBFS will stop right after enountering another local leader with a higher influence (e.g., influence can be measured by degree or other centrality measurements. This LBFS will not traverse the whole network, thus much less costly than normal BFS
 def BFS_from_s(G, s, roots):
-    '''
-    input:
-        G: graph  #图结构
-        s: index of the source/start local leader (type:int) #[BFS开始的起始节点(数据类型：int)]
-        roots: the set of all local leaders (type: list)
-    return:
-       w: the index of the superior local leader along the hierarchy; if no such superior, return itself #指向节点的id(数据类型：int),不存在时返回自己
-       p: the shortest path from the local leader s to its superior local leader; when no superior, return -1 #最短路经长度(数据类型：int)，不存在时返回-1
-    '''
-    queue = []
-    queue.append(s)
-    seen = set()  # visited nodes in BFS #看是否访问过该结点
-    seen.add(s)
-    path_dict = {}  # path length to other nodes  #记录root到每个节点的距离
-    path_dict[s] = 0
-    while (len(queue) > 0):
-        vertex = queue.pop(0)  # 保存第一结点，并弹出，方便把他下面的子节点接入
-        neighbors = [(neighbor, G.degree()[neighbor]) for neighbor in list(G.adj[vertex]) if
-                     neighbor not in seen]  # 子节点的数组
-        nodes = [node[0] for node in
-                 sorted(neighbors, key=lambda k: k[1], reverse=True)]  # the sorting here is not necessary
-        #         print('nodes',vertex,nodes)
-        for w in nodes:
-            if w not in seen:  # not uncessary, just to make sure w is not in seen #判断是否访问过，使用一个数组
-                path_dict[w] = path_dict[vertex] + 1
-                queue.append(w)
-                seen.add(w)
-            if w in roots and G.degree()[w] > G.degree()[s]:  ###
-                return w, path_dict[w]
-    return s, -1
+    """Find the closest leader of higher degree, preferring larger degrees.
+
+    Return (s, -1) if none is reachable. A missing source also issues a
+    warning. The distance counts hops along outgoing edges.
+    """
+    from easygraph.functions._node_checks import warn_missing
+
+    if s not in G:
+        warn_missing(s, "Source node")
+        return s, -1
+    leaders = set(roots)
+    for node in leaders:
+        if node not in G:
+            warn_missing(node, "Leader", "Skipping missing leaders.")
+            break
+    return _nearest_leader(G, s, leaders, G.degree())
+
+
+def _nearest_leader(G, source, leaders, degrees):
+    seen = {source}
+    frontier = [source]
+    depth = 0
+    while frontier:
+        depth += 1
+        current, frontier = frontier, []
+        for node in current:
+            neighbors = (v for v in G.neighbors(node) if v not in seen)
+            for v in sorted(neighbors, key=degrees.__getitem__, reverse=True):
+                if v in leaders and degrees[v] > degrees[source]:
+                    return v, depth
+                seen.add(v)
+                frontier.append(v)
+    return source, -1
 
 
 def hierarchical_degree_communities(
@@ -408,7 +390,10 @@ def hierarchical_degree_communities(
     Input
     -----
     G -- simple graph for which communities are required
+    center_num -- optional target for non-isolated centers. Each connected
+        component keeps at least one center. Isolates form their own communities.
     maximum_tree=True -- If true uses maximum dgree DAG as input, otherwise uses full degree DAG
+    isdraw=False -- set to True to save the decision graph with Matplotlib
     seed=None -- an integer to use as a seed to break ties at random.  Use None to remove random element
     self_loop -- If true means the self-loop makes sense
     plot_filepath -- directory to save the decision graph when isdraw is True
@@ -446,14 +431,14 @@ def hierarchical_degree_communities(
         plot_combination_data = None
         return D, center_dcd, y_dcd, y_partition, grouped_dict, plot_combination_data
 
-    # Disconnected graph
+    # Every isolate is its own center and community.
     if not G.edges:
         print("Warning: Disconnected graph detected.")
         D = None
-        center_dcd = set(G.nodes.keys())
-        y_dcd = set()
-        y_partition = []
-        grouped_dict = G.nodes
+        center_dcd = set(G.nodes)
+        y_dcd = list(G.nodes)
+        y_partition = {node: node for node in G.nodes}
+        grouped_dict = {node: [node] for node in G.nodes}
         plot_combination_data = None
         return D, center_dcd, y_dcd, y_partition, grouped_dict, plot_combination_data
 
@@ -483,115 +468,102 @@ def hierarchical_degree_communities(
     # D is the DAG comprising short-dahsed-arrows in Fig.1c in the main text of our paper
     # print("With "+str(G.number_of_nodes())+" nodes, now left with "+str(len(tree_edge_list))+" edges in tree" )
 
-    # Now find all the nodes with the same root_node (i.e., local leaders)
-    root_to_node = {}
-    for node in D:
-        if "rootnode" in D.nodes[node]:
-            root_node = D.nodes[node]["rootnode"]
-        else:
-            print("*** ERROR Node " + str(node) + " has no rootnode")
-            continue
-        if root_node not in root_to_node:
-            root_to_node[root_node] = []
-        root_to_node[root_node].append(node)
-    ##
+    from collections import Counter, defaultdict
 
-    # determine centers from root_to_node
+    # Only roots with followers participate in the leader search. Keep
+    # singleton trees, and count isolates separately from the requested cut.
+    tree_sizes = Counter(D.nodes[node]["rootnode"] for node in D)
+    leaders = {root: size for root, size in tree_sizes.items() if size > 1}
+    terminal_roots = tree_sizes.keys() - leaders.keys()
+    isolates = list(eg.isolates(G)) if terminal_roots else []
+    terminal_roots.difference_update(isolates)
+
     # (1). using Local-BFS to determine the hidden directionalilty of each local leader (i.e., finding its superior among local leaders along the hierarchy & calculate shortest path lengh between it and its superior l_i  #通过local-BFS计算local leader的指向和最短路径
-    root_to_node = {key: value for key, value in root_to_node.items() if len(value) > 1}
-    Potential_Center = list(root_to_node.keys())
-    # print("! Number of Communities (root nodes) found "+str(len(root_to_node)))
-    # print("  Root Nodes: ",Potential_Center)
-
-    root_number = len(root_to_node)
+    degrees = G.degree()
     root_decision = {}
-    avg_l = 0
-    # print('Intermediate process of determining the center: ')
-    for node in root_to_node.keys():
-        e, p = BFS_from_s(G, node, Potential_Center)  # Local-BFS, e is the superior, p is the path length to it
-        root_decision[node] = [e, p, G.degree()[node]]
+    for node in leaders:
+        parent, distance = _nearest_leader(G, node, leaders, degrees)
+        root_decision[node] = [parent, distance, degrees[node]]
 
-    # For local leaders with the maximal degree in the network and noisy nodes (isolated ones), setting their l_i as the maximum of l_i of all other local leaders [or the diameter of the network #度值最大的节点和噪声节点的最短路径长度设置为所有节点中最短路径长度的最大值
-    max_path_temp = max(np.array(list(root_decision.values()))[:, 1])
-    # print("max_path_temp  == ",max_path_temp," type",type(max_path_temp))
-    max_path_temp = int(max_path_temp)
-    max_path = max_path_temp if max_path_temp > -1 else 2
-    for node in root_decision:
-        if root_decision[node][1] == -1:  # maximal local leader(s)
-            root_decision[node] = [root_decision[node][0], max_path, root_decision[node][2]]
+    longest = max((item[1] for item in root_decision.values()), default=-1)
+    max_path = longest if longest > -1 else 2
+    for node, item in root_decision.items():
+        if item[1] == -1:
+            terminal_roots.add(node)
+            item[1] = max_path
 
-    # (2). calculate normalized influence (here, degree k_i) & path length l_i of all nodes (yields result in Fig. 1f in the main text of our paper) #计算所有节点规一化后的度值ki和最短路径li
+    # Store numerical values separately so node labels keep their type.
     node_plot = root_decision.copy()
-    for n in G.nodes:
+    for n in G:
         if n not in node_plot:
-            node_plot[n] = [D.nodes[n]['parentnode'], 1, G.degree()[n]]
-    root_array = np.array(list(node_plot.values()))
-    #     print('degree, path',root_array[:,2],root_array[:,1])
-    root_array[root_array[:, 2] <= 1, 1] = 1  # Set l_i=1 for nodes whose degree k_i=1 ###
-    degree = get_indicator_rank(root_array[:, 2])
-    shortest_path = get_square(root_array[:, 1])
-    degree_standard = standard_data(np.array(degree))
-    shortest_path_standard = standard_data(np.array(shortest_path))
-    multi = degree_standard * shortest_path_standard  # noralized k_i*l_i
-    nodeid = list(node_plot.keys())
-    multi_dict = {}
-    for i in range(len(nodeid)):
-        multi_dict[nodeid[i]] = multi[i]
-    multi_sort = np.array(sorted(multi_dict.items(), key=lambda kv: (kv[1], kv[0]), reverse=True))
-    multi_sort = np.array([[int(i[0]), i[1]] for i in multi_sort])
-    multi_x = [i for i in range(len(multi_sort))]
-    # print('Determine centers by muti:',multi_sort[:40])
+            node_plot[n] = [D.nodes[n]['parentnode'], 1, degrees[n]]
+    distance, influence = np.asarray([item[1:] for item in node_plot.values()]).T
+    distance[influence <= 1] = 1
+    degree = get_indicator_rank(influence)
+    shortest_path = get_square(distance)
+    multi = standard_data(np.asarray(degree)) * standard_data(np.asarray(shortest_path))
+    nodeid = list(node_plot)
+    # Preserve the original tie-break for comparable labels. Insertion
+    # order breaks ties for a mixture of incomparable labels.
+    ranked = list(zip(nodeid, multi))
+    try:
+        ordered = sorted(ranked, key=lambda kv: (kv[1], kv[0]), reverse=True)
+    except TypeError:
+        ordered = sorted(ranked, key=lambda kv: kv[1], reverse=True)
+    if auto_choose_centers:
+        center_num = max(center_num or 0, choose_center(np.asarray(ordered, dtype=object)))
+    # (2). Rank leaders before ordinary members. A tree with no superior needs
+    # its root even when normalization gives the entire tree a zero score.
+    candidates = [
+        node for node, score in ordered
+        if node in terminal_roots or (node in root_decision and score > 0)
+    ]
+    if center_num and center_num > len(candidates):
+        candidates.extend(
+            node for node, score in ordered if node not in tree_sizes and score > 0
+        )
+    centers = set(candidates[:center_num] if center_num else candidates)
 
-    # choosing the first-level community centers automatically when there is multi-scale communities
-    if auto_choose_centers == True:
-        auto_centernum = choose_center(multi_sort)
-        center_num = auto_centernum if center_num < auto_centernum else center_num
-    if not center_num:
-        center_num = len(root_to_node)
-    center_dcd = []
-    local_cnt = 0
-    # for i in multi_sort[:,1]:
-    for i in multi_sort[:center_num]:
-        if i[1] > 0:
-            local_cnt += 1
-            center_dcd.append(int(i[0]))
-    print("The number of local leaders: " + str(local_cnt))
-    # saving related data for visualization  #保存绘图需要的数据
-    plot_combination_data = [root_array[:, 2], root_array[:, 1], nodeid, multi_x, multi_sort[:, 1], multi_sort[:, 0],
-                             center_dcd]
-    plot_process_degree_shortpath_data = [degree, shortest_path, nodeid]
+    # (3). Link leaders to their superiors.
+    for node, (parent, _, _) in root_decision.items():
+        D.nodes[node].update(parentnode=parent, rootnode=parent)
+    if not terminal_roots.issubset(centers):
+        # A coarser cut can omit a whole component. Keep its highest-ranked
+        # terminal root first, then fill the remaining places in score order.
+        rank = {node: i for i, node in enumerate(candidates)}
+        centers.clear()
+        for component in eg.connected_components(G):
+            roots = terminal_roots.intersection(component)
+            if roots:
+                center = min(roots, key=rank.__getitem__)
+                centers.add(center)
+                for root in roots:
+                    D.nodes[root]["rootnode"] = center
+        for node in candidates:
+            if len(centers) >= center_num:
+                break
+            centers.add(node)
+
+    center_dcd = [node for node, _ in ordered if node in centers] if center_num else candidates
+    center_dcd.extend(isolates)
+    centers.update(isolates)
+    print("The number of local leaders: " + str(len(center_dcd)))
+    plot_combination_data = [
+        influence, distance, nodeid, list(range(len(ordered))),
+        np.asarray([score for _, score in ordered]), [label for label, _ in ordered],
+        center_dcd,
+    ]
 
 
-    # (3). For local leaders, record their superior along the hierarchy in the DAG
-    for node in root_to_node.keys():
-        D.nodes[node]["parentnode"] = root_decision[node][0]
-        D.nodes[node]["rootnode"] = D.nodes[node]["parentnode"]
-    for node in D.nodes:
-        recent_node = []  # prevent loop
-        recent_node.append(node)
-        flag = 0
-        if node in center_dcd:
-            D.nodes[node]["rootnode"] = node
-        else:
-            while D.nodes[node]["rootnode"] not in center_dcd and flag == 0:
-                j = D.nodes[node]["rootnode"]
-                if j not in recent_node and j != None:
-                    recent_node.append(j)
-                    D.nodes[node]["rootnode"] = D.nodes[j]["rootnode"]
-                else:
-                    D.nodes[node]["rootnode"] = None
-                    flag = 1
-
-    # (4). get the classes and partition
-    y_dcd = []
+    # (4). Superior links strictly increase degree until a center is reached.
     y_partition = {}
-    for node in D.nodes:
-        if D.nodes[node]["rootnode"] == None:
-            y_dcd.append(-1)
-            y_partition[node] = -1
-        else:
-            y_dcd.append(D.nodes[node]["rootnode"])
-            y_partition[node] = D.nodes[node]["rootnode"]
+    for node in D:
+        root = node if node in centers else D.nodes[node]["rootnode"]
+        while root not in centers:
+            root = D.nodes[root]["rootnode"]
+        D.nodes[node]["rootnode"] = root
+        y_partition[node] = root
+    y_dcd = list(y_partition.values())
 
     end_time = datetime.now()
     stamp = (end_time - start_time).total_seconds() * 1000
@@ -605,8 +577,6 @@ def hierarchical_degree_communities(
     print("The decision graph for determining the number of centers, " +
           "where centers are nodes with both a large influence k_i and path length l_i to other local leaders with a higher influence.")
 
-    from collections import defaultdict
-
     grouped_dict = defaultdict(list)
     for key, value in y_partition.items():
         grouped_dict[value].append(key)
@@ -615,7 +585,7 @@ def hierarchical_degree_communities(
     if grouped_dict:
         print("Communities (center: members):")
         for center, members in grouped_dict.items():
-            print(f"  {center}: {sorted(members)}")
+            print(f"  {center}: {members}")
 
     # just for better visualization, can be safely modified
     if isdraw == True:
@@ -638,7 +608,7 @@ def LS_degree_communities(
         center_num=None,
         auto_choose_centers=False,
         maximum_tree=True,
-        isdraw=True,
+        isdraw=False,
         seed=None,
         self_loop=False,
         plot_filepath="./",
@@ -656,6 +626,7 @@ def LS_degree_communities(
         self_loop=self_loop,
         plot_filepath=plot_filepath,
         plot_dataname=plot_dataname,
+        plot_show=plot_show,
     )
 
 

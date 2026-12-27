@@ -1,3 +1,5 @@
+import math
+
 import easygraph as eg
 import pytest
 
@@ -152,8 +154,8 @@ class TestDirectedAverageClustering:
 
     def test_empty(self):
         G = eg.DiGraph()
-        with pytest.raises(ZeroDivisionError):
-            eg.average_clustering(G)
+        with pytest.warns(UserWarning, match="No clustering coefficients"):
+            assert math.isnan(eg.average_clustering(G))
 
     def test_average_clustering(self):
         G = eg.empty_graph(range(3), eg.DiGraph())
@@ -174,8 +176,49 @@ class TestAverageClustering:
 
     def test_empty(self):
         G = eg.Graph()
-        with pytest.raises(ZeroDivisionError):
-            eg.average_clustering(G)
+        with pytest.warns(UserWarning, match="No clustering coefficients"):
+            assert math.isnan(eg.average_clustering(G))
+
+    def test_dense_scores_and_bulk_labels(self, monkeypatch):
+        import numpy as np
+
+        from easygraph.classes._csr_view import ReadOnlyCSR
+        from easygraph.utils import gpu_eggpu_backend as backend
+
+        # Exercise the legacy result adapter without submitting a CUDA job.
+        monkeypatch.setenv("EASYGRAPH_ENABLE_GPU", "1")
+        monkeypatch.setenv("EASYGRAPH_GPU_STRICT_ERRORS", "1")
+        monkeypatch.setattr(backend, "eggpu_backend_enabled", lambda: True)
+        scores = [1.0, 1.0, 1.0]
+        monkeypatch.setattr(
+            backend, "clustering", lambda G: backend._DenseValueDict(G.nodes, scores)
+        )
+        bulk = ReadOnlyCSR()
+        bulk._bind(
+            np.array([0, 2, 4, 6], dtype=np.int32),
+            np.array([1, 2, 0, 2, 0, 1], dtype=np.int32),
+            costs=None,
+            key=None,
+            directed=False,
+            ordered=True,
+            loops=0,
+        )
+        for graph in (eg.complete_graph(3), bulk):
+            assert isinstance(eg.clustering(graph).values(), np.ndarray)
+            assert eg.average_clustering(graph) == 1
+            assert eg.clustering(graph, 1) == eg.clustering(graph, np.int64(1)) == 1
+            with pytest.warns(UserWarning, match="is not in the graph") as caught:
+                result = eg.clustering(graph, np.array([2, 7, 0], dtype=np.int64))
+            assert len(caught) == 1
+            assert list(result.items()) == [(2, 1.0), (0, 1.0)]
+            assert all(isinstance(node, np.int64) for node in result)
+
+        scores = [0.0]
+        isolate = eg.empty_graph(1)
+        assert eg.average_clustering(isolate) == 0
+        with pytest.warns(UserWarning, match="No clustering coefficients") as caught:
+            assert math.isnan(eg.average_clustering(isolate, count_zeros=False))
+        assert len(caught) == 1
 
     def test_average_clustering(self):
         G = eg.complete_graph(3)

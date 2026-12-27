@@ -58,6 +58,15 @@ def weakly_connected_components(G):
     For directed graphs only.
 
     """
+    gpu_components = _weakly_connected_components_gpu_runtime_dispatch(G)
+    if gpu_components is not None:
+        return gpu_components
+    return _weakly_connected_components_python(G)
+
+
+def _weakly_connected_components_python(G):
+    """Generate WCC sets for the CPU path after backend dispatch."""
+
     seen = set()
     for v in G:
         if v not in seen:
@@ -159,7 +168,7 @@ def is_weakly_connected(G):
             """Connectivity is undefined for the null graph."""
         )
 
-    return len(next(weakly_connected_components(G))) == len(G)
+    return len(next(iter(weakly_connected_components(G)))) == len(G)
 
 
 def _plain_bfs(G, source):
@@ -170,8 +179,17 @@ def _plain_bfs(G, source):
     For directed graphs only.
 
     """
-    Gsucc = G.adj
-    Gpred = G.pred
+    # Native pred rebuilds every row on access, even for an isolated source.
+    neighbors = getattr(G, "all_neighbors", None) if getattr(G, "cflag", False) else None
+    if getattr(G, "_compact_csr", False):
+        from easygraph.gpu._csr_metrics import _Rows
+
+        # Reuse incoming endpoints without transposing edge weights.
+        Gsucc = _Rows(G, weighted=False)
+        Gpred = _Rows(G, reverse=True, weighted=False)
+    elif neighbors is None:
+        Gsucc = G.adj
+        Gpred = G.pred
 
     seen = set()
     nextlevel = {source}
@@ -181,6 +199,32 @@ def _plain_bfs(G, source):
         for v in thislevel:
             if v not in seen:
                 seen.add(v)
-                nextlevel.update(Gsucc[v])
-                nextlevel.update(Gpred[v])
+                if neighbors is None:
+                    nextlevel.update(Gsucc[v])
+                    nextlevel.update(Gpred[v])
+                else:
+                    nextlevel.update(neighbors(v))
                 yield v
+
+
+def _weakly_connected_components_gpu_runtime_dispatch(G):
+    # The legacy adapter builds its weak projection through G.cpp().
+    if getattr(G, "cflag", False) and not hasattr(G, "cpp"):
+        return None
+    strict_errors = False
+    try:
+        from easygraph.utils.gpu_runtime import gpu_runtime_enabled
+        from easygraph.utils.gpu_runtime import gpu_strict_errors
+
+        strict_errors = gpu_strict_errors()
+        if not gpu_runtime_enabled():
+            return None
+        from easygraph.utils import gpu_eggpu_backend as eggpu_backend
+
+        if eggpu_backend.eggpu_backend_enabled():
+            return eggpu_backend.connected_components(G, directed=False)
+    except Exception:
+        if strict_errors or getattr(G, "_eggpu_bulk_csr", False):
+            raise
+        return None
+    return None

@@ -4,7 +4,6 @@ import random
 
 from itertools import combinations
 
-import numpy
 import numpy as np
 
 from easygraph.utils.exception import EasyGraphError
@@ -57,7 +56,7 @@ def dynamical_assortativity(H):
 
     degs = H.deg_v
     k1 = sum(degs) / len(degs)
-    k2 = np.mean(numpy.array(degs) ** 2)
+    k2 = np.mean(np.array(degs) ** 2)
     kk1 = np.mean(
         [degs[n1] * degs[n2] for e in H.e[0] for n1, n2 in combinations(e, 2)]
     )
@@ -85,7 +84,9 @@ def degree_assortativity(H, kind="uniform", exact=False, num_samples=1000):
     Returns
     -------
     float
-        the degree assortativity
+        The degree assortativity. A constant degree column yields 0.0.
+        Exact evaluation skips singleton edges. Sampling requires every
+        edge to have at least two members.
 
     Raises
     ------
@@ -109,20 +110,27 @@ def degree_assortativity(H, kind="uniform", exact=False, num_samples=1000):
     elif len(H.e[0]) == 0:
         raise EasyGraphError("Hypergraph must contain edges!")
 
-    degs = H.deg_v
+    edges = H.e[0]
     if exact:
-        k1k2 = [_choose_degrees(e, degs, kind) for e in H.e[0] if len(e) > 1]
+        sample = [e for e in edges if len(e) > 1]
+        if not sample:
+            raise EasyGraphError("At least one edge must have two or more members.")
     else:
-        edges = [e for e in H.e[0] if len(e) > 1]
-        k1k2 = [
-            _choose_degrees(random.choice(H.e[0]), degs, kind)
-            for _ in range(num_samples)
-        ]
-
-    rho = np.corrcoef(np.array(k1k2).T)[0, 1]
-    if np.isnan(rho):
-        return 0
-    return rho
+        if any(len(e) < 2 for e in edges):
+            raise EasyGraphError(
+                "Sampling requires two or more members per edge. "
+                "Use exact=True to skip singleton edges."
+            )
+        if not isinstance(num_samples, (int, np.integer)) or num_samples <= 0:
+            raise EasyGraphError("num_samples must be a positive integer.")
+        sample = (random.choice(edges) for _ in range(num_samples))
+    degs = H.deg_v
+    pairs = np.asarray([_choose_degrees(e, degs, kind) for e in sample])
+    # A constant column has no defined correlation. Keep the established
+    # zero result without dividing by its standard deviation.
+    if not np.ptp(pairs, axis=0).all():
+        return 0.0
+    return float(np.corrcoef(pairs.T)[0, 1])
 
 
 def _choose_degrees(e, k, kind="uniform"):

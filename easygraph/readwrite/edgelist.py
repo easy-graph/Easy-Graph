@@ -1,5 +1,13 @@
+import bz2
+import gzip
+import io
+
+from itertools import islice
+from itertools import repeat
+
 import easygraph as eg
 
+from easygraph.convert import _conversion_graph
 from easygraph.utils import open_file
 
 
@@ -11,6 +19,66 @@ __all__ = [
     "read_weighted_edgelist",
     "write_weighted_edgelist",
 ]
+
+
+_LABEL_LIMIT = 1 << 16
+# Only batch known sources. Arbitrary iterators can change factories in next().
+_BATCH_INPUTS = (
+    list, tuple, type(iter([])), type(iter(())), type(reversed([])), repeat,
+    io.StringIO, io.TextIOWrapper,
+)
+_BINARY_INPUTS = (
+    io.BytesIO, io.BufferedReader, io.BufferedRandom, io.FileIO,
+    gzip.GzipFile, bz2.BZ2File,
+)
+
+
+class _Labels(dict):
+    """Share the first labels within one read, even after reaching capacity."""
+
+    def __missing__(self, label):
+        if len(self) < _LABEL_LIMIT:
+            self[label] = label
+        return label
+
+
+def _bulk_lines(lines, flush, comments, delimiter, integers, data, field, names):
+    # Small inputs need no native import. Never read past a failed conversion.
+    # A single iterator wrapper keeps fallback from calling iter(lines) again.
+    reader = islice(lines, None)
+    for _ in range(1024):
+        try:
+            item = next(reader)
+        except StopIteration:
+            return
+        yield item
+    from easygraph.classes._native_graphs import _cpp
+
+    read = getattr(_cpp, "_graph_read_block", None)
+    args = (reader, comments, delimiter, integers, field is not None, data is False)
+    legacy = read is None
+    if not legacy:
+        args += (names, data, field, _LABEL_LIMIT)
+    elif type(data) is not list:
+        # Older extensions cannot observe changes to a mutable decoder.
+        read = getattr(_cpp, "_graph_read_lines", None)
+    if read is not None:
+        flush()
+        while True:
+            records, pending = read(*args)
+            if records:
+                if legacy and not integers:
+                    if field:
+                        records = [(names[u], names[v], w) for u, v, w in records]
+                    else:
+                        records = [(names[u], names[v]) for u, v in records]
+                flush(records)
+            if pending is None:
+                return
+            if pending:
+                yield pending[0]
+                break
+    yield from reader
 
 
 def parse_edgelist(
@@ -75,23 +143,91 @@ def parse_edgelist(
     --------
     read_weighted_edgelist
     """
+    return _parse_edgelist(
+        lines, comments, delimiter, create_using, nodetype, data,
+        buffered=type(lines) in _BATCH_INPUTS,
+    )
+
+
+def _parse_edgelist(
+    lines, comments, delimiter, create_using, nodetype, data, *, buffered
+):
     from ast import literal_eval
 
+    # empty_graph calls add_nodes_from even for zero nodes. Otherwise
+    # _conversion_graph treats an empty graph with extra_selfloop as fresh.
     G = eg.empty_graph(0, create_using)
+    if G is create_using and (isinstance(G, eg.Graph) or hasattr(G, "clear")):
+        G = _conversion_graph(G)
+    # A caller-supplied graph, factory or conversion hook may inspect intermediate
+    # state. Keep those calls synchronous and batch only fresh simple graphs.
+    standard = (
+        (create_using is None or create_using is eg.Graph or create_using is eg.DiGraph)
+        and type(G) in (eg.Graph, eg.DiGraph)
+        and (nodetype is None or nodetype is str or nodetype is int)
+        and G.node_dict_factory is dict
+        and G.node_attr_dict_factory is dict
+        and G.node_index_dict is dict
+        and G.adjlist_outer_dict_factory is dict
+        and G.adjlist_inner_dict_factory is dict
+        and G.edge_attr_dict_factory is dict
+        and (type(G) is eg.DiGraph or G.raw_selfloop_dict is dict)
+    )
+    weights = (
+        standard
+        and (type(data) is tuple or type(data) is list)
+        and len(data) == 1
+        and type(data[0]) is tuple
+        and len(data[0]) == 2
+        and type(data[0][0]) is str
+        and data[0][0] == "weight"
+        and data[0][1] is float
+    )
+    # A generator can change a list between yields. Only batch rows while
+    # the original immutable pair is still its sole entry.
+    field = data[0] if weights else None
+    mutable = weights and type(data) is list
+    share = standard and nodetype is not int and (weights or type(data) is bool)
+    batch = standard and buffered
+    names = _Labels()
+    remember = names.setdefault
+    pending = []
+
+    def flush(records=None):
+        if records is None:
+            records = pending
+        if records:
+            if len(records[0]) == 3:
+                G.add_weighted_edges_from(records, weight=field[0])
+            else:
+                G.add_edges_from(records)
+            records.clear()
+
+    if (
+        batch
+        and (weights or type(data) is bool)
+        and (comments is None or (type(comments) is str and len(comments) == 1))
+        and (delimiter is None or (type(delimiter) is str and delimiter))
+    ):
+        lines = _bulk_lines(
+            lines, flush, comments, delimiter, nodetype is int, data, field, names
+        )
+    simple_comments = type(comments) is str
     for line in lines:
-        if comments is not None:
+        plain = type(line) is str
+        if not plain:
+            flush()  # Custom string methods may run user code.
+        if comments is not None and (not plain or not simple_comments or comments in line):
             p = line.find(comments)
             if p >= 0:
                 line = line[:p]
             if not line:
                 continue
-        # split line, should have 2 or more
-        s = line.strip().split(delimiter)
+        # Whitespace splitting already ignores leading and trailing whitespace.
+        s = line.split() if plain and delimiter is None else line.strip().split(delimiter)
         if len(s) < 2:
             continue
-        u = s.pop(0)
-        v = s.pop(0)
-        d = s
+        u, v = s[0], s[1]
         if nodetype is not None:
             try:
                 u = nodetype(u)
@@ -101,8 +237,52 @@ def parse_edgelist(
                     f"Failed to convert nodes {u},{v} to type {nodetype}."
                 ) from err
 
-        if len(d) == 0 or data is False:
-            # no data or data type specified
+        if share and plain:
+            if len(names) < _LABEL_LIMIT - 1:
+                u, v = remember(u, u), remember(v, v)
+            else:
+                u, v = names[u], names[v]
+        # A missing weight must leave an existing edge's attributes intact.
+        if standard and (len(s) == 2 or data is False):
+            # Custom splitters may return non-string endpoints. Keep the
+            # original validation for pairs and for tuple-specified weights.
+            if not plain and (not weights or mutable):
+                G.add_edges_from([(u, v)])
+                continue
+            if not batch or not plain:
+                G.add_edge(u, v)
+                continue
+            if pending and len(pending[0]) == 3:
+                flush()
+            pending.append((u, v))
+            if len(pending) == 1 << 13:
+                flush()
+            continue
+        if weights and len(s) == 3 and (
+            not mutable or (plain and len(data) == 1 and data[0] is field)
+        ):
+            try:
+                value = float(s[2])
+            except ValueError as err:
+                raise TypeError(
+                    f"Failed to convert weight data {s[2]} to type {float}."
+                ) from err
+            if not plain:
+                G.add_weighted_edges_from([(u, v, value)])
+                continue
+            if not batch:
+                G.add_edge(u, v, **{field[0]: value})
+                continue
+            # Once a pair starts a batch, add_edges_from accepts both shapes.
+            if pending and len(pending[0]) == 2:
+                value = {field[0]: value}
+            pending.append((u, v, value))
+            if len(pending) == 1 << 13:
+                flush()
+            continue
+
+        d = s[2:]
+        if not d or data is False:
             edgedata = {}
         elif data is True:
             # no edge types specified
@@ -132,7 +312,13 @@ def parse_edgelist(
                         f"to type {edge_type}."
                     ) from err
                 edgedata.update({edge_key: edge_value})
-        G.add_edge(u, v, **edgedata)
+        flush()
+        if "key" in edgedata and isinstance(G, eg.MultiGraph):
+            # The file stores attributes only. Let the graph assign the edge key.
+            G._add_edge_data(u, v, edgedata)
+        else:
+            G.add_edge(u, v, **edgedata)
+    flush()
     return G
 
 
@@ -349,14 +535,20 @@ def read_edgelist(
     Since nodes must be hashable, the function nodetype must return hashable
     types (e.g. int, float, str, frozenset - or tuples of those, etc.)
     """
-    lines = (line if isinstance(line, str) else line.decode(encoding) for line in path)
-    return parse_edgelist(
+    # Classify the original source before wrapping it in a decoding generator.
+    binary = type(path) in _BINARY_INPUTS
+    if binary:
+        lines = (line.decode(encoding) for line in path)
+    else:
+        lines = (line if isinstance(line, str) else line.decode(encoding) for line in path)
+    return _parse_edgelist(
         lines,
         comments=comments,
         delimiter=delimiter,
         create_using=create_using,
         nodetype=nodetype,
         data=data,
+        buffered=binary or type(path) in _BATCH_INPUTS,
     )
 
 

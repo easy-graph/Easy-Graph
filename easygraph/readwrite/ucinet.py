@@ -3,7 +3,7 @@
 UCINET DL
 **************
 Read and write graphs in UCINET DL format.
-This implementation currently supports only the 'fullmatrix' data format.
+Writes full matrices and reads full matrices, node lists and edge lists.
 Format
 ------
 The UCINET DL format is the most common file format used by UCINET package.
@@ -24,6 +24,11 @@ References
 
 import re
 import shlex
+
+from ast import literal_eval
+from io import StringIO
+from itertools import chain
+from itertools import islice
 
 import easygraph as eg
 import numpy as np
@@ -53,23 +58,26 @@ def generate_ucinet(G):
     """
 
     n = G.number_of_nodes()
-    nodes = sorted(list(G.nodes))
+    try:
+        nodes = sorted(G.nodes)
+    except TypeError:
+        nodes = list(G.nodes)  # Mixed labels need not be comparable.
     yield "dl n=%i format=fullmatrix" % n
 
-    # Labels
-    try:
-        int(nodes[0])
-    except ValueError:
-        s = "labels:\n"
-        for label in nodes:
-            s += label + " "
-        yield s
+    if not all(
+        isinstance(node, (int, np.integer)) and node == i
+        for i, node in enumerate(nodes)
+    ):
+        labels = list(map(str, nodes))
+        if len(set(labels)) != n:
+            raise eg.EasyGraphError("UCINET labels must be distinct as strings.")
+        yield "labels:"
+        escaped = (s.replace("\\", "\\\\").replace('"', '\\"') for s in labels)
+        yield " ".join(f'"{s}"' for s in escaped)
 
     yield "data:"
-
-    yield str(np.asmatrix(eg.to_numpy_array(G, nodelist=nodes, dtype=int))).replace(
-        "[", " "
-    ).replace("]", " ").lstrip().rstrip()
+    for row in eg.to_numpy_array(G, nodelist=nodes):
+        yield " ".join(format(value, ".17g") for value in row)
 
 
 @open_file(0, mode="rb")
@@ -126,9 +134,86 @@ def write_ucinet(G, path, encoding="UTF-8"):
         path.write(line.encode(encoding))
 
 
+def _dl_lines(lines):
+    # A string can contain the entire file. Avoid splitting it all at once.
+    if isinstance(lines, str):
+        lines = (lines,)
+    for text in lines:
+        if isinstance(text, bytes):
+            text = text.decode("utf-8")
+        start = 0
+        while (end := text.find("\n", start)) >= 0:
+            yield text[start : end + 1]
+            start = end + 1
+        if start < len(text) or not text:
+            yield text[start:] + "\n"
+
+
+class _DLStream:
+    """Give shlex one character at a time, then pass through the remaining rows."""
+
+    def __init__(self, lines):
+        self.lines = _dl_lines(lines)
+        self.current = StringIO()
+        self.quoted = False
+
+    def read(self, size):
+        char = self.current.read(size)
+        if not char:
+            self.current = StringIO(next(self.lines, ""))
+            char = self.current.read(size)
+        if char == '"':
+            self.quoted = True
+        return char
+
+    def readline(self):
+        # shlex discards the rest of a comment line.
+        return self.current.readline()
+
+    def __iter__(self):
+        return chain(self.current, self.lines)
+
+
+def _lexer(text):
+    lexer = shlex.shlex(text, posix=True)
+    lexer.quotes = '"'
+    lexer.whitespace_split = True
+    return lexer
+
+
+def _list_rows(lines, embedded, edgelist):
+    for line in lines:
+        if embedded and '"' in line:
+            lexer = _lexer(line)
+            if edgelist:
+                # Only the endpoints are labels. Keep quotes in edge attributes.
+                row = list(islice(lexer, 2))
+                data = lexer.instream.read().partition("#")[0].strip()
+                if data:
+                    row.append(data)
+            else:
+                row = list(lexer)
+        else:
+            row = line.partition("#")[0].split(None, 2 if edgelist else -1)
+        if row:
+            yield row
+
+
+def _edge_data(text):
+    try:
+        return {"weight": float(text)}
+    except ValueError:
+        # Also accept the dictionary literals supported by parse_edgelist.
+        try:
+            return dict(literal_eval(text.strip()))
+        except (SyntaxError, ValueError, TypeError) as err:
+            raise TypeError(f"Invalid DL edge weight or attributes: {text}") from err
+
+
 def parse_ucinet(lines):
     """Parse UCINET format graph from string or iterable.
-    Currently only the 'fullmatrix', 'nodelist1' and 'nodelist1b' formats are supported.
+    Supports 'fullmatrix', 'nodelist1', 'nodelist1b' and 'edgelist1'.
+    EDGELIST1 accepts an optional numeric weight after the two endpoints.
     Parameters
     ----------
     lines : string or iterable
@@ -144,23 +229,13 @@ def parse_ucinet(lines):
     See UCINET User Guide or http://www.analytictech.com/ucinet/help/hs5000.htm
     for full format information. Short version on http://www.analytictech.com/networks/dataentry.htm
     """
-    from numpy import genfromtxt
-    from numpy import isnan
-    from numpy import reshape
-
     G = eg.MultiDiGraph()
 
-    if not isinstance(lines, str):
-        s = ""
-        for line in lines:
-            if type(line) == bytes:
-                s += line.decode("utf-8")
-            else:
-                s += line
-        lines = s
-    lexer = shlex.shlex(lines.lower())
-    lexer.whitespace += ",="
-    lexer.whitespace_split = True
+    stream = _DLStream(lines)
+    lexer = _lexer(stream)
+    # Stop at the colon in DATA: even when the first value follows immediately.
+    separators = lexer.whitespace + ",="
+    lexer.whitespace = separators + ":"
 
     number_of_nodes = 0
     number_of_matrices = 0
@@ -168,18 +243,11 @@ def parse_ucinet(lines):
     nc = 0  # number of columns (rectangular matrix)
     ucinet_format = "fullmatrix"  # Format by default
     labels = {}  # Contains labels of nodes
-    row_labels_embedded = False  # Whether labels are embedded in data or not
-    cols_labels_embedded = False
+    embedded = False
     diagonal = True  # whether the main diagonal is present or absent
 
-    KEYWORDS = ("format", "data:", "labels:")  # TODO remove ':' in keywords
-
-    while lexer:
-        try:
-            token = next(lexer)
-        except StopIteration:
-            break
-        # print "Token : %s" % token
+    for token in lexer:
+        token = token.lower()
         if token.startswith("n"):
             if token.startswith("nr"):
                 nr = int(get_param(r"\d+", token, lexer))
@@ -212,100 +280,65 @@ edgelist1|edgelist2|blockmatrix|partition)$""",
             pass
 
         elif token.startswith("labels"):
-            token = next(lexer)
-            i = 0
-            while token not in KEYWORDS:
-                if token.startswith("embedded"):
-                    row_labels_embedded = True
-                    cols_labels_embedded = True
+            # Read the declared number of labels, including names like "Data:".
+            lexer.whitespace = separators
+            stream.quoted = False
+            for i in range(number_of_nodes):
+                label = next(lexer)
+                if (
+                    i == 0
+                    and label.lower().rstrip(":") == "embedded"
+                    and not stream.quoted
+                ):
+                    embedded = True
                     break
-                else:
-                    labels[i] = token.replace(
-                        '"', ""
-                    )  # for labels with embedded spaces
-                    i += 1
-                    try:
-                        token = next(lexer)
-                    except StopIteration:
-                        break
+                labels[i] = label
+            lexer.whitespace = separators + ":"
         elif token.startswith("data"):
+            lexer.whitespace = separators
             break
 
-    data_lines = lines.lower().split("data:", 1)[1]
-    # Generate edges
-    params = {}
-    if cols_labels_embedded:
-        # params['names'] = True
-        labels = dict(zip(range(0, nc), data_lines.splitlines()[1].split()))
-        # params['skip_header'] = 2  # First character is \n
-    if row_labels_embedded:  # Skip first column
-        # TODO rectangular case : labels can differ from rows to columns
-        # params['usecols'] = range(1, nc + 1)
-        pass
-
     if ucinet_format == "fullmatrix":
-        # In Python3 genfromtxt requires bytes string
-        try:
-            data_lines = bytes(data_lines, "utf-8")
-        except TypeError:
-            pass
-        # Do not use splitlines() because it is not necessarily written as a square matrix
-        data = genfromtxt([data_lines], case_sensitive=False, **params)
-        if cols_labels_embedded or row_labels_embedded:
-            # data = insert(data, 0, float('nan'))
-            data = data[~isnan(data)]
-        mat = reshape(data, (max(number_of_nodes, nr), -1))
-        G = eg.from_numpy_array(mat, create_using=eg.MultiDiGraph())
-
-    elif ucinet_format in (
-        "nodelist1",
-        "nodelist1b",
-    ):  # Since genfromtxt only accepts square matrix...
-        s = ""
-        for i, line in enumerate(data_lines.splitlines()):
-            row = line.split()
-            if row:
-                if ucinet_format == "nodelist1b" and row[0] == "0":
-                    pass
+        if embedded:
+            # Column names define the node order. Skip row labels by position
+            # since even a numeric string can be a label.
+            for i in range(nc):
+                labels[i] = next(lexer)
+            values = (x for i, x in enumerate(lexer) if i % (nc + 1))
+        else:
+            # A matrix row may span several lines.
+            values = (x for line in stream for x in line.partition("#")[0].split())
+        mat = np.fromiter(values, dtype=float).reshape(number_of_nodes, number_of_nodes)
+        G = eg.from_numpy_array(mat, create_using=eg.MultiDiGraph)
+    elif ucinet_format in ("nodelist1", "nodelist1b", "edgelist1"):
+        # DL indices start at one. Embedded names are already node labels.
+        node_type = str if embedded else lambda value: int(value) - 1
+        rows = _list_rows(stream, embedded, ucinet_format == "edgelist1")
+        if ucinet_format == "edgelist1":
+            for row in rows:
+                if len(row) < 2:
+                    continue
+                try:
+                    u, v = node_type(row[0]), node_type(row[1])
+                except ValueError as err:
+                    raise TypeError(f"Invalid DL endpoints {row[:2]}") from err
+                attrs = _edge_data(row[2]) if len(row) > 2 else {}
+                G.add_edge(u, v, **attrs)
+        else:
+            for i, row in enumerate(rows, start=1):
+                if ucinet_format == "nodelist1b":
+                    if row[0] == "0":
+                        continue
+                    source = node_type(i)
                 else:
-                    for neighbor in row[1:]:
-                        if ucinet_format == "nodelist1":
-                            source = row[0]
-                        else:
-                            source = str(i)
-                        s += source + " " + neighbor + "\n"
+                    source = node_type(row[0])
+                G.add_node(source)
+                for neighbor in row[1:]:
+                    G.add_edge(source, node_type(neighbor))
+        if not embedded:
+            G.add_nodes_from(range(number_of_nodes))
 
-        G = eg.parse_edgelist(
-            s.splitlines(),
-            nodetype=str if row_labels_embedded and cols_labels_embedded else int,
-            create_using=eg.MultiDiGraph(),
-        )
-
-        if not row_labels_embedded or not cols_labels_embedded:
-            G = eg.relabel_nodes(G, dict(zip(list(G.nodes), [i - 1 for i in G.nodes])))
-
-    elif ucinet_format == "edgelist1":
-        G = eg.parse_edgelist(
-            data_lines.splitlines(),
-            nodetype=str if row_labels_embedded and cols_labels_embedded else int,
-            create_using=eg.MultiDiGraph(),
-        )
-
-        if not row_labels_embedded or not cols_labels_embedded:
-            G = eg.relabel_nodes(G, dict(zip(list(G.nodes), [i - 1 for i in G.nodes])))
-
-    # Relabel nodes
-    if labels:
-        try:
-            if len(list(G.nodes)) < number_of_nodes:
-                G.add_nodes_from(
-                    labels.values() if labels else range(0, number_of_nodes)
-                )
-            G = eg.relabel_nodes(G, labels)
-        except KeyError:
-            pass  # Nodes already labelled
-
-    return G
+    return eg.relabel_nodes(G, labels) if labels else G
 
 
 def get_param(regex, token, lines):
@@ -323,5 +356,5 @@ def get_param(regex, token, lines):
             n = next(lines)
         except StopIteration:
             raise Exception("Parameter %s value not recognized" % token)
-        query = re.search(regex, n)
+        query = re.search(regex, n.lower())
     return query.group()

@@ -29,7 +29,12 @@ def deepwalk(G, dimensions=128, walk_length=80, num_walks=10, **skip_gram_params
         Number of walks per node, optional(default: 10)
 
     skip_gram_params : dict
-        Parameters for gensim.models.Word2Vec - do not supply `size`, it is taken from the `dimensions` parameter
+        Pass Word2Vec options as keyword arguments. Defaults are sg=1,
+        min_count=1 and vector_size=dimensions. A seed also controls the
+        walks and defaults training to one worker for reproducibility.
+        Nodes filtered by an explicit min_count are omitted with a warning.
+        If this removes every node, both result dictionaries are empty.
+        An empty graph or zero walks still raises RuntimeError.
 
     Returns
     -------
@@ -46,12 +51,7 @@ def deepwalk(G, dimensions=128, walk_length=80, num_walks=10, **skip_gram_params
     ...          dimensions=128, # The graph embedding dimensions.
     ...          walk_length=80, # Walk length of each random walks.
     ...          num_walks=10, # Number of random walks.
-    ...          skip_gram_params = dict( # The skip_gram parameters in Python package gensim.
-    ...          window=10,
-    ...             min_count=1,
-    ...             batch_words=4,
-    ...             iter=15
-    ...          ))
+    ...          window=10, min_count=1, batch_words=4, epochs=15)
 
     References
     ----------
@@ -60,7 +60,12 @@ def deepwalk(G, dimensions=128, walk_length=80, num_walks=10, **skip_gram_params
     """
     G_index, index_of_node, node_of_index = G.to_index_node_graph()
 
-    walks = simulate_walks(G_index, walk_length=walk_length, num_walks=num_walks)
+    walks = simulate_walks(
+        G_index,
+        walk_length=walk_length,
+        num_walks=num_walks,
+        seed=skip_gram_params.get("seed"),
+    )
     model = learn_embeddings(walks=walks, dimensions=dimensions, **skip_gram_params)
 
     (
@@ -74,19 +79,19 @@ def deepwalk(G, dimensions=128, walk_length=80, num_walks=10, **skip_gram_params
     return embedding_vector, most_similar_nodes_of_node
 
 
-def simulate_walks(G, walk_length, num_walks):
+def simulate_walks(G, walk_length, num_walks, seed=None):
     walks = []
     nodes = list(G.nodes)
-    print("Walk iteration:")
+    rng = random if seed is None else random.Random(int(seed))
     for walk_iter in tqdm(range(num_walks)):
-        random.shuffle(nodes)
+        rng.shuffle(nodes)
         for node in nodes:
-            walks.append(_deepwalk_walk(G, walk_length=walk_length, start_node=node))
+            walks.append(_deepwalk_walk(G, walk_length, node, rng))
 
     return walks
 
 
-def _deepwalk_walk(G, walk_length, start_node):
+def _deepwalk_walk(G, walk_length, start_node, rng=random):
     """
     Simulate a random walk starting from start node.
     """
@@ -96,7 +101,7 @@ def _deepwalk_walk(G, walk_length, start_node):
         cur = walk[-1]
         cur_nbrs = sorted(G.neighbors(cur))
         if len(cur_nbrs) > 0:
-            pick_node = random.choice(cur_nbrs)
+            pick_node = rng.choice(cur_nbrs)
             walk.append(pick_node)
         else:
             break

@@ -1,7 +1,10 @@
+import os
 import unittest
+from unittest.mock import patch
 
 import easygraph as eg
 
+from easygraph.functions.centrality.pagerank import google_matrix
 from easygraph.utils.exception import EasyGraphNotImplemented
 
 
@@ -38,19 +41,21 @@ class Test_pagerank(unittest.TestCase):
         self.multigraph.add_edges_from([(0, 1), (0, 1)])
 
     def test_pagerank(self):
-        test_graphs = [eg.Graph(), eg.DiGraph()]
-        for i in test_graphs:
-            print(eg.functions.pagerank(i))
+        self.assertEqual(eg.functions.pagerank(eg.Graph()), {})
+        result = eg.functions.pagerank(self.g)
+        self.assertEqual(list(result), list(self.g))
+        self.assertAlmostEqual(sum(result.values()), 1.0)
 
-        print(self.g.nodes)
-        print(eg.functions.pagerank(self.g))
-
-    """
-    def test_google_matrix(self):
-        test_graphs = [eg.Graph(), eg.DiGraph(), eg.MultiGraph(), eg.MultiDiGraph()]
-        for g in test_graphs:
-            print(eg.functions.pagerank.(g))
-    """
+    def test_dangling_node(self):
+        graph = eg.DiGraph()
+        graph.add_edge(0, 1)
+        with patch.dict(os.environ):
+            os.environ.pop("EASYGRAPH_CPU_PR_MAX_ITER", None)
+            os.environ.pop("EASYGRAPH_CPU_PR_TOL", None)
+            result = eg.pagerank(graph)
+        self.assertAlmostEqual(result[0], 20 / 57, places=12)
+        self.assertAlmostEqual(result[1], 37 / 57, places=12)
+        self.assertEqual(google_matrix(graph, 0.5).tolist(), [[0.25, 0.75], [0.5, 0.5]])
 
     def test_directed_graph(self):
         result = eg.functions.pagerank(self.directed_graph)

@@ -22,7 +22,7 @@ def is_isolate(G, n):
     Returns
     -------
     is_isolate : bool
-       True if and only if `n` has no neighbors.
+       True for a vertex with no neighbors. A missing node warns and returns False.
 
     Examples
     --------
@@ -34,7 +34,19 @@ def is_isolate(G, n):
     >>> eg.is_isolate(G, 3)
     True
     """
-    return G.degree()[n] == 0
+    if n not in G:
+        from easygraph.functions._node_checks import warn_missing
+
+        warn_missing(n)
+        return False
+    if getattr(G, "_eggpu_bulk_csr", False):
+        return bool(G.degree_values()[n] == 0)
+    if getattr(G, "_compact_csr", False):
+        i = G._index[n]
+        if G._row[i] != G._row[i + 1]:
+            return False
+        return not G.is_directed() or i not in G._col
+    return not G[n] and (not G.is_directed() or not any(True for _ in G.predecessors(n)))
 
 
 def isolates(G):
@@ -79,7 +91,16 @@ def isolates(G):
         [3]
 
     """
-    return (n for n, d in G.degree().items() if d == 0)
+    if getattr(G, "_eggpu_bulk_csr", False):
+        return (n for n, d in enumerate(G.degree_values()) if d == 0)
+    if getattr(G, "_compact_csr", False):
+        import numpy as np
+
+        empty = G._row[:-1] == G._row[1:]
+        if G.is_directed():
+            empty[G._col] = False
+        return (G.nodes[i] for i in np.flatnonzero(empty))
+    return (n for n, d in G.degree(weight=None).items() if d == 0)
 
 
 def number_of_isolates(G):

@@ -1,6 +1,7 @@
 #include "utils.h"
 #include "../classes/graph.h"
 #include "../classes/linkgraph.h"
+#include "../classes/native_views.h"
 
 py::object attr_to_dict(const node_attr_dict_factory& attr) {
 	py::dict attr_dict = py::dict();
@@ -11,10 +12,9 @@ py::object attr_to_dict(const node_attr_dict_factory& attr) {
 }
 
 std::string weight_to_string(py::object weight) {
-	py::object warn = py::module_::import("warnings").attr("warn");
 	if (!py::isinstance<py::str>(weight)) {
 		if (!weight.is_none()) {
-			warn(py::str(weight) + py::str(" would be transformed into an instance of str."));
+			py::module_::import("warnings").attr("warn")(py::str(weight) + py::str(" would be transformed into an instance of str."));
 		}
 		weight = py::str(weight);
 	}
@@ -27,22 +27,64 @@ py::object py_sum(py::object o) {
 	return sum(o);
 }
 
-Graph_L graph_to_linkgraph(Graph &G, bool if_directed, std::string weight_key, bool is_deg, bool is_reverse){
-    int node_num = G.node.size();
-    const std::vector<graph_edge>& edges = G._get_edges(if_directed);
-    int edges_num = edges.size();
-    Graph_L G_l(node_num, if_directed, is_deg);
-	for(int i = 0; i < edges_num; i++){
-			graph_edge e = edges[i];
-			edge_attr_dict_factory& edge_attr = e.attr;
-			weight_t edge_weight = edge_attr.find(weight_key) != edge_attr.end() ? edge_attr[weight_key] : 1;
-			if(is_reverse){
-				std::swap(e.u, e.v);
-			}
-			G_l.add_weighted_edge(e.u, e.v, edge_weight);
-			if (!if_directed){
-				G_l.add_weighted_edge(e.v, e.u, edge_weight);
-			}
-	}
-    return G_l;
+namespace {
+Graph_L make_links(Graph& graph, bool directed, const std::string& key,
+                   bool degree, bool reverse, bool weighted, bool weak) {
+    if (graph.node.size() >= static_cast<size_t>(std::numeric_limits<int>::max()))
+        throw py::value_error("Too many vertices for a native link graph");
+    Graph_L result(static_cast<int>(graph.node.size()), directed && !weak, degree);
+    size_t arcs = 0;
+    for (const auto& row : graph.adj) arcs += row.second.size();
+    if (arcs >= static_cast<size_t>(std::numeric_limits<int>::max()))
+        throw py::value_error("Too many arcs for a native link graph");
+    result.edges.reserve(arcs + 1);
+    auto emit = [&](node_t u, node_t v, weight_t cost) {
+        if (result.e >= std::numeric_limits<int>::max() - 1)
+            throw py::value_error("Too many arcs for a native link graph");
+        if (reverse) std::swap(u, v);
+        result.add_weighted_edge(u, v, cost);
+    };
+    auto cost = [&](const edge_attr_dict_factory& data) {
+        if (!weighted) return 1.;
+        auto found = data.find(key);
+        return found != data.end() ? found->second : 1.;
+    };
+    native_views::visit(graph, directed, [&](node_t u, node_t v, const edge_attr_dict_factory& data) {
+        auto w = cost(data);
+        // A weak ego neighbourhood can be reached from either endpoint.
+        // Use the cheaper direction when both arcs exist.
+        if (weak && directed) {
+            const auto& other = graph.adj.at(v);
+            auto back = other.find(u);
+            if (back != other.end()) {
+                if (u > v) return;
+                w = std::min(w, cost(back->second));
+            }
+        }
+        emit(u, v, w);
+        if (!directed || weak) emit(v, u, w);
+    });
+    return result;
+}
+}  // namespace
+
+Graph_L graph_to_linkgraph(Graph& graph, bool directed, std::string weight_key,
+                           bool degree, bool reverse) {
+    return make_links(graph, directed, weight_key, degree, reverse, true, false);
+}
+
+std::shared_ptr<const Graph_L> Graph::links(bool directed, const std::string& key,
+                                            bool weighted, bool weak) {
+    weak = weak && directed;
+    if (linkgraph && link_directed == directed && link_weak == weak &&
+        link_weighted == weighted && (!weighted || link_weight == key))
+        return linkgraph;
+    auto next = std::make_shared<Graph_L>(
+        make_links(*this, directed, key, true, false, weighted, weak));
+    link_weight = key;
+    link_weighted = weighted;
+    link_directed = directed;
+    link_weak = weak;
+    linkgraph = next;
+    return next;
 }

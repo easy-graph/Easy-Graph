@@ -1,154 +1,159 @@
-import math
-import easygraph as eg
-from easygraph.utils import *
-from easygraph.utils.decorators import *
-from scipy import sparse
-from scipy.sparse import linalg
-import numpy as np
-from collections import defaultdict
+from easygraph.exception import EasyGraphError
+from easygraph.exception import EasyGraphPointlessConcept
+from easygraph.utils.decorators import not_implemented_for
+
+from ._spectral import incoming_matrix
+
 
 __all__ = ["eigenvector_centrality"]
 
+
 @not_implemented_for("multigraph")
-@hybrid("cpp_eigenvector_centrality")
 def eigenvector_centrality(G, max_iter=100, tol=1.0e-6, nstart=None, weight=None):
     """Calculate eigenvector centrality for nodes in the graph
-    
+
     Eigenvector centrality is based on the idea that a node's importance
     depends on the importance of its neighboring nodes.
-    Specifically, a node's centrality is proportional to the sum of 
-    centrality values of its neighbors.
-    
+    Specifically, a node's centrality is proportional to the sum of
+    centrality values of its predecessors on a directed graph.
+
     Parameters
     ----------
     G : graph object
         An undirected or directed graph
-    
+
     max_iter : int, optional (default=100)
         Maximum number of iterations for the power method
-    
+
     tol : float, optional (default=1.0e-6)
-        Convergence threshold; algorithm terminates when the difference
-        between centrality values in consecutive iterations is less than this value
-    
+        Power iteration stops when the L2 distance between consecutive
+        unit vectors is less than this value.
+
     nstart : dictionary, optional (default=None)
-        Dictionary mapping nodes to initial centrality values
-        If None, the ARPACK solver is used to directly compute the eigenvector
-    
+        Dictionary mapping nodes to initial centrality values.
+        Unspecified nodes start at 1.
+
     weight : string or None, optional (default=None)
         Name of the edge attribute to be used as edge weight
         If None, all edges are considered to have weight 1
-    
+
     Returns
     -------
     centrality : dictionary
         Dictionary mapping nodes to their eigenvector centrality values
-    
+
     Raises
     ------
     EasyGraphPointlessConcept
-        When input is an empty graph
-    
+        When the graph has fewer than two nodes
+
     EasyGraphError
-        When the algorithm fails to converge within the specified maximum iterations
-    
+        When iteration fails to converge or reaches a zero product on a
+        graph with a cycle of nonzero edges.
+
     Notes
     -----
-    This algorithm uses the power iteration method to find the principal eigenvector.
-    When nstart is not provided, the ARPACK solver is used for efficiency.
-    The returned centrality values are normalized.
+    With nstart, use power iteration. Otherwise the Python solver uses
+    ARPACK, or a dense eigensolver for two nodes. The native solver uses
+    power iteration and, without nstart, damps oscillations and verifies
+    the candidate with another matrix product.
+
+    Isolates score zero. Opposite edge weights can cancel without making
+    a node isolated. With negative weights a nonnegative dominant vector
+    need not exist and power iteration may fail to converge. A nonzero
+    result has unit L2 norm.
     """
-    
     if len(G) == 0:
-        raise eg.EasyGraphPointlessConcept(
+        raise EasyGraphPointlessConcept(
             "cannot compute centrality for the null graph"
         )
 
     if len(G) == 1:
-        raise eg.EasyGraphPointlessConcept(
+        raise EasyGraphPointlessConcept(
             "cannot compute eigenvector centrality for a single node graph"
         )
-    
-    
-    # Build node list and mapping
-    nodelist = list(G.nodes)
-    n = len(nodelist)
-    node_map = {node: i for i, node in enumerate(nodelist)}
-    
-    # Build weighted adjacency matrix
-    row, col, data = [], [], []
-    for u in nodelist:
-        u_idx = node_map[u]
-        for v, attrs in G[u].items():
-            if v in node_map:
-                v_idx = node_map[v]
-                w = attrs.get(weight, 1.0) if weight else 1.0
-                # Build transpose matrix for centrality calculation
-                row.append(v_idx)
-                col.append(u_idx)
-                data.append(float(w))
-    
-    # Create CSR format sparse matrix
-    A = sparse.csr_matrix((data, (row, col)), shape=(n, n))
 
-    # Detect and handle isolated nodes
-    row_sums = np.array(A.sum(axis=1)).flatten()
-    col_sums = np.array(A.sum(axis=0)).flatten()
-    isolated_nodes = np.where((row_sums == 0) & (col_sums == 0))[0]
-    
-    has_isolated = len(isolated_nodes) > 0
-    isolated_indices = []
-    
-    # Add small self-loops to isolated nodes for stability
-    if has_isolated:
-        # Store isolated node indices
-        isolated_indices = isolated_nodes.tolist()
-        
-        # Add small self-loop weights to isolated nodes
-        for idx in isolated_indices:
-            A[idx, idx] = 1.0e-4  # Small enough to not affect results, but maintains numerical stability
+    use_native = getattr(G, "cflag", False)
+    if use_native and nstart is not None:
+        # Older extensions use 1/n for missing entries even in graph order.
+        if len(nstart) != len(G) or any(u not in nstart for u in G):
+            nstart = {u: nstart.get(u, 1.0) for u in G}
+        # A start with zeros or cancellation can miss a whole cycle.
+        # Older extensions can silently accept the resulting zero product.
+        use_native = min(nstart.values()) > 0
+    if use_native:
+        from warnings import warn
+
+        import cpp_easygraph
+
+        native = getattr(cpp_easygraph, "cpp_eigenvector_centrality", None)
+        if native is None:
+            reason = "cpp_eigenvector_centrality is unavailable"
+        else:
+            # The direct extension entry historically defaults to "weight".
+            result = native(G, max_iter=max_iter, tol=tol, nstart=nstart, weight=weight)
+            if list(result) == list(G):
+                return result
+            # Older extensions used hash order for both nstart and output.
+            # Relabeling the result alone cannot repair the initial vector.
+            reason = "Native eigenvector labels do not follow CSR order"
+        warn(f"{reason}. Using Python.", stacklevel=2)
+
+    import numpy as np
+    from scipy.linalg import norm
+    from scipy.sparse import linalg
+
+    nodes = list(G.nodes)
+    A = incoming_matrix(nodes, G, weight)
+    A.eliminate_zeros()
+    if not A.nnz:
+        return dict.fromkeys(nodes, 0.0)
+    # Exclude isolates without introducing artificial eigenvalues.
+    active = (A.getnnz(axis=1) != 0) | (A.getnnz(axis=0) != 0)
+    if not active.all():
+        A = A[active][:, active]
+    failure = f"Eigenvector calculation did not converge in {max_iter} iterations"
     if nstart is not None:
-        # Use custom initial vector for power iteration
-        v = np.array([nstart.get(n, 1.0) for n in nodelist], dtype=float)
-        v = v / np.sum(np.abs(v))
-        
-        # Power iteration method to compute principal eigenvector
-        v_last = np.zeros_like(v)
+        v = np.array([nstart.get(u, 1.0) for u in nodes], dtype=float)[active]
+        length = norm(v)
+        if not length:
+            raise EasyGraphError("Initial vector is zero on all non-isolated nodes")
+        v /= length
         for _ in range(max_iter):
-            np.copyto(v_last, v)
-            v = A @ v_last  # Sparse matrix multiplication
-            
-            norm = np.linalg.norm(v)
-            if norm < 1e-10:
-                v = v_last.copy()
+            previous = v
+            v = A @ previous
+            length = norm(v)
+            if not length:
+                # On a DAG all eigenvalues are zero. A cycle can instead
+                # leave a nonzero dominant mode untouched by this start.
+                from scipy.sparse.csgraph import connected_components
+
+                if A.diagonal().any() or connected_components(
+                    A, connection="strong", return_labels=False
+                ) < A.shape[0]:
+                    raise EasyGraphError(
+                        "Eigenvector calculation did not converge (zero product)"
+                    )
+                v = previous
                 break
-            v = v / norm  # Normalization
-            
-            # Check convergence
-            if np.linalg.norm(v - v_last) < tol:
+            v /= length
+            if norm(v - previous) < tol:
                 break
         else:
-            raise eg.EasyGraphError(f"Eigenvector calculation did not converge in {max_iter} iterations")
-        
-        centrality = v
+            raise EasyGraphError(failure)
+    elif A.shape[0] <= 2:
+        # ARPACK requires k < N - 1 for nonsymmetric sparse matrices.
+        values, vectors = np.linalg.eig(A.toarray())
+        v = vectors[:, values.real.argmax()].real
     else:
-        # Use ARPACK solver to directly compute the principal eigenvector
-        eigenvalues, eigenvectors = linalg.eigs(A, k=1, which='LR', 
-                                              maxiter=max_iter, tol=tol)
-        centrality = np.real(eigenvectors[:,0])
-    
-    # Ensure positive results and normalize
-    if centrality.sum() < 0:
-        centrality = -centrality
-    
-    centrality = centrality / np.linalg.norm(centrality)
-     # Set centrality of isolated nodes to zero
-    if has_isolated:
-        for idx in isolated_indices:
-            centrality[idx] = 0.0
-        # Renormalize if needed
-        if np.sum(centrality) > 0:
-            centrality = centrality / np.linalg.norm(centrality)
-    
-    # Return dictionary of node centrality values
-    return {nodelist[i]: float(centrality[i]) for i in range(n)}
+        try:
+            _, vectors = linalg.eigs(A, k=1, which="LR", maxiter=max_iter, tol=tol)
+        except linalg.ArpackNoConvergence as exc:
+            raise EasyGraphError(failure) from exc
+        v = vectors[:, 0].real
+
+    if v.sum() < 0:
+        v = -v
+    scores = np.zeros(len(nodes))
+    scores[active] = v / norm(v)
+    return dict(zip(nodes, scores.tolist()))

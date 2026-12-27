@@ -1,5 +1,7 @@
 import easygraph as eg
 
+from easygraph.convert import _conversion_graph
+
 
 __all__ = [
     "from_pyGraphviz_agraph",
@@ -51,7 +53,7 @@ def from_pyGraphviz_agraph(A, create_using=None):
                 create_using = eg.MultiGraph
 
     # assign defaults
-    N = eg.empty_graph(0, create_using)
+    N = _conversion_graph(create_using)
     if A.name is not None:
         N.name = A.name
 

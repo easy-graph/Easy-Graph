@@ -1,4 +1,5 @@
 """Base class for MultiGraph."""
+from collections.abc import Mapping
 from copy import deepcopy
 from typing import Dict
 from typing import List
@@ -6,11 +7,57 @@ from typing import List
 import easygraph as eg
 import easygraph.convert as convert
 
+from easygraph.classes._edge_attr_factory import bind_factory_mapping
 from easygraph.classes.graph import Graph
+from easygraph.classes.graph import _EDITED_ATTRIBUTES
+from easygraph.classes.graph import _degree_weight
 from easygraph.utils.exception import EasyGraphError
 
 
 __all__ = ["MultiGraph"]
+
+
+class _MultiDegree(Mapping):
+    """Live weighted degree by node, also callable like Graph.degree."""
+
+    def __init__(self, graph, direction="both"):
+        self._graph = graph
+        self._direction = direction
+
+    def __len__(self):
+        return len(self._graph)
+
+    def __iter__(self):
+        return iter(self._graph)
+
+    @staticmethod
+    def _sum(rows, weight):
+        if weight is None:
+            return sum(map(len, rows))
+        return sum(_degree_weight(d, weight) for parallel in rows for d in parallel.values())
+
+    def _value(self, node, weight):
+        graph = self._graph
+        if self._direction == "in":
+            return self._sum(graph._pred[node].values(), weight)
+        row = graph._adj[node]
+        total = self._sum(row.values(), weight)
+        if self._direction == "out":
+            return total
+        if graph.is_directed():
+            return total + self._sum(graph._pred[node].values(), weight)
+        if node in row:
+            total += self._sum((row[node],), weight)
+        return total
+
+    def __getitem__(self, node):
+        return self._value(node, "weight")
+
+    def __call__(self, weight="weight"):
+        return {node: self._value(node, weight) for node in self._graph}
+
+    def __repr__(self):
+        return repr(self())
 
 
 class MultiGraph(Graph):
@@ -99,10 +146,10 @@ class MultiGraph(Graph):
         -------
         key : int
         """
-        try:
-            keydict = self._adj[u][v]
-        except KeyError:
+        row = self._adj.get(u)
+        if row is None or v not in row:
             return 0
+        keydict = row[v]
         key = len(keydict)
         while key in keydict:
             key += 1
@@ -174,34 +221,111 @@ class MultiGraph(Graph):
         >>> G[1][2][0].update({0: 5})
         >>> G.edges[1, 2, 0].update({0: 5})
         """
-        u, v = u_for_edge, v_for_edge
-        # add nodes
-        if u not in self._adj:
-            if u is None:
-                raise ValueError("None cannot be a node")
-            self._adj[u] = self.adjlist_inner_dict_factory()
-            self._node[u] = self.node_attr_dict_factory()
-        if v not in self._adj:
-            if v is None:
-                raise ValueError("None cannot be a node")
-            self._adj[v] = self.adjlist_inner_dict_factory()
-            self._node[v] = self.node_attr_dict_factory()
-        if key is None:
-            key = self.new_edge_key(u, v)
-        if v in self._adj[u]:
-            keydict = self._adj[u][v]
-            datadict = keydict.get(key, self.edge_attr_dict_factory())
-            datadict.update(attr)
-            keydict[key] = datadict
-        else:
-            # selfloops work this way without special treatment
-            datadict = self.edge_attr_dict_factory()
-            datadict.update(attr)
-            keydict = self.edge_key_dict_factory()
-            keydict[key] = datadict
-            self._adj[u][v] = keydict
-            self._adj[v][u] = keydict
+        return self._add_multiedge(u_for_edge, v_for_edge, key, attr)
+
+    def _add_multiedge(self, u, v, key, attr):
+        # Validate both endpoints and the key before publishing either node.
+        if u is None or v is None:
+            raise ValueError("None cannot be a node")
+        hash(u)
+        hash(v)
+        if key is not None:
+            hash(key)
+
+        adj = self._adj
+        reverse = self._pred if self.is_directed() else adj
+        added = []
+        cache = None
+        new_pair = False
+        parallel = None
+        pending = None
+        try:
+            for node in (u, v):
+                if node not in adj:
+                    added.append(node)
+                    adj[node] = self.adjlist_inner_dict_factory()
+                    if reverse is not adj:
+                        reverse[node] = self.adjlist_inner_dict_factory()
+                    self._node[node] = self.node_attr_dict_factory()
+
+            # Hooks can read and cache indices of the tentative endpoints.
+            if added and self.cache:
+                cache, self.cache = self.cache, {}
+            if key is None:
+                key = self.new_edge_key(u, v)
+            keydict = adj[u].get(v)
+            if keydict is not None and key in keydict:
+                generation = getattr(self, "_mutation_generation", 0)
+                keydict[key].update(attr)
+                # Keep the exact attribute notification from a tracked edge.
+                if getattr(self, "_mutation_generation", 0) != generation:
+                    return key
+            else:
+                if keydict is None:
+                    keydict = self.edge_key_dict_factory()
+                    new_pair = True
+                else:
+                    parallel = keydict
+                factory = self.edge_attr_dict_factory
+                if factory is dict:
+                    data = self._new_edge_attr_dict(attr)
+                else:
+                    # A factory can return a live mapping shared by other edges.
+                    data = bind_factory_mapping(factory(), None)
+                keydict[key] = data
+                if new_pair:
+                    adj[u][v] = keydict
+                    reverse[v][u] = keydict
+                if factory is not dict:
+                    # The topology change below already invalidates this owner.
+                    # Other owners of a shared mapping still need the edit.
+                    pending = data
+                    bind_factory_mapping(data, self._new_edge_attr_dict.__self__, attr)
+        except BaseException:
+            # A mapping may raise even after storing the key.
+            if new_pair:
+                adj[u].pop(v, None)
+                reverse[v].pop(u, None)
+            elif parallel is not None:
+                parallel.pop(key, None)
+            for node in added:
+                adj.pop(node, None)
+                if reverse is not adj:
+                    reverse.pop(node, None)
+                self._node.pop(node, None)
+            if added:
+                self.cache = cache or {}
+            if pending is not None and pending._has_owner(self._new_edge_attr_dict.__self__):
+                # A shared custom mapping may write one field before rejecting
+                # another. Only notify after the tentative edge is gone.
+                self._clear_cache()
+            raise
+        self._clear_cache()
         return key
+
+    def _add_edge_data(self, u, v, data, *key):
+        """Keep mapping keys separate from the public add_edge parameters."""
+        add = self.add_edge
+        if not data:
+            return add(u, v, *key)
+        if getattr(add, "__func__", None) in (
+            MultiGraph.add_edge, eg.MultiDiGraph.add_edge
+        ):
+            return self._add_multiedge(u, v, key[0] if key else None, data)
+
+        # An override may accept only the original positional arguments.
+        missing = [node for node in (u, v) if node not in self]
+        count = self.number_of_edges(u, v)
+        assigned = add(u, v, *key)
+        try:
+            self[u][v][assigned].update(data)
+        except BaseException:
+            if self.number_of_edges(u, v) > count:
+                self.remove_edge(u, v, assigned)
+                if missing:
+                    self.remove_nodes_from(missing)
+            raise
+        return assigned
 
     def add_edges_from(self, ebunch_to_add, **attr):
         """Add all the edges in ebunch_to_add.
@@ -269,17 +393,14 @@ class MultiGraph(Graph):
             else:
                 msg = f"Edge tuple {e} must be a 2-tuple, 3-tuple or 4-tuple."
                 raise EasyGraphError(msg)
-            ddd = {}
-            ddd.update(attr)
+            ddd = attr.copy()
             try:
                 ddd.update(dd)
             except (TypeError, ValueError):
                 if ne != 3:
                     raise
                 key = dd  # ne == 3 with 3rd value not dict, must be a key
-            key = self.add_edge(u, v, key)
-            self[u][v][key].update(ddd)
-            keylist.append(key)
+            keylist.append(self._add_edge_data(u, v, ddd, key))
         return keylist
 
     def remove_edge(self, u, v, key=None):
@@ -340,6 +461,7 @@ class MultiGraph(Graph):
             del self._adj[u][v]
             if u != v:  # check for selfloop
                 del self._adj[v][u]
+        self._clear_cache()
 
     def remove_edges_from(self, ebunch):
         """Remove all edges specified in ebunch.
@@ -429,13 +551,7 @@ class MultiGraph(Graph):
         True
 
         """
-        try:
-            if key is None:
-                return v in self._adj[u]
-            else:
-                return key in self._adj[u][v]
-        except KeyError:
-            return False
+        return self.get_edge_data(u, v, key) is not None
 
     @property
     def edges(self):
@@ -505,34 +621,28 @@ class MultiGraph(Graph):
         0
         """
         try:
-            if key is None:
-                return self._adj[u][v]
-            else:
-                return self._adj[u][v][key]
-        except KeyError:
+            row = self._adj.get(u)
+            edges = None if row is None else row.get(v)
+            if edges is None:
+                return default
+            return edges if key is None else edges.get(key, default)
+        except TypeError:
             return default
 
+    def _add_one_edge(self, u_of_edge, v_of_edge, edge_attr=None):
+        if type(edge_attr) is not dict:
+            edge_attr = dict(edge_attr) if edge_attr else {}
+        self._add_edge_data(u_of_edge, v_of_edge, edge_attr)
+        return _EDITED_ATTRIBUTES
+
+    def add_weighted_edge(self, u_of_edge, v_of_edge, weight):
+        """Add one weighted edge, publishing only a successful insertion."""
+        self._add_one_edge(u_of_edge, v_of_edge, edge_attr={"weight": weight})
+
     @property
-    def degree(self, weight="weight"):
-        degree = dict()
-        if weight is None:
-            for n in self._nodes:
-                nbrs = self._succ[n]
-                deg = sum(len(keys) for keys in nbrs.values()) + (
-                    n in nbrs and len(nbrs[n])
-                )
-                degree[n] = deg
-        else:
-            for n in self._nodes:
-                nbrs = self._succ[n]
-                deg = sum(
-                    d.get(weight, 1)
-                    for key_dict in nbrs.values()
-                    for d in key_dict.values()
-                )
-                if n in nbrs:
-                    deg += sum(d.get(weight, 1) for d in nbrs[n].values())
-                degree[n] = deg
+    def degree(self):
+        """Total degree by node. Call with weight=None to count edges."""
+        return _MultiDegree(self)
 
     def is_multigraph(self):
         """Returns True if graph is a multigraph, False otherwise."""
@@ -606,16 +716,7 @@ class MultiGraph(Graph):
         >>> H = G.copy()
 
         """
-        G = self.__class__()
-        G.graph.update(self.graph)
-        G.add_nodes_from((n, d.copy()) for n, d in self._node.items())
-        G.add_edges_from(
-            (u, v, key, datadict.copy())
-            for u, nbrs in self._adj.items()
-            for v, keydict in nbrs.items()
-            for key, datadict in keydict.items()
-        )
-        return G
+        return self._mapped_graph(dict.fromkeys(self._node), relabel=False)
 
     def to_directed(self):
         """Returns a directed representation of the graph.
@@ -720,10 +821,10 @@ class MultiGraph(Graph):
             1
 
         """
-        if u is None:
+        if u is None and v is None:
             return self.size()
         try:
             edgedata = self._adj[u][v]
-        except KeyError:
+        except (KeyError, TypeError):
             return 0  # no such edge
         return len(edgedata)

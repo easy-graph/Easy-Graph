@@ -1,122 +1,101 @@
 import random
 
-import easygraph as eg
+from operator import index
 
-from easygraph.utils import *
+from easygraph.utils import EasyGraphError
+from easygraph.utils.decorators import not_implemented_for
 
 
 __all__ = ["enumerate_subgraph", "random_enumerate_subgraph"]
 
 
+def _size(k):
+    k = index(k)
+    if k < 1:
+        raise ValueError("k must be positive")
+    return k
+
+
 @not_implemented_for("multigraph")
 def enumerate_subgraph(G, k: int):
+    """List each weakly connected induced set of k vertices once.
+
+    Labels need only be hashable. A one-vertex set includes an isolate.
+    This implements the ESU search of Wernicke, *Efficient detection of
+    network motifs* (2006).
     """
-    Returns the motifs.
-    Motifs are small weakly connected induced subgraphs of a given structure in a graph.
+    k = _size(k)
+    if k > len(G):
+        return []
+    if getattr(G, "cflag", False):
+        from cpp_easygraph import cpp_enumerate_subgraph
 
-    Parameters
-    ----------
-    G : easygraph.Graph or easygraph.DiGraph.
-
-    k : int
-        The size of the motifs to search for.
-
-    Returns
-    ----------
-    k_subgraphs : list
-        The motifs.
-
-    References
-    ----------
-    .. [1] Wernicke, Sebastian. "Efficient detection of network motifs."
-        IEEE/ACM transactions on computational biology and bioinformatics 3.4 (2006): 347-359.
-
-    """
-    k_subgraphs = []
-    for v, _ in G.nodes.items():
-        Vextension = {u for u in G.adj[v] if u > v}
-        extend_subgraph(G, {v}, Vextension, v, k, k_subgraphs)
-    return k_subgraphs
-
-
-def extend_subgraph(
-    G, Vsubgraph: set, Vextension: set, v: int, k: int, k_subgraphs: list
-):
-    if len(Vsubgraph) == k:
-        k_subgraphs.append(Vsubgraph)
-        return
-    while len(Vextension) > 0:
-        w = random.choice(tuple(Vextension))
-        Vextension.remove(w)
-        NexclwVsubgraph = exclusive_neighborhood(G, w, Vsubgraph)
-        VpExtension = Vextension | {u for u in NexclwVsubgraph if u > v}
-        extend_subgraph(G, Vsubgraph | {w}, VpExtension, v, k, k_subgraphs)
-
-
-def exclusive_neighborhood(G, v: int, vp: set):
-    Nv = set(G.adj[v])
-    NVp = {u for n in vp for u in G.adj[n]} | vp
-    return Nv - NVp
+        return cpp_enumerate_subgraph(G, k)
+    return _enumerate(G, k, None)
 
 
 @not_implemented_for("multigraph")
 def random_enumerate_subgraph(G, k: int, cut_prob: list):
+    """Sample connected sets with one retention probability per search depth.
+
+    A list of k ones gives the full enumeration. A zero at any level
+    prevents a complete set. Use random.seed before a call for repeatability
+    with the same graph order. See Wernicke, *A faster algorithm for detecting
+    network motifs* (2005).
     """
-    Returns the motifs.
-    Motifs are small weakly connected induced subgraphs of a given structure in a graph.
-
-    Parameters
-    ----------
-    G : easygraph.Graph or easygraph.DiGraph.
-
-    k : int
-        The size of the motifs to search for.
-
-    cut_prob : list
-        list of probabilities for cutting the search tree at a given level.
-
-    Returns
-    ----------
-    k_subgraphs : list
-        The motifs.
-
-    References
-    ----------
-    .. [1] Wernicke, Sebastian. "A faster algorithm for detecting network motifs."
-    International Workshop on Algorithms in Bioinformatics. Springer, Berlin, Heidelberg, 2005.
-
-    """
+    k = _size(k)
     if len(cut_prob) != k:
-        raise eg.EasyGraphError("length of cut_prob invalid, should equal to k")
+        raise EasyGraphError("cut_prob must contain one probability per level")
+    rates = tuple(float(p) for p in cut_prob)
+    if not all(0 <= p <= 1 for p in rates):
+        raise ValueError("each probability must be between 0 and 1")
+    if k > len(G) or 0 in rates:
+        return []
+    return _enumerate(G, k, rates)
 
-    k_subgraphs = []
-    for v, _ in G.nodes.items():
-        if random.random() > cut_prob[0]:
+
+def _enumerate(G, k, rates):
+    if k == 1:
+        return [{u} for u in G if rates is None or random.random() < rates[0]]
+
+    # Only the earliest vertex of a set can start its search. One linked
+    # list of candidates serves all siblings. When leaving a level, remove
+    # just the entries introduced there, in reverse insertion order.
+    order = {node: i for i, node in enumerate(G)}
+    neighbors = G.all_neighbors
+    output, path, stack = [], [], []
+    end = object()
+    previous = {}
+
+    def push(v, first):
+        size = len(previous)
+        for u in neighbors(v):
+            if order[u] > start and u not in previous:
+                previous[u] = first
+                first = u
+        stack.append((first, size))
+        path.append(v)
+
+    for root, start in order.items():
+        if start + k > len(order):
+            break
+        if rates is not None and random.random() >= rates[0]:
             continue
-        Vextension = {u for u in G.adj[v] if u > v}
-        random_extend_subgraph(G, {v}, Vextension, v, k, k_subgraphs, cut_prob)
-    return k_subgraphs
-
-
-def random_extend_subgraph(
-    G,
-    Vsubgraph: set,
-    Vextension: set,
-    v: int,
-    k: int,
-    k_subgraphs: list,
-    cut_prob: list,
-):
-    if len(Vsubgraph) == k:
-        k_subgraphs.append(Vsubgraph)
-        return
-    while len(Vextension) > 0:
-        w = random.choice(tuple(Vextension))
-        Vextension.remove(w)
-        NexclwVsubgraph = exclusive_neighborhood(G, w, Vsubgraph)
-        VpExtension = Vextension | {u for u in NexclwVsubgraph if u > v}
-        if random.random() > cut_prob[len(Vsubgraph)]:
-            continue
-        random_extend_subgraph(
-            G, Vsubgraph | {w}, VpExtension, v, k, k_subgraphs, cut_prob
-        )
+        push(root, end)
+        while stack:
+            node, size = stack[-1]
+            if node is end:
+                while len(previous) > size:
+                    previous.popitem()
+                stack.pop()
+                path.pop()
+                continue
+            first = previous[node]
+            stack[-1] = first, size
+            if rates is not None and random.random() >= rates[len(path)]:
+                continue
+            if len(path) + 1 == k:
+                output.append({*path, node})
+            else:
+                push(node, first)
+    return output

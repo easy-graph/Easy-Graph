@@ -1,19 +1,9 @@
 from itertools import chain
 from typing import List
-from typing import Optional
+from typing import Optional as Optional
 from typing import Tuple
 
-import matplotlib
-import matplotlib.pyplot as plt
 import numpy as np
-
-from matplotlib.axes import Axes
-from matplotlib.collections import LineCollection
-from matplotlib.collections import PatchCollection
-from matplotlib.patches import Circle
-from matplotlib.patches import PathPatch
-from matplotlib.path import Path
-from scipy.spatial import ConvexHull
 
 from .geometry import common_tangent_radian
 from .geometry import polar_position
@@ -21,13 +11,41 @@ from .geometry import rad_2_deg
 from .geometry import radian_from_atan
 from .geometry import vlen
 
+_ARTISTS = (
+    "matplotlib",
+    "plt",
+    "Axes",
+    "LineCollection",
+    "PatchCollection",
+    "Circle",
+    "PathPatch",
+    "Path",
+    "draw_line_edge",
+    "draw_circle_edge",
+    "draw_vertex",
+)
 
-# from fa2 import ForceAtlas2
-# import bezier
-# import numpy as np
-# from easygraph import to_networkx
-# from easygraph.utils.exception import EasyGraphError
-# import easygraph as eg
+
+def __getattr__(name):
+    # Older callers may also import the drawing dependencies from here.
+    if name == "plt":
+        import matplotlib.pyplot as result
+    elif name == "ConvexHull":
+        from scipy.spatial import ConvexHull
+
+        result = ConvexHull
+    elif name in _ARTISTS:
+        from . import _artists
+
+        result = getattr(_artists, name)
+    else:
+        raise AttributeError(name)
+    globals()[name] = result
+    return result
+
+
+def __dir__():
+    return sorted(set(globals()).union(_ARTISTS, ("ConvexHull",)))
 
 
 def safe_div(a: np.ndarray, b: np.ndarray, jitter_scale: float = 0.000001):
@@ -45,112 +63,6 @@ def init_pos(num_v: int, center: Tuple[float, float] = (0, 0), scale: float = 1.
     return (np.random.rand(num_v, 2) * 2 - 1) * scale + center
 
 
-def draw_line_edge(
-    ax: Axes,
-    v_coor: np.array,
-    v_size: list,
-    e_list: List[Tuple[int, int]],
-    show_arrow: bool,
-    e_color: list,
-    e_line_width: list,
-):
-    arrow_head_width = (
-        [0.015 * w for w in e_line_width] if show_arrow else [0] * len(e_list)
-    )
-
-    for eidx, e in enumerate(e_list):
-        start_pos = v_coor[e[0]]
-        end_pos = v_coor[e[1]]
-
-        dir = end_pos - start_pos
-        dir = dir / np.linalg.norm(dir)
-
-        start_pos = start_pos + dir * v_size[e[0]]
-        end_pos = end_pos - dir * v_size[e[1]]
-
-        x, y = start_pos[0], start_pos[1]
-        dx, dy = end_pos[0] - x, end_pos[1] - y
-
-        ax.arrow(
-            x,
-            y,
-            dx,
-            dy,
-            head_width=arrow_head_width[eidx],
-            color=e_color[eidx],
-            linewidth=e_line_width[eidx],
-            length_includes_head=True,
-        )
-
-
-def draw_circle_edge(
-    ax: Axes,
-    v_coor: List[Tuple[float, float]],
-    v_size: list,
-    e_list: List[Tuple[int, int]],
-    e_color: list,
-    e_fill_color: list,
-    e_line_width: list,
-):
-    n_v = len(v_coor)
-    line_paths, arc_paths, vertices = hull_layout(n_v, e_list, v_coor, v_size)
-    for eidx, lines in enumerate(line_paths):
-        pathdata = []
-        for line in lines:
-            if len(line) == 0:
-                continue
-            start_pos, end_pos = line
-            pathdata.append((Path.MOVETO, start_pos.tolist()))
-            pathdata.append((Path.LINETO, end_pos.tolist()))
-
-        if len(list(zip(*pathdata))) == 0:
-            continue
-        codes, verts = zip(*pathdata)
-        path = Path(verts, codes)
-
-        ax.add_patch(
-            PathPatch(
-                path,
-                linewidth=e_line_width[eidx],
-                facecolor=e_fill_color[eidx],
-                edgecolor=e_color[eidx],
-            )
-        )
-
-    for eidx, arcs in enumerate(arc_paths):
-        for arc in arcs:
-            center, theta1, theta2, radius = arc
-            x, y = center[0], center[1]
-
-            patcjes_arc = matplotlib.patches.Arc(
-                (x, y),
-                2 * radius,
-                2 * radius,
-                theta1=theta1,
-                theta2=theta2,
-                color=e_color[eidx],
-                linewidth=e_line_width[eidx],
-                # edgecolor=e_color[eidx],
-                edgecolor=e_color[eidx],
-                facecolor=e_fill_color[eidx],
-            )
-
-            ax.add_patch(
-                matplotlib.patches.Arc(
-                    (x, y),
-                    2 * radius,
-                    2 * radius,
-                    theta1=theta1,
-                    theta2=theta2,
-                    color=e_color[eidx],
-                    linewidth=e_line_width[eidx],
-                    # edgecolor=e_color[eidx],
-                    edgecolor=e_color[eidx],
-                    facecolor=e_fill_color[eidx],
-                )
-            )
-
-
 def edge_list_to_incidence_matrix(num_v: int, e_list: List[tuple]) -> np.ndarray:
     v_idx = list(chain(*e_list))
     e_idx = [[idx] * len(e) for idx, e in enumerate(e_list)]
@@ -160,79 +72,88 @@ def edge_list_to_incidence_matrix(num_v: int, e_list: List[tuple]) -> np.ndarray
     return H
 
 
-def draw_vertex(
-    ax: Axes,
-    v_coor: List[Tuple[float, float]],
-    v_label: Optional[List[str]],
-    font_size: int,
-    font_family: str,
-    v_size: list,
-    v_color: list,
-    edgecolors,
-    v_line_width: list,
-):
-    patches = []
-    n = v_coor.shape[0]
-    if v_label is None:
-        v_label = [""] * n
-    for coor, label, size, width in zip(v_coor.tolist(), v_label, v_size, v_line_width):
-        circle = Circle(coor, size)
-        circle.lineWidth = width
-        # circle.label = label
-        if label != "":
-            x, y = coor[0], coor[1]
-            offset = 0, -1.3 * size
-            x += offset[0]
-            y += offset[1]
-            ax.text(
-                x,
-                y,
-                label,
-                fontsize=font_size,
-                fontfamily=font_family,
-                ha="center",
-                va="top",
-            )
-        patches.append(circle)
-    edgecolors = "black" if edgecolors == None else edgecolors
-    p = PatchCollection(patches, facecolors=v_color, edgecolors=edgecolors)
-    ax.add_collection(p)
+def _hull_vertices(points, radii):
+    """Return disk indices in counterclockwise boundary order."""
+    if len(points) == 1:
+        return np.array([0])
+    if len(points) == 2:
+        if vlen(points[1] - points[0]) <= abs(radii[1] - radii[0]):
+            return np.array([radii.argmax()])
+        return np.array([0, 1])
+    if np.all(radii == radii[0]):
+        # Equal disks just round off the convex hull of their centers.
+        from scipy.spatial import ConvexHull
+
+        if np.linalg.matrix_rank(points - points[0]) < 2:
+            axis = points[:, np.ptp(points, axis=0).argmax()]
+            if axis.min() == axis.max():
+                return np.array([0])
+            return np.array([axis.argmin(), axis.argmax()])
+        return ConvexHull(points).vertices
+
+    # Start at the rightmost contact and rotate the outward normal once.
+    # A large disk can contribute several disjoint arcs, even on a line.
+    tol = 1e-12
+    right = points[:, 0] + radii
+    tied = np.flatnonzero(right >= right.max() - tol)
+    vertices = []
+    angle = 0.0
+    while True:
+        # Take the farthest contact along a shared tangent. At the same
+        # contact the larger disk encloses the smaller one.
+        if len(tied) > 1:
+            along = points[tied] @ [-np.sin(angle), np.cos(angle)]
+            tied = tied[along >= along.max() - tol]
+        current = tied[radii[tied].argmax()]
+        vertices.append(current)
+        dx, dy = (points - points[current]).T
+        distance = np.hypot(dx, dy)
+        dr = radii[current] - radii
+        # Contained disks (including smaller concentric ones) have no tangent.
+        candidates = np.flatnonzero(distance > np.abs(dr))
+        normals = np.arctan2(dy[candidates], dx[candidates]) - np.arccos(
+            dr[candidates] / distance[candidates]
+        )
+        normals %= 2 * np.pi
+        normals[normals <= angle + tol] = 2 * np.pi
+        angle = normals.min(initial=2 * np.pi)
+        if angle >= 2 * np.pi - tol:
+            break
+        tied = candidates[normals <= angle + tol]
+
+    if len(vertices) > 1 and vertices[-1] == vertices[0]:
+        vertices.pop()
+    return np.asarray(vertices)
 
 
 def hull_layout(n_v, e_list, pos, v_size, radius_increment=0.3):
-    line_paths = [None] * len(e_list)
-    arc_paths = [None] * len(e_list)
+    pos = np.asarray(pos, dtype=float)
+    line_paths = [[] for _ in e_list]
+    arc_paths = [[] for _ in e_list]
 
     polygons_vertices_index = []
-    vertices_radius = np.array(v_size)
+    vertices_radius = np.array(v_size, dtype=float)
     vertices_increased_radius = vertices_radius * radius_increment
     vertices_radius += vertices_increased_radius
 
     e_degree = [len(e) for e in e_list]
-    e_idxs = np.argsort(np.array(e_degree))
+    # Equal-size edges expand shared radii in input order.
+    e_idxs = np.argsort(e_degree, kind="stable")
 
-    # for edge in e_list:
     for e_idx in e_idxs:
         edge = list(e_list[e_idx])
-
-        line_path_for_e = []
-        arc_path_for_e = []
-
-        if len(edge) == 1:
-            arc_path_for_e.append([pos[edge[0]], 0, 360, vertices_radius[edge[0]]])
-
-            vertices_radius[edge] += vertices_increased_radius[edge]
-
-            line_paths[e_idx] = line_path_for_e
-            arc_paths[e_idx] = arc_path_for_e
+        if not edge:
             continue
 
-        pos_in_edge = pos[edge]
-        if len(edge) == 2:
-            vertices_index = np.array((0, 1), dtype=np.int64)
-        else:
-            hull = ConvexHull(pos_in_edge)
-            vertices_index = hull.vertices
+        line_path_for_e = line_paths[e_idx]
+        arc_path_for_e = arc_paths[e_idx]
+        vertices_index = _hull_vertices(pos[edge], vertices_radius[edge])
+        if len(vertices_index) == 1:
+            v = edge[vertices_index[0]]
+            arc_path_for_e.append([pos[v], 0, 360, vertices_radius[v]])
+
+            vertices_radius[edge] += vertices_increased_radius[edge]
+            continue
 
         n_vertices = vertices_index.shape[0]
 
@@ -278,11 +199,6 @@ def hull_layout(n_v, e_list, pos, v_size, radius_increment=0.3):
         vertices_radius[edge] += vertices_increased_radius[edge]
 
         polygons_vertices_index.append(vertices_index.copy())
-
-        # line_paths.append(line_path_for_e)
-        # arc_paths.append(arc_path_for_e)
-        line_paths[e_idx] = line_path_for_e
-        arc_paths[e_idx] = arc_path_for_e
 
     return line_paths, arc_paths, polygons_vertices_index
 
@@ -594,3 +510,6 @@ def apply_alpha(colors, alpha, elem_list, cmap=None, vmin=None, vmax=None):
 
 #     plt.savefig('Figure.pdf')
 #     plt.show()
+
+
+__all__ = [name for name in __dir__() if not name.startswith("_")]

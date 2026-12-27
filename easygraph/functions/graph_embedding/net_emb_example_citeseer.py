@@ -3,7 +3,6 @@ from __future__ import print_function
 import argparse
 import csv
 import time
-import warnings
 
 from datetime import datetime
 
@@ -21,9 +20,6 @@ from easygraph.functions.graph_embedding import *
 from mpl_toolkits.mplot3d import Axes3D
 from sklearn.decomposition import PCA
 from sklearn.manifold import TSNE
-
-
-warnings.filterwarnings("ignore")
 
 
 if __name__ == "__main__":

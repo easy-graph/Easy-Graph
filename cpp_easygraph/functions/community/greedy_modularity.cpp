@@ -1,289 +1,132 @@
+#include "greedy_modularity.h"
 #include "indexed_heap.h"
-#include <vector>
-#include <unordered_map>
-#include <algorithm>
-#include <cmath>
-#include <queue>
-#include <set>
-#include <pybind11/pybind11.h>
-#include <pybind11/stl.h>
 #include "../../classes/graph.h"
 #include "../../common/utils.h"
-#include "../../classes/linkgraph.h"
-#include "greedy_modularity.h"
 
-namespace py = pybind11;
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <map>
+#include <numeric>
+#include <vector>
+
 using namespace std;
 
 py::object cpp_greedy_modularity_communities(py::object G, py::object weight) {
     Graph& G_ = G.cast<Graph&>();
-    
-    bool is_directed = G.attr("is_directed")().cast<bool>();
-    if (is_directed) {
+    if (G_.csr_graph && G_.csr_graph->contiguous_zero_based && G_.csr_graph->node_count)
+        throw py::value_error("Native greedy modularity does not support bulk CSR graphs.");
+    if (G.attr("is_directed")().cast<bool>()) {
         throw py::value_error("greedy_modularity_communities currently only supports undirected graphs (Graph class). "
                              "For directed graphs, please use other community detection algorithms.");
     }
-    
-    string weight_key = weight.is_none() ? "weight" : weight.cast<string>();
-    
-    Graph_L GL;
-    bool used_cached_linkgraph = false;
-    
-    if (G_.linkgraph_dirty || G_.linkgraph_structure.max_deg == -1) {
-        GL = graph_to_linkgraph(G_, false, weight_key, true, false);
-        G_.linkgraph_dirty = false;
-    } else {
-        GL = G_.linkgraph_structure;
-        used_cached_linkgraph = true;
+
+    const auto layout = G_.links(false, weight_to_string(weight), !weight.is_none());
+    const auto& GL = *layout;
+    const int n = GL.n;
+    vector<double> degree(n, 0.0);
+    for (int u = 1; u <= n; ++u) {
+        for (int e = GL.head[u]; e != -1; e = GL.edges[e].next)
+            degree[u - 1] += GL.edges[e].w;
     }
-    
-    int N = GL.n;
-    
-    if (N == 0) {
-        return py::list();
-    }
-    
-    double m = 0.0;
-    vector<double> k(N + 1, 0.0);
-    
-    for (int u = 1; u <= N; ++u) {
-        for (int e = GL.head[u]; e != -1; e = GL.edges[e].next) {
-            int v = GL.edges[e].to;
-            double w = GL.edges[e].w;
-            if (v > u) {
-                m += w;
-            }
-            k[u] += w;
-        }
-    }
-    
-    if (m == 0) {
+    // Graph_L stores two arcs per undirected edge, including loops.
+    const double norm = accumulate(degree.begin(), degree.end(), 0.0);
+    if (norm == 0.0) {
         py::list result;
-        py::dict id_to_node = G_.id_to_node;
-        for (int i = 1; i <= N; ++i) {
+        for (int u = 1; u <= n; ++u) {
             py::set comm;
-            comm.add(id_to_node[py::cast(i)]);
+            comm.add(G_.id_to_node[py::int_(u)]);
             result.append(comm);
         }
         return result;
     }
-    
-    double q0 = 1.0 / (2.0 * m);
-    
-    vector<double> a(N);
-    for (int i = 0; i < N; ++i) {
-        a[i] = k[i + 1] * q0;
-    }
-    
-    vector<int> parent(N);
-    vector<vector<int>> nodes(N);
-    for (int i = 0; i < N; ++i) {
-        parent[i] = i;
-        nodes[i].push_back(i + 1);
-    }
-    
-    vector<vector<int>> neigh(N);
-    int max_neigh_size = 0;
-    for (int i = 0; i < N; ++i) {
-        int u = i + 1;
+
+    vector<int> parent(n);
+    iota(parent.begin(), parent.end(), 0);
+    vector<map<int, double>> neighbors(n);
+    IndexedMaxHeap heap(n);
+    auto gain = [&](int i, int j, double w) {
+        const double observed = w / norm;
+        const double expected = (degree[i] / norm) * (degree[j] / norm);
+        // Allow for rounding in the two terms, without an absolute gain cutoff.
+        const double error = 4 * numeric_limits<double>::epsilon() * max(abs(observed), abs(expected));
+        return abs(observed - expected) <= error ? 0.0 : 2.0 * (observed - expected);
+    };
+    auto add_pair = [&](int i, int j, double w) {
+        neighbors[i][j] = neighbors[j][i] = w;
+        heap.push(gain(i, j, w), i, j);
+    };
+    // A loop-free leaf has gain 2*w*(norm - hub_degree)/norm^2. With
+    // nonnegative weights only the heaviest leaf per hub needs a heap entry.
+    vector<int> next_leaf(n, -1), leaves;
+    for (int u = 1; u <= n; ++u) {
+        const int i = u - 1;
+        leaves.clear();
         for (int e = GL.head[u]; e != -1; e = GL.edges[e].next) {
-            int v = GL.edges[e].to;
-            if (v > 0 && v <= N && v != u) {
-                neigh[i].push_back(v - 1);
+            const int v = GL.edges[e].to;
+            if (GL.nonnegative && GL.degree[u] != GL.degree[v]) {
+                if (GL.degree[u] == 1) continue;
+                if (GL.degree[v] == 1) {
+                    leaves.push_back(v - 1);
+                    continue;
+                }
             }
+            if (u < v) add_pair(i, v - 1, GL.edges[e].w);
         }
-        sort(neigh[i].begin(), neigh[i].end());
-        neigh[i].erase(unique(neigh[i].begin(), neigh[i].end()), neigh[i].end());
-        if ((int)neigh[i].size() > max_neigh_size) {
-            max_neigh_size = neigh[i].size();
-        }
+        if (leaves.empty()) continue;
+        if (!GL.unit)
+            sort(leaves.begin(), leaves.end(), [&](int a, int b) { return degree[a] > degree[b]; });
+        for (size_t k = 1; k < leaves.size(); ++k)
+            next_leaf[leaves[k - 1]] = leaves[k];
+        add_pair(i, leaves.front(), degree[leaves.front()]);
     }
-    
-    unordered_map<long long, double> edge_weights;
-    for (int u = 1; u <= N; ++u) {
-        for (int e = GL.head[u]; e != -1; e = GL.edges[e].next) {
-            int v = GL.edges[e].to;
-            double w = GL.edges[e].w;
-            if (v > u) {
-                long long key = ((long long)(u - 1) << 32) | (unsigned int)(v - 1);
-                edge_weights[key] = w;
-            }
-        }
-    }
-    
-    unordered_map<long long, double> dq;
-    dq.reserve(N * 4);
-    
-    for (int i = 0; i < N; ++i) {
-        int u = i + 1;
-        for (int j : neigh[i]) {
-            if (j > i) {
-                int v = j + 1;
-                long long edge_key = ((long long)i << 32) | (unsigned int)j;
-                double w = edge_weights.count(edge_key) ? edge_weights[edge_key] : 0.0;
-                double dq_val = 2.0 * w * q0 - 2.0 * k[u] * k[v] * q0 * q0;
-                long long key = ((long long)i << 32) | (unsigned int)j;
-                dq[key] = dq_val;
-            }
-        }
-    }
-    
-    IndexedMaxHeap H(N);
-    for (const auto& kv : dq) {
-        int i = (int)(kv.first >> 32);
-        int j = (int)(kv.first & 0xFFFFFFFF);
-        H.push(kv.second, i, j);
-    }
-    
-    vector<char> merged(N, 0);
-    int merge_count = 0;
-    vector<int> combined;
-    combined.reserve(max_neigh_size * 2);
-    
-    while (!H.empty()) {
-        auto best = H.pop();
-        
-        int i = best.i;
-        int j = best.j;
-        
-        if (merged[i] || merged[j]) {
-            continue;
-        }
-        if (parent[i] != i || parent[j] != j) {
-            continue;
-        }
-        
-        long long key = ((long long)i << 32) | (unsigned int)j;
-        auto it = dq.find(key);
-        if (it == dq.end() || it->second != best.dq) {
-            continue;
-        }
-        if (best.dq <= 0) {
-            break;
-        }
-        
-        nodes[i].insert(nodes[i].end(), nodes[j].begin(), nodes[j].end());
-        nodes[j].clear();
+
+    while (!heap.empty() && heap.top().dq > 0.0) {
+        const auto best = heap.pop();
+        const int i = best.i, j = best.j;
         parent[j] = i;
-        merged[j] = 1;
-        merge_count++;
-        
-        combined.clear();
-        
-        const vector<int>& list_i = neigh[i];
-        const vector<int>& list_j = neigh[j];
-        size_t p1 = 0, p2 = 0;
-        
-        while (p1 < list_i.size() && p2 < list_j.size()) {
-            int val1 = list_i[p1];
-            int val2 = list_j[p2];
-            if (val1 < val2) {
-                if (val1 != i && val1 != j && !merged[val1]) {
-                    combined.push_back(val1);
-                }
-                p1++;
-            } else if (val1 > val2) {
-                if (val2 != i && val2 != j && !merged[val2]) {
-                    combined.push_back(val2);
-                }
-                p2++;
-            } else {
-                if (val1 != i && val1 != j && !merged[val1]) {
-                    combined.push_back(val1);
-                }
-                p1++;
-                p2++;
-            }
+        degree[i] += degree[j];
+        neighbors[i].erase(j);
+        neighbors[j].erase(i);
+        // Redirect both ends before refreshing all gains incident on i.
+        for (const auto& edge : neighbors[j]) {
+            const int k = edge.first;
+            heap.remove(j, k);
+            neighbors[k].erase(j);
+            double& weight_ik = neighbors[i][k];
+            weight_ik += edge.second;
+            neighbors[k][i] = weight_ik;
         }
-        while (p1 < list_i.size()) {
-            int val = list_i[p1];
-            if (val != i && val != j && !merged[val]) {
-                combined.push_back(val);
-            }
-            p1++;
+        neighbors[j].clear();
+        // Either endpoint can be the leaf. Its successor now faces the
+        // merged community, even if the hub has changed representatives.
+        const int next = next_leaf[i] >= 0 ? next_leaf[i] : next_leaf[j];
+        if (next >= 0) {
+            next_leaf[i] = -1;
+            neighbors[i][next] = neighbors[next][i] = degree[next];
         }
-        while (p2 < list_j.size()) {
-            int val = list_j[p2];
-            if (val != i && val != j && !merged[val]) {
-                combined.push_back(val);
-            }
-            p2++;
-        }
-        
-        neigh[i].swap(combined);
-        
-        for (int k_node : neigh[i]) {
-            if (k_node == i) continue;
-            if (parent[k_node] != k_node) continue;
-            
-            long long key_ik = ((long long)min(i, k_node) << 32) | (unsigned int)max(i, k_node);
-            long long key_jk = ((long long)min(j, k_node) << 32) | (unsigned int)max(j, k_node);
-            
-            bool has_ik = dq.find(key_ik) != dq.end();
-            bool has_jk = dq.find(key_jk) != dq.end();
-            
-            double new_dq;
-            if (has_ik && has_jk) {
-                new_dq = dq[key_ik] + dq[key_jk];
-            } else if (has_jk) {
-                new_dq = dq[key_jk] - 2.0 * a[i] * a[k_node];
-            } else {
-                new_dq = dq[key_ik] - 2.0 * a[j] * a[k_node];
-            }
-            
-            dq[key_ik] = new_dq;
-            if (has_jk) {
-                dq.erase(key_jk);
-            }
-            
-            if (H.get_index(i, k_node) >= 0) {
-                H.update(new_dq, i, k_node);
-            } else {
-                H.push(new_dq, i, k_node);
-            }
-        }
-        
-        const vector<int>& old_j_neigh = neigh[j];
-        for (int k_node : old_j_neigh) {
-            if (k_node == i || k_node == j) continue;
-            if (parent[k_node] != k_node) continue;
-            H.remove(j, k_node);
-        }
-        
-        neigh[j].clear();
-        
-        a[i] += a[j];
-        a[j] = 0;
-    }
-    
-    py::dict id_to_node = G_.id_to_node;
-    py::list result;
-    
-    for (int i = 0; i < N; ++i) {
-        if (parent[i] == i && !nodes[i].empty()) {
-            py::set comm;
-            for (int node_id : nodes[i]) {
-                comm.add(id_to_node[py::cast(node_id)]);
-            }
-            result.append(comm);
+        for (const auto& edge : neighbors[i]) {
+            heap.push(gain(i, edge.first, edge.second), i, edge.first);
         }
     }
-    
-    py::list sorted_result;
-    vector<int> sizes;
-    for (size_t i = 0; i < result.size(); ++i) {
-        sizes.push_back(py::len(result[i]));
+
+    // Each parent precedes its children (i < j). Reuse its dense group
+    // index so only surviving communities need to be sorted.
+    vector<vector<int>> groups(n);
+    int count = 0;
+    for (int i = 0; i < n; ++i) {
+        parent[i] = parent[i] == i ? count++ : parent[parent[i]];
+        groups[parent[i]].push_back(i + 1);
     }
-    
-    vector<int> indices(result.size());
-    iota(indices.begin(), indices.end(), 0);
-    sort(indices.begin(), indices.end(), [&](int a_idx, int b_idx) {
-        return sizes[a_idx] > sizes[b_idx];
+    groups.resize(count);
+    stable_sort(groups.begin(), groups.end(), [](const vector<int>& a, const vector<int>& b) {
+        return a.size() > b.size();
     });
-    
-    for (int idx : indices) {
-        sorted_result.append(result[idx]);
+    py::list result;
+    for (const auto& group : groups) {
+        py::set comm;
+        for (int u : group) comm.add(G_.id_to_node[py::int_(u)]);
+        result.append(comm);
     }
-    
-    return sorted_result;
+    return result;
 }

@@ -177,7 +177,7 @@ x64/
 *.vcxproj.user
 
 workspace/
-.DS_Store# General
+# General
 .DS_Store
 .AppleDouble
 .LSOverride

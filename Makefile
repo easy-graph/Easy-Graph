@@ -5,9 +5,9 @@ test:
 	tox
 
 publish:
-	gh workflow run release-cibuildwheel.yaml
+	@echo "Follow scripts/PYTHON_RELEASE.md to verify and dispatch wheel_publish.yml."
 
 bump:
 	bump2version patch
 
-.PHONY: *
+.PHONY: pre-commit test publish bump

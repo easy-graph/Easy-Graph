@@ -1,9 +1,12 @@
 """Algorithms for computing nodal clustering coefficients."""
 
+from collections import Counter
+from itertools import combinations
+from math import fsum
+
 import numpy as np
 
 from easygraph.utils.exception import EasyGraphError
-
 
 __all__ = [
     "hypergraph_clustering_coefficient",
@@ -124,53 +127,30 @@ def hypergraph_local_clustering_coefficient(H):
     {0: 1.0, 1: 1.0, 2: 1.0}
 
     """
-    result = {}
-    # 节点属于哪些边
-    memberships = []
-    for n in H.v:
-        tmp = set()
-        for index, e in enumerate(H.e[0]):
-            if n in e:
-                tmp.add(index)
-        memberships.append(tmp)
+    memberships = H.n_e_dict
+    members = [set(edge) for edge in H.e[0]]
 
-    # 每条边包含哪些节点
-    members = H.e[0]
+    def extra_overlap(e1, e2):
+        left = members[e1] - members[e2]
+        right = members[e2] - members[e1]
+        if not left or not right:
+            return 0.0
+        # Test adjacency by shared edge ID without expanding large hyperedges.
+        incident_left = {e for v in left for e in memberships[v]}
+        incident_right = {e for v in right for e in memberships[v]}
+        linked = sum(not incident_right.isdisjoint(memberships[v]) for v in left)
+        linked += sum(not incident_left.isdisjoint(memberships[v]) for v in right)
+        return linked / (len(left) + len(right))
+
+    result = {}
     for n in H.v:
-        ev = memberships[n]
-        dv = len(ev)
-        if dv <= 1:
+        incident = memberships[n]
+        degree = len(incident)
+        if degree <= 1:
             result[n] = 0
         else:
-            total_eo = 0
-            # go over all pairs of edges pairwise
-            for e1 in range(dv):
-                edge1 = members[e1]
-                for e2 in range(e1):
-                    edge2 = members[e2]
-                    # set differences for the hyperedges
-                    D1 = set(edge1) - set(edge2)
-                    D2 = set(edge2) - set(edge1)
-                    # if edges are the same by definition the extra overlap is zero
-                    if len(D1.union(D2)) == 0:
-                        eo = 0
-                    else:
-                        # otherwise we have to look at their neighbors
-                        # the neighbors of D1 and D2, respectively.
-                        neighD1 = {i for d in D1 for i in H.neighbor_of_node(d)}
-                        neighD2 = {i for d in D2 for i in H.neighbor_of_node(d)}
-                        # compute extra overlap [len() is used for cardinality of edges]
-                        eo = (
-                            len(neighD1.intersection(D2))
-                            + len(neighD2.intersection(D1))
-                        ) / len(
-                            D1.union(D2)
-                        )  # add it up
-                    # add it up
-                    total_eo = total_eo + eo
-
-            # include normalization by degree k*(k-1)/2
-            result[n] = 2 * total_eo / (dv * (dv - 1))
+            total = fsum(extra_overlap(i, j) for i, j in combinations(incident, 2))
+            result[n] = 2 * total / (degree * (degree - 1))
     return result
 
 
@@ -196,10 +176,8 @@ def hypergraph_two_node_clustering_coefficient(H, kind="union"):
 
     Notes
     -----
-    The clustering coefficient is undefined when the number of
-    neighbors is 0 or 1, but we set the clustering coefficient
-    to 0 in these cases. For more discussion, see
-    https://arxiv.org/abs/0802.2512
+    Nodes without a neighbor have coefficient zero. A single neighbor
+    contributes its pair coefficient. See https://arxiv.org/abs/0802.2512
 
     See Also
     --------
@@ -216,80 +194,46 @@ def hypergraph_two_node_clustering_coefficient(H, kind="union"):
     -------
     >>> import easygraph as eg
     >>> H = eg.random_hypergraph(3, [1, 1])
-    >>> cc = eg.two_node_clustering_coefficient(H, kind="union")
+    >>> cc = eg.hypergraph_two_node_clustering_coefficient(H, kind="union")
     >>> cc
     {0: 0.5, 1: 0.5, 2: 0.5}
     """
+    if kind not in ("union", "min", "max"):
+        raise EasyGraphError("Invalid kind of clustering.")
+    # Only visit incident edges. Count overlaps one source at a time:
+    # a single large hyperedge need not materialize its pairwise projection.
+    memberships = {v: [] for v in H.v}
+    for edge in H.e[0]:
+        for v in edge:
+            memberships[v].append(edge)
+    degree = {v: len(incident) for v, incident in memberships.items()}
     result = {}
-    memberships = {}
-    for n in H.v:
-        tmp = set()
-        for index, e in enumerate(H.e[0]):
-            if n in e:
-                tmp.add(index)
-        memberships[n] = tmp
-
-    for n in H.v:
-        neighbors = H.neighbor_of_node(n)
-        result[n] = 0.0
-        for v in neighbors:
-            result[n] += _uv_cc(n, v, memberships, kind=kind) / len(neighbors)
+    for u, incident in memberships.items():
+        counts = Counter(v for edge in incident for v in edge if v != u)
+        if counts:
+            values = (
+                _pair_overlap(common, degree[u], degree[v], kind)
+                for v, common in counts.items()
+            )
+            result[u] = fsum(values) / len(counts)
+        else:
+            result[u] = 0.0
     return result
 
 
-def _uv_cc(u, v, memberships, kind="union"):
-    """Helper function to compute the two-node
-    clustering coefficient.
-
-    Parameters
-    ----------
-    u : hashable
-        First node
-    v : hashable
-        Second node
-    memberships : dict
-        node IDs are keys, edge IDs to which they belong
-        are values.
-    kind : str, optional
-        Type of clustering coefficient to compute, by default "union".
-        Options:
-
-        - "union"
-        - "max"
-        - "min"
-
-    Returns
-    -------
-    float
-        The clustering coefficient
-
-    Raises
-    ------
-    EasyGraphError
-        If an invalid clustering coefficient kind
-        is specified.
-
-    References
-    ----------
-    "Clustering Coefficients in Protein Interaction Hypernetworks"
-    by Suzanne Gallagher and Debra Goldberg.
-    DOI: 10.1145/2506583.2506635
-    """
-    m_u = memberships[u]
-    m_v = memberships[v]
-
-    num = len(m_u.intersection(m_v))
-
+def _pair_overlap(common, left, right, kind):
     if kind == "union":
-        denom = len(m_u.union(m_v))
+        denom = left + right - common
     elif kind == "min":
-        denom = min(len(m_u), len(m_v))
+        denom = min(left, right)
     elif kind == "max":
-        denom = max(len(m_u), len(m_v))
+        denom = max(left, right)
     else:
         raise EasyGraphError("Invalid kind of clustering.")
+    return common / denom if denom else np.nan
 
-    if denom == 0:
-        return np.nan
 
-    return num / denom
+def _uv_cc(u, v, memberships, kind="union"):
+    """Return a single normalized overlap from edge-membership sets."""
+    left, right = memberships[u], memberships[v]
+    return _pair_overlap(len(left.intersection(right)), len(left), len(right), kind)

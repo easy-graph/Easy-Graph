@@ -1,16 +1,15 @@
 import os
+import zlib
+
+from tempfile import TemporaryDirectory
+from zipfile import BadZipFile
 
 import easygraph as eg
 import numpy as np
 import scipy.sparse as sp
 
-from easygraph.classes.graph import Graph
-
 from .graph_dataset_base import EasyGraphBuiltinDataset
-from .utils import data_type_dict
-from .utils import download
 from .utils import extract_archive
-from .utils import tensor
 
 
 class RedditDataset(EasyGraphBuiltinDataset):
@@ -30,6 +29,8 @@ class RedditDataset(EasyGraphBuiltinDataset):
         Add self-loop edges if True.
     raw_dir, force_reload, verbose, transform : same as EasyGraphBuiltinDataset
     """
+
+    _raw_files = ("reddit_data.npz", "reddit_graph.npz")
 
     def __init__(
         self,
@@ -51,25 +52,51 @@ class RedditDataset(EasyGraphBuiltinDataset):
             transform=transform,
         )
 
+    def download(self):
+        """Recover missing inputs locally, even on a forced reload."""
+        archive = os.path.join(self.raw_dir, self.name + self._archive_suffix)
+        if os.path.isfile(archive) and not self._has_raw_data(self.raw_path):
+            with TemporaryDirectory(dir=self.raw_dir) as tmp:
+                try:
+                    extract_archive(archive, tmp, overwrite=True)
+                    complete = self._has_raw_data(tmp)
+                except (BadZipFile, EOFError, zlib.error):
+                    complete = False
+                if complete:
+                    os.makedirs(self.raw_path, exist_ok=True)
+                    for name in self._raw_files:
+                        os.replace(
+                            os.path.join(tmp, name), os.path.join(self.raw_path, name)
+                        )
+                    return
+        super().download()
+
     def process(self):
-        # Expect two files extracted: reddit_data.npz & reddit_graph.npz
-        data = np.load(os.path.join(self.raw_path, "reddit_data.npz"))
-        feat = data["feature"]  # shape [N, 602]
-        labels = data["label"]  # shape [N]
-        split = data["node_types"]  # 1=train,2=val,3=test
+        data_file, graph_file = self._raw_files
+        with np.load(os.path.join(self.raw_path, data_file)) as data:
+            feat = data["feature"]  # shape [N, 602]
+            labels = data["label"]  # shape [N]
+            split = data["node_types"]  # 1=train,2=val,3=test
 
-        # Load adjacency
-        adj = sp.load_npz(os.path.join(self.raw_path, "reddit_graph.npz"))
+        adj = sp.load_npz(os.path.join(self.raw_path, graph_file))
+        num_nodes = adj.shape[0]
         src, dst = adj.nonzero()
-        if self.self_loop:
-            self_loops = np.arange(adj.shape[0])
-            src = np.concatenate([src, self_loops])
-            dst = np.concatenate([dst, self_loops])
-        edges = list(zip(src, dst))
+        del adj
 
-        # Build graph
+        # Append loops last, preserving the original NumPy label type and order.
         g = eg.Graph()
-        g.add_edges_from(edges)
+        batch_size = 1 << 16
+        dtype = np.result_type(src, int) if self.self_loop else src.dtype
+        for start in range(0, len(src), batch_size):
+            stop = start + batch_size
+            g.add_edges_from(
+                np.array((src[start:stop], dst[start:stop]), dtype=dtype).T
+            )
+        del src, dst
+        if self.self_loop:
+            for start in range(0, num_nodes, batch_size):
+                nodes = np.arange(start, min(start + batch_size, num_nodes))
+                g.add_edges_from(np.column_stack((nodes, nodes)))
 
         # Assign node features, labels, and masks
         for i in range(feat.shape[0]):
@@ -93,8 +120,9 @@ class RedditDataset(EasyGraphBuiltinDataset):
             print(f"  NumClasses: {self._num_classes}")
 
     def __getitem__(self, idx):
-        assert idx == 0, "RedditDataset only contains one graph"
-        return self._g if self.transform is None else self.transform(self._g)
+        if idx != 0:
+            raise IndexError("RedditDataset only contains one graph")
+        return self._g if self._transform is None else self._transform(self._g)
 
     def __len__(self):
         return 1

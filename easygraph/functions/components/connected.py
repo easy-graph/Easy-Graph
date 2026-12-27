@@ -1,4 +1,11 @@
+from operator import index
+
+import easygraph as eg
+
+from .weakly_connected import _plain_bfs as _weak_bfs
+from easygraph.functions._node_checks import warn_missing as _warn_missing
 from easygraph.utils.decorators import *
+from easygraph.utils.gpu_runtime import *
 
 
 __all__ = [
@@ -12,7 +19,7 @@ __all__ = [
 
 @not_implemented_for("multigraph")
 def is_connected(G):
-    """Returns whether the graph is connected or not.
+    """Return whether the graph is connected, ignoring edge direction.
 
     Parameters
     ----------
@@ -20,7 +27,7 @@ def is_connected(G):
 
     Returns
     -------
-    is_biconnected : boolean
+    is_connected : boolean
         `True` if the graph is connected.
 
     Examples
@@ -30,17 +37,20 @@ def is_connected(G):
 
     """
     assert len(G) != 0, "No node in the graph."
+    if getattr(G, "_compact_csr", False):
+        return number_connected_components(G) == 1
     arbitrary_node = next(iter(G))  # Pick an arbitrary node to run BFS
-    return len(G) == sum(1 for node in _plain_bfs(G, arbitrary_node))
+    traverse = _weak_bfs if G.is_directed() else _plain_bfs
+    return len(G) == sum(1 for node in traverse(G, arbitrary_node))
 
 
 @not_implemented_for("multigraph")
 def number_connected_components(G):
-    """Returns the number of connected components.
+    """Count connected components, ignoring edge direction.
 
     Parameters
     ----------
-    G : easygraph.Graph
+    G : easygraph.Graph or easygraph.DiGraph
 
     Returns
     -------
@@ -52,27 +62,49 @@ def number_connected_components(G):
     >>> number_connected_components(G)
 
     """
-    return sum(1 for component in _generator_connected_components(G))
+    if getattr(G, "_compact_csr", False):
+        from easygraph.gpu._csr_metrics import component_count
+
+        return component_count(G._cpu("wcc", {}, True))
+    return sum(1 for component in connected_components(G))
 
 
 @not_implemented_for("multigraph")
-@hybrid("cpp_connected_components_undirected")
 def connected_components(G):
-    """Returns a list of connected components, each of which denotes the edges set of a connected component.
+    """Return connected components, ignoring edge direction.
 
     Parameters
     ----------
-    G : easygraph.Graph
+    G : easygraph.Graph or easygraph.DiGraph
+
     Returns
     -------
-    connected_components : list of list
-        Each element list is the edges set of a connected component.
+    connected_components : iterable of sets
+        One set of nodes per component.
 
     Examples
     --------
     >>> connected_components(G)
 
     """
+    if G.is_directed():
+        # The native directed binding is Tarjan's SCC algorithm.
+        components = eg.weakly_connected_components(G)
+        return list(components) if getattr(G, "cflag", False) else components
+    return _connected_components_undirected(G)
+
+
+@hybrid("cpp_connected_components_undirected")
+def _connected_components_undirected(G):
+    gpu_components = _connected_components_gpu_runtime_dispatch(G)
+    if gpu_components is not None:
+        return gpu_components
+    return _connected_components_python(G)
+
+
+def _connected_components_python(G):
+    """Generate component sets for the CPU path after backend dispatch."""
+
     seen = set()
     for v in G:
         if v not in seen:
@@ -81,48 +113,22 @@ def connected_components(G):
             yield c
 
 
-@not_implemented_for("multigraph")
-@hybrid("cpp_connected_components_directed")
 def connected_components_directed(G):
-    """Returns a list of connected components, each of which denotes the edges set of a connected component.
-
-    Parameters
-    ----------
-    G :  easygraph.DiGraph
-    Returns
-    -------
-    connected_components : list of list
-        Each element list is the edges set of a connected component.
-
-    Examples
-    --------
-    >>> connected_components(G)
-
-    """
-    seen = set()
-    for v in G:
-        if v not in seen:
-            c = set(_plain_bfs(G, v))
-            seen.update(c)
-            yield c
-
-
-def _generator_connected_components(G):
-    seen = set()
-    for v in G:
-        if v not in seen:
-            component = set(_plain_bfs(G, v))
-            yield component
-            seen.update(component)
+    """Return the weakly connected node sets, as in connected_components."""
+    components = connected_components(G)
+    # Keep native lists and bulk CSR label views intact.
+    if getattr(G, "cflag", False) or getattr(G, "_eggpu_bulk_csr", False):
+        return components
+    return iter(components)
 
 
 @not_implemented_for("multigraph")
 def connected_component_of_node(G, node):
-    """Returns the connected component that *node* belongs to.
+    """Return the component containing *node*, ignoring edge direction.
 
     Parameters
     ----------
-    G : easygraph.Graph
+    G : easygraph.Graph or easygraph.DiGraph
 
     node : object
         The target node
@@ -130,7 +136,7 @@ def connected_component_of_node(G, node):
     Returns
     -------
     connected_component_of_node : set
-        The connected component that *node* belongs to.
+        The component containing *node*. Missing nodes warn and return an empty set.
 
     Examples
     --------
@@ -139,6 +145,18 @@ def connected_component_of_node(G, node):
     >>> connected_component_of_node(G, node='Jack')
 
     """
+    if node not in G:
+        _warn_missing(node)
+        return set()
+    compact = getattr(G, "_compact_csr", False)
+    if compact or getattr(G, "_eggpu_bulk_csr", False):
+        node = index(node)
+    if G.is_directed():
+        return set(_weak_bfs(G, node))
+    if compact:
+        from easygraph import bfs
+
+        return set(bfs(G, node))
     return set(_plain_bfs(G, node))
 
 
@@ -158,3 +176,18 @@ def _plain_bfs(G, source):
                 yield v
                 seen.add(v)
                 nextlevel.update(G_adj[v])
+
+
+def _connected_components_gpu_runtime_dispatch(G):
+    if not gpu_runtime_enabled():
+        return None
+
+    try:
+        from easygraph.utils import gpu_eggpu_backend as eggpu_backend
+
+        if eggpu_backend.eggpu_backend_enabled():
+            return eggpu_backend.connected_components(G, directed=False)
+    except Exception:
+        if gpu_strict_errors() or getattr(G, "_eggpu_bulk_csr", False):
+            raise
+    return None

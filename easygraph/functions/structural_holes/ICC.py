@@ -1,302 +1,149 @@
-import easygraph as eg
+"""Unweighted structural-hole scores from Rezvani et al. (CIKM 2015).
 
-from easygraph.utils import *
+The algorithms rank a fixed graph. They ignore edge attributes and loops.
+For disconnected inputs, an unreachable vertex costs n**3 in a full
+distance sum. A bounded sum includes only vertices within the hop limit.
+Reference: https://doi.org/10.1145/2806416.2806431 (Algorithms 1–3).
+"""
 
+import operator
+from heapq import nlargest, nsmallest
+
+from easygraph.functions._node_checks import warn_missing
+from easygraph.functions.structural_holes.AP_Greedy import (
+    _distances,
+    _indexed_rows,
+    _reachable_after_deletion,
+)
+from easygraph.utils.decorators import not_implemented_for
 
 __all__ = ["ICC", "BICC", "AP_BICC"]
 
 
+def _sum_from(G, source, cutoff=None):
+    """Traverse one candidate without building all pairs of distances."""
+    seen = {source}
+    layer = [source]
+    distance = total = 0
+    while layer and (cutoff is None or distance < cutoff):
+        following = []
+        for u in layer:
+            for v in G.neighbors(u):
+                if v not in seen:
+                    seen.add(v)
+                    following.append(v)
+        distance += 1
+        total += distance * len(following)
+        layer = following
+    if cutoff is None:
+        total += (len(G) - len(seen)) * len(G) ** 3
+    return total
+
+
 def inverse_closeness_centrality(G, v):
-    if len(G) <= 1:
-        return 0
-    c_v = sum(eg.Dijkstra(G, v).values()) / (len(G) - 1)
-    return c_v
+    if v not in G:
+        warn_missing(v, "Source node")
+        return float("nan")
+    return _sum_from(G, v) / max(1, len(G) - 1)
 
 
 def bounded_inverse_closeness_centrality(G, v, l):
-    if len(G) <= 1:
-        return 0
-    queue = []
-    queue.append(v)
-    seen = set()
-    seen.add(v)
-    shortest_path = eg.Floyd(G)
-    result = 0
-    while len(queue) > 0:
-        vertex = queue.pop(0)
-        if shortest_path[v][vertex] == l + 1:
-            break
-        nodes = G.neighbors(node=vertex)
-        for w in nodes:
-            if w not in seen:
-                queue.append(w)
-                seen.add(w)
-                result += shortest_path[v][w]
-    return result / (len(G) - 1)
-
-
-def Modified_DFS(G, u, V, time, n):
-    V[u]["color"] = "black"
-    time += 1
-    n -= 1
-    V[u]["discovered"] = time
-    V[u]["lowest"] = time
-    cc0 = n
-    V[u]["descendant"] = 0
-    root = u
-    for edge in G.edges:
-        u, v = edge[:2]
-        if V[u]["color"] == "white":
-            V[u]["color"] = "grey"
-            V[v]["parent"] = u
-            V[u]["child"] += 1
-            V, time, n = Modified_DFS(G, v, V, time, n)
-            V[u]["descendant"] = V[u]["descendant"] + V[v]["descendant"]
-            V[u]["lowest"] = min(V[u]["lowest"], V[v]["lowest"])
-            if V[v]["lowest"] >= V[u]["discovered"] or root == u and V[u]["child"] > 1:
-                V[u]["c"] += V[v]["descendant"] * (n - V[v]["descendant"] - 1)
-                cc0 -= V[v]["descendant"]
-        elif v != V[u]["parent"]:
-            V[u]["lowest"] = min(V[u]["lowest"], V[v]["discovered"])
-    V[u]["c"] += cc0 * (n - cc0 - 1)
-    return V, time, n
+    if v not in G:
+        warn_missing(v, "Source node")
+        return float("nan")
+    return _sum_from(G, v, operator.index(l)) / max(1, len(G) - 1)
 
 
 def approximate_inverse_closeness_centrality(G):
-    V = {}
-    for i in G.nodes:
-        V[i] = {}
-        V[i]["child"] = 0
-        V[i]["color"] = "white"
-        V[i]["c"] = 0
-        V[i]["parent"] = None
-        V[i]["discovered"] = 0
-        V[i]["lowest"] = 0
-        V[i]["descendant"] = 0
-    time = 0
-    n = len(G)
-    for u in G.nodes:
-        if V[u]["color"] == "white":
-            V, time, n = Modified_DFS(G, u, V, time, n)
-    return V
+    """Number of ordered pairs separated by each deletion, before scaling."""
+    nodes = list(G)
+    scores = _reachable_after_deletion(_indexed_rows(G, nodes), count_lost=True)
+    return {v: {"c": score} for v, score in zip(nodes, scores)}
+
+
+def _select(G, k, K=None, limit=None, *, cuts=False):
+    k = min(operator.index(k), len(G))
+    if k < 0:
+        raise ValueError("k must be nonnegative")
+    if limit is not None:
+        K = operator.index(K)
+        if K < k:
+            raise ValueError("K must cover the requested number of nodes")
+        if limit < 1:
+            raise ValueError("l must be a positive hop count")
+    if not k:
+        return []
+    nodes = list(G)
+    rows = _indexed_rows(G, nodes)
+    pool = range(len(nodes))
+    chosen = []
+    if cuts:
+        # A constant n**3 factor in the paper cancels in the ranking.
+        lost = _reachable_after_deletion(rows, count_lost=True)
+        chosen = nlargest(k, (i for i in pool if lost[i]), key=lost.__getitem__)
+        if len(chosen) == k:
+            return [nodes[i] for i in chosen]
+        pool = [i for i in pool if not lost[i]]
+
+    need = k - len(chosen)
+    if K is not None and K < len(pool):
+        if limit == 1:
+            bounded = list(map(len, rows))
+        else:
+            _, bounded = _distances(rows, per_node=True, cutoff=limit)
+        pool = nlargest(K, pool, key=bounded.__getitem__)
+
+    # Keep only integer sums. The common divisor n - 1 cannot affect ranks.
+    # Restrict exact work to the short list when the filter removed vertices.
+    if len(pool) < len(nodes):
+
+        def rank(i):
+            return _sum_from(G, nodes[i]), i
+    else:
+        count, distances = _distances(rows, per_node=True)
+        penalty = len(nodes) ** 3
+
+        def rank(i):
+            return distances[i] - count[i] * penalty, i
+
+    chosen.extend(nsmallest(need, pool, key=rank))
+    return [nodes[i] for i in chosen]
 
 
 @not_implemented_for("multigraph")
+@not_implemented_for("directed")
 def ICC(G, k):
-    """an efficient algorithm for structural hole spanners detection.
+    """Return up to k vertices with the smallest average hop distance.
 
-    Returns top k nodes as structural hole spanners,
-    Algorithm 1 of [1]_
-
-    Parameters
-    ----------
-    G : easygraph.Graph
-        An unweighted and undirected graph.
-
-    k : int
-        top - k structural hole spanners
-
-    Returns
-    -------
-    V : list
-        The list of top-k structural hole spanners.
-
-    Examples
-    --------
-    Returns the top k nodes as structural hole spanners, using **ICC**.
-
-    >>> ICC(G,k=3)
-
-    References
-    ----------
-    .. [1] https://dl.acm.org/doi/10.1145/2806416.2806431
-
+    G is a simple undirected graph. Ties follow iteration order. Missing
+    paths cost len(G)**3, so an isolate cannot outrank a connected node.
+    See Rezvani et al., https://doi.org/10.1145/2806416.2806431, Algorithm 1.
     """
-    Q = []
-    V = []
-    for v in G.nodes:
-        i_c = inverse_closeness_centrality(G, v)
-        if len(Q) < k:
-            Q.append([v, i_c])
-            continue
-        MAX = 0
-        t = v
-        for i in Q:
-            if MAX < i[1]:
-                MAX = i[1]
-                t = i[0]
-        if i_c < MAX:
-            Q.remove([t, MAX])
-            Q.append([v, i_c])
-    for i in Q:
-        V.append(i[0])
-    return V
+    return _select(G, k)
 
 
 @not_implemented_for("multigraph")
+@not_implemented_for("directed")
 def BICC(G, k, K, l):
-    """an efficient algorithm for structural hole spanners detection.
+    """Filter by the largest distance sums within l hops, then run ICC.
 
-    Returns top k nodes as structural hole spanners,
-    Algorithm 2 of [1]_
-
-    Parameters
-    ----------
-    G : easygraph.Graph
-        An unweighted and undirected graph.
-
-    k : int
-        top - k structural hole spanners
-
-    K : int
-        the number of candidates K for the top-k hole spanners
-
-    l : int
-        level-l neighbors of nodes
-
-    Returns
-    -------
-    V : list
-        The list of top-k structural hole spanners.
-
-    Examples
-    --------
-    Returns the top k nodes as structural hole spanners, using **BICC**.
-
-    >>> BICC(G,k=3,K=5,l=4)
-
-    References
-    ----------
-    .. [1] https://dl.acm.org/doi/10.1145/2806416.2806431
-
+    G is a simple undirected graph. K is the candidate count and must
+    cover the requested k vertices. Both rankings break ties in graph
+    order. For example, BICC(G, k=3, K=10, l=2) inspects two-hop
+    neighborhoods and ranks up to ten candidates by full hop distance.
+    See Rezvani et al., https://doi.org/10.1145/2806416.2806431, Algorithm 2.
     """
-    H = []
-    V = []
-    for v in G.nodes:
-        b_i_c = bounded_inverse_closeness_centrality(G, v, l)
-        if len(H) < K:
-            H.append([v, b_i_c])
-            continue
-        MIN = 10000000
-        t = v
-        for i in H:
-            if MIN > i[1]:
-                MIN = i[1]
-                t = i[0]
-        if b_i_c > MIN:
-            H.remove([t, MIN])
-            H.append([v, b_i_c])
-    for i in H:
-        v = i[0]
-        i_c = inverse_closeness_centrality(G, v)
-        if len(V) < k:
-            V.append([v, i_c])
-            continue
-        MAX = 0
-        t = v
-        for i in V:
-            if MAX < i[1]:
-                MAX = i[1]
-                t = i[0]
-        if i_c < MAX:
-            V.remove([t, MAX])
-            V.append([v, i_c])
-    VS = []
-    for i in V:
-        VS.append(i[0])
-    return VS
+    return _select(G, k, K, operator.index(l))
 
 
 @not_implemented_for("multigraph")
+@not_implemented_for("directed")
 def AP_BICC(G, k, K, l):
-    """an efficient algorithm for structural hole spanners detection.
+    """Prioritize articulation points and use BICC to fill up to k slots.
 
-    Returns top k nodes as structural hole spanners,
-    Algorithm 3 of [1]_
-
-    Parameters
-    ----------
-    G : easygraph.Graph
-        An unweighted and undirected graph.
-
-    k : int
-        top - k structural hole spanners
-
-    K : int
-        the number of candidates K for the top-k hole spanners
-
-    l : int
-        level-l neighbors of nodes
-
-    Returns
-    -------
-    V : list
-        The list of top-k structural hole spanners.
-
-    Examples
-    --------
-    Returns the top k nodes as structural hole spanners, using **AP_BICC**.
-
-    >>> AP_BICC(G,k=3,K=5,l=4)
-
-    References
-    ----------
-    .. [1] https://dl.acm.org/doi/10.1145/2806416.2806431
-
+    Rank cuts by the number of ordered pairs their removal disconnects.
+    When fewer than k cuts exist, consider K non-cuts using their l-hop
+    sums on the original graph. The BICC input and tie rules apply.
+    See Rezvani et al., https://doi.org/10.1145/2806416.2806431, Algorithm 3.
     """
-    V = []
-    T = []
-    A = {}
-    A = approximate_inverse_closeness_centrality(G)
-    for v in A:
-        if len(T) < k:
-            T.append([v, A[v]["c"]])
-            continue
-        MIN = 10000000
-        t = v
-        for i in T:
-            if MIN > i[1]:
-                MIN = i[1]
-                t = i[0]
-        if A[v]["c"] > MIN:
-            T.remove([t, MIN])
-            T.append([v, A[v]["c"]])
-    if len(T) < k:
-        U = {}
-        for i in G.nodes:
-            if i not in A:
-                U.append(i)
-        kk = k - len(T)
-        Q = []
-        for v in U:
-            b_i_c = bounded_inverse_closeness_centrality(G, v, l)
-            if len(Q) < K:
-                Q.append([v, b_i_c])
-            else:
-                MIN = 10000000
-                t = v
-                for i in Q:
-                    if MIN > i[1]:
-                        MIN = i[1]
-                        t = i[0]
-                if b_i_c > MIN:
-                    Q.remove([t, MIN])
-                    Q.append([v, b_i_c])
-    while len(T) != k:
-        MAX = 0
-        t = None
-        for i in Q:
-            if MAX < i[1]:
-                MAX = i[1]
-                t = i[0]
-        T.append([t, A[t]["c"]])
-    for i in T:
-        V.append(i[0])
-    return V
-
-
-if __name__ == "__main__":
-    G = eg.datasets.get_graph_karateclub()
-    print(ICC(G, 3))
-    print(BICC(G, 3, 5, 3))
-    print(AP_BICC(G, 3, 5, 3))
+    return _select(G, k, K, operator.index(l), cuts=True)

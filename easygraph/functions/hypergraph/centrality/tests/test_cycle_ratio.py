@@ -40,6 +40,18 @@ class TestCycleRatioCentrality(unittest.TestCase):
         paths = list(eg.my_all_shortest_paths(G, 1, 4))
         self.assertIn([1, 2, 3, 4], paths)
 
+    def test_missing_path_endpoints(self):
+        G = eg.Graph()
+        G.add_edges_from([(0, 1), (0, 2), (1, 3), (2, 3)])
+        for source, target, role in [(9, 9, "Source"), (0, "3", "Target")]:
+            with self.assertWarnsRegex(UserWarning, role + " node") as caught:
+                self.assertEqual(list(eg.my_all_shortest_paths(G, source, target)), [])
+            self.assertEqual(len(caught.warnings), 1)
+        self.assertCountEqual(
+            eg.my_all_shortest_paths(G, 0, 3), [[0, 1, 3], [0, 2, 3]]
+        )
+        self.assertEqual(list(eg.my_all_shortest_paths(G, 0, 0)), [[0]])
+
     def test_my_all_shortest_paths_invalid(self):
         G = eg.Graph()
         G.add_edges([(1, 2), (3, 4)])

@@ -3,6 +3,7 @@ import tempfile
 import unittest
 
 from pathlib import Path
+from unittest.mock import patch
 
 import easygraph as eg
 
@@ -24,7 +25,13 @@ MOCK_HIF_DATA = {
 
 class HIFTest(unittest.TestCase):
     def setUp(self):
+        from easygraph._optional import HAS_TORCH
+
+        if not HAS_TORCH:
+            self.skipTest("HIF hypergraph construction requires PyTorch")
+
         self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
         self.temp_dir_path = Path(self.temp_dir.name)
 
         self.input_file = self.temp_dir_path / "input_mock.hif.json"
@@ -33,8 +40,15 @@ class HIFTest(unittest.TestCase):
         with open(self.input_file, "w", encoding="utf-8") as f:
             json.dump(MOCK_HIF_DATA, f)
 
-    def tearDown(self):
-        self.temp_dir.cleanup()
+    def export(self, hg):
+        # Restore the cached validator after using the offline schema.
+        schema = {"type": "object", "required": ["nodes", "edges", "incidences"]}
+        with patch("easygraph.utils.HIF._hif_validator", None), patch(
+            "requests.get"
+        ) as get:
+            get.return_value.status_code = 200
+            get.return_value.text = json.dumps(schema)
+            eg.hypergraph_to_hif(hg, filename=self.output_file)
 
     def test_hif_roundtrip_preservation(self):
         """
@@ -69,7 +83,7 @@ class HIFTest(unittest.TestCase):
         )
         self.assertTrue(hasattr(hg, "metadata"), "Failed to attach metadata")
 
-        eg.hypergraph_to_hif(hg, filename=self.output_file)
+        self.export(hg)
 
         with open(self.output_file, "r", encoding="utf-8") as f:
             res = json.load(f)
@@ -81,11 +95,8 @@ class HIFTest(unittest.TestCase):
                 "Original HIF node IDs should survive roundtrip export",
             )
 
-            first_incidence = res["incidences"][0]
-            self.assertIn(
-                "direction", first_incidence, "'direction' field lost in roundtrip"
-            )
-            self.assertIn(first_incidence["direction"], ["tail", "head"])
+            self.assertEqual(res["network-type"], "directed")
+            self.assertEqual(res["incidences"], MOCK_HIF_DATA["incidences"])
 
             self.assertNotIn(
                 "default_attrs",
@@ -101,7 +112,7 @@ class HIFTest(unittest.TestCase):
         )
         hg.metadata = {"created_by": "manual_test"}
 
-        eg.hypergraph_to_hif(hg, filename=self.output_file)
+        self.export(hg)
 
         with open(self.output_file, "r", encoding="utf-8") as f:
             data = json.load(f)

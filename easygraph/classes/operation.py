@@ -2,7 +2,9 @@ from itertools import chain
 
 import easygraph as eg
 
-from easygraph.utils import *
+from easygraph.utils import _utility_export as __getattr__
+from easygraph.utils import hybrid
+from easygraph.utils import pairwise
 
 
 __all__ = [
@@ -14,6 +16,18 @@ __all__ = [
     "number_of_selfloops",
     "density",
 ]
+
+
+def _set_edge_data(G, data, name, value, clear_cache):
+    if clear_cache is not None:
+        generation = getattr(G, "_mutation_generation", 0)
+    if name is None:
+        data.update(value)
+    else:
+        data[name] = value
+    # Keep the precise notification from tracked mappings, if one was sent.
+    if clear_cache is not None and getattr(G, "_mutation_generation", 0) == generation:
+        clear_cache()
 
 
 def set_edge_attributes(G, values, name=None):
@@ -89,40 +103,41 @@ def set_edge_attributes(G, values, name=None):
         False
 
     """
-    if name is not None:
-        # `values` does not contain attribute names
+    clear_cache = getattr(G, "_clear_cache", None)
+    if name is not None and not hasattr(values, "items"):
+        # Both (u, v, data) and (u, v, key, data) end in the live mapping.
+        for edge in G.edges:
+            _set_edge_data(G, edge[-1], name, values, clear_cache)
+        return
+
+    multigraph = G.is_multigraph()
+    get_data = getattr(G, "get_edge_data", None)
+    # Avoid __missing__ in Python rows. Native and custom single-edge
+    # lookups can avoid materializing an entire adjacency snapshot.
+    adj = None
+    if isinstance(G, eg.Graph) and (
+        multigraph or type(G).get_edge_data is eg.Graph.get_edge_data
+    ):
+        adj = G.adj
+    for edge, value in values.items():
         try:
-            # if `values` is a dict using `.items()` => {edge: value}
-            if G.is_multigraph():
-                for (u, v, key), value in values.items():
-                    try:
-                        G[u][v][key][name] = value
-                    except KeyError:
-                        pass
+            if multigraph:
+                u, v, key = edge
             else:
-                for (u, v), value in values.items():
-                    try:
-                        G[u][v][name] = value
-                    except KeyError:
-                        pass
-        except AttributeError:
-            # treat `values` as a constant
-            for u, v, data in G.edges:
-                data[name] = values
-    else:
-        # `values` consists of doct-of-dict {edge: {attr: value}} shape
-        if G.is_multigraph():
-            for (u, v, key), d in values.items():
-                try:
-                    G[u][v][key].update(d)
-                except KeyError:
-                    pass
-        else:
-            for (u, v), d in values.items():
-                try:
-                    G[u][v].update(d)
-                except KeyError:
-                    pass
+                u, v = edge
+            if adj is not None:
+                row = adj.get(u)
+                data = row.get(v) if row is not None else None
+            elif multigraph:
+                data = G[u].get(v)
+            else:
+                data = get_data(u, v) if get_data is not None else G[u][v]
+            if multigraph and data is not None:
+                data = data.get(key)
+        except KeyError:
+            continue
+        if data is not None:
+            _set_edge_data(G, data, name, value, clear_cache)
 
 
 def add_path(G_to_add_to, nodes_for_path, **attr):
@@ -238,30 +253,33 @@ def set_node_attributes(G, values, name=None):
         False
 
     """
-    # Set node attributes based on type of `values`
-    if name is not None:  # `values` must not be a dict of dict
-        try:  # `values` is a dict
-            for n, v in values.items():
-                try:
-                    G.nodes[n][name] = values[n]
-                except KeyError:
-                    pass
-        except AttributeError:  # `values` is a constant
-            for n in G:
-                G.nodes[n][name] = values
-    else:  # `values` must be dict of dict
-        for n, d in values.items():
-            try:
-                G.nodes[n].update(d)
-            except KeyError:
-                pass
+    # Native writes invalidate G.nodes, but its attribute proxies stay live.
+    nodes = G.nodes
+    if name is not None and not hasattr(values, "items"):
+        for n in G:
+            nodes[n][name] = values
+        return
+
+    for n, value in values.items():
+        if n not in nodes:
+            continue
+        if name is None:
+            nodes[n].update(value)
+        else:
+            nodes[n][name] = value
 
 
 def topological_generations(G):
     if not G.is_directed():
         raise AssertionError("Topological sort not defined on undirected graphs.")
-    indegree_map = {v: d for v, d in G.in_degree().items() if d > 0}
-    zero_indegree = [v for v, d in G.in_degree().items() if d == 0]
+    multigraph = G.is_multigraph()
+    indegree_map = {}
+    zero_indegree = []
+    for node, degree in G.in_degree(weight=None).items():
+        if degree:
+            indegree_map[node] = degree
+        else:
+            zero_indegree.append(node)
     while zero_indegree:
         this_generation = zero_indegree
         zero_indegree = []
@@ -270,7 +288,7 @@ def topological_generations(G):
                 raise RuntimeError("Graph changed during iteration")
             for child in G.neighbors(node):
                 try:
-                    indegree_map[child] -= 1
+                    indegree_map[child] -= len(G[node][child]) if multigraph else 1
                 except KeyError as err:
                     raise RuntimeError("Graph changed during iteration") from err
                 if indegree_map[child] == 0:

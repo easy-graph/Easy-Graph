@@ -1,7 +1,7 @@
 EasyGraph
 =========
 
-**A high-performance Python library for graph and hypergraph analysis.**
+**A Python library for graph and hypergraph analysis.**
 
 [![GitHub Stars][stars-image]][stars-url]
 [![PyPI Version][pypi-image]][pypi-url]
@@ -9,17 +9,9 @@ EasyGraph
 [![License][license-image]][license-url]
 [![Downloads][downloads-image]][downloads-url]
 
-⭐ **If you find EasyGraph useful, please consider giving us a star!**
-
 Copyright © 2020–2026 by [DataNET Group, Fudan University](https://fudan-datanet.mysxl.cn/)
 
----
-
-- **Documentation:** https://easy-graph.github.io/
-- **Source Code:** https://github.com/easy-graph/Easy-Graph
-- **Issue Tracker:** https://github.com/easy-graph/Easy-Graph/issues
-- **PyPI Homepage:** https://pypi.org/project/Python-EasyGraph/
-- **YouTube Channel:** https://www.youtube.com/@python-easygraph
+[Documentation](https://easy-graph.github.io/) · [Source](https://github.com/easy-graph/Easy-Graph) · [Issues](https://github.com/easy-graph/Easy-Graph/issues) · [PyPI][pypi-url] · [YouTube](https://www.youtube.com/@python-easygraph) · [中文快速上手](https://github.com/easy-graph/Easy-Graph/blob/HEAD/docs/gpu/zh-CN.md)
 
 [stars-image]: https://img.shields.io/github/stars/easy-graph/Easy-Graph?style=flat-square&logo=github&label=Stars&color=f5c518
 [stars-url]: https://github.com/easy-graph/Easy-Graph/stargazers
@@ -28,35 +20,208 @@ Copyright © 2020–2026 by [DataNET Group, Fudan University](https://fudan-data
 [python-image]: https://img.shields.io/pypi/pyversions/Python-EasyGraph?style=flat-square&label=Python
 [python-url]: https://pypi.org/project/Python-EasyGraph/
 [license-image]: https://img.shields.io/pypi/l/Python-EasyGraph?style=flat-square&label=License
-[license-url]: https://github.com/easy-graph/Easy-Graph/blob/pybind11/LICENSE
+[license-url]: https://github.com/easy-graph/Easy-Graph/blob/HEAD/LICENSE
 [downloads-image]: https://img.shields.io/badge/dynamic/xml?url=https%3A%2F%2Fapi.pepy.tech%2Fpersonalized-badge%2Fpython-easygraph%3Fperiod%3Dtotal%26units%3Dnone&query=round%28number%28translate%28%28%2F%2F%2A%5Blocal-name%28%29%3D%27text%27%5D%29%5Blast%28%29%5D%2C%20%27%2C%20%27%2C%20%27%27%29%29%20div%2010000%29%20div%20100&suffix=M&label=Downloads&style=flat-square&color=yellowgreen
 [downloads-url]: https://pepy.tech/projects/python-easygraph
 
+# Install
+
+Use standard CPython 3.8–3.15 on Linux, macOS or Windows. The standard
+PyPI wheel includes the CPU extension. No CUDA setup is required.
+
+```bash
+python -m pip install --upgrade Python-EasyGraph
+```
+
+# Simple Example
+
+The direct edge from `a` to `c` takes one hop and costs 8. Going through
+`b` takes two hops and costs just 3. Breadth-first search (BFS) counts
+hops. Dijkstra adds the weights.
+
+```python
+import easygraph as eg
+
+G = eg.Graph()
+G.add_weighted_edges_from([("a", "b", 2), ("b", "c", 1), ("a", "c", 8)])
+costs = eg.single_source_dijkstra(G, "a")
+assert eg.bfs(G, "a")["c"] == 1
+assert costs == {"a": 0, "b": 2, "c": 3}
+print(costs)
+```
+
+## GPU graph processing
+
+### Run several algorithms with one call
+
+Start with `eg.gpu.info()` to list visible devices. W1 runs two rounds of
+PageRank, weakly connected components, BFS and weighted shortest paths.
+It runs on CPU with the standard installation and can use compatible
+GPUs with CuPy.
+
+```python
+import easygraph as eg
+
+print(eg.gpu.info())
+G = eg.Graph()
+G.add_weighted_edges_from([("a", "b", 2), ("b", "c", 1), ("a", "c", 8)])
+result = G.run("w1", source="a")
+assert len(result.steps) == 8
+assert result.last("bfs")["c"] == 1
+assert result.last("sssp")["a"]["c"] == 3
+for step in result.steps:
+    print(step.cycle + 1, step.operation, step.backend, step.devices)
+print("Reused input bytes", result.cache["reused_bytes"])
+```
+
+Read each step to see where it ran. Here `default` with `()` means CPU.
+`cooperative` with `(0,)` means CUDA device 0. Steps can reuse graph inputs
+and compute fresh results. The [examples][examples] check both rounds.
+
+`eg.gpu.run(G, "w1", source="a")` makes the same request. Add `dry_run=True`
+to preview placement. For files, start with `eg.gpu.from_edgelist` or
+`eg.gpu.from_npz`.
+
+**Missing source?** Check the label and its type. For example, `"1"` and
+`1` are different nodes. On an `eg.Graph`, `eg.bfs(G, "missing")` and
+`eg.single_source_dijkstra(G, "missing")` warn and return `{}` if the node
+is absent. `G.run("w1", source="missing")` raises `ValueError` before any step runs.
+
+### Use a specific GPU
+
+With Python 3.10+ and a compatible NVIDIA driver, choose the CuPy extra
+for your [CUDA installation](https://docs.cupy.dev/en/stable/install.html).
+For CUDA 12, use the standard wheel with `cuda12` as shown below. For CUDA 13,
+replace `cuda12` with `cuda13`.
+
+```bash
+python -m pip install --upgrade "Python-EasyGraph[cuda12]"
+```
+
+Use `with eg.gpu.use():` for automatic selection, including CPU fallback.
+The example below requests visible CUDA device 0 and checks that it ran
+both calls. Lowering the direct edge cost to 1 changes the cheapest route.
+
+```python
+import easygraph as eg
+
+G = eg.Graph()
+G.add_weighted_edges_from([("a", "b", 2), ("b", "c", 1), ("a", "c", 8)])
+with eg.gpu.use(devices=[0]):
+    for weight, expected in [(8, 3), (1, 1)]:
+        G["a"]["c"]["weight"] = weight
+        costs = eg.single_source_dijkstra(G, "a")
+        run = eg.gpu.last_execution()
+        assert run["backend"] == "cooperative" and run["devices"] == (0,)
+        assert costs["c"] == expected
+        print(costs, run["devices"])
+    print("Reused input bytes", eg.gpu.cache_info()["reused_bytes"])
+```
+
+Read `eg.gpu.last_execution()` immediately after a successful computation.
+A missing source can leave the previous call's details in place. For W1,
+pass `devices=[0, 1]` to request two visible GPUs or `count=2` to let
+EasyGraph choose the pair. Check each step's devices. The [GPU guide][gpu]
+covers placement, memory planning and larger inputs.
+
+For the [snapshot example][continuous], `eg.gpu.Session.native` requires
+a **[separate Linux CUDA build][native]**. Installing a CuPy extra alone
+does not build the native runtime. To build for specific GPU architectures
+from a verified 1.7.0 source archive, follow the
+[Linux CUDA wheel instructions](https://github.com/easy-graph/Easy-Graph/blob/HEAD/scripts/PYTHON_RELEASE.md#private-linux-cuda-wheel).
+See [graph snapshots and per-device
+budgets][state] for details.
+
+## Build From Source
+
+If there is no [wheel for your platform](https://pypi.org/simple/python-easygraph/),
+use Git, CMake 3.23+ and a C++11 compiler. On all three platforms, replace
+`RELEASE_TAG` with the exact [release tag](https://github.com/easy-graph/Easy-Graph/tags)
+you want. The recursive clone includes the required pybind11 submodule.
+The last command checks the extension by creating an empty graph and prints `0`.
+
+```bash
+git clone --branch RELEASE_TAG --recurse-submodules https://github.com/easy-graph/Easy-Graph.git
+cd Easy-Graph
+python -m pip install .
+python -c "import cpp_easygraph as cpp; print(cpp.Graph().number_of_nodes())"
+```
+
+In an existing checkout at the desired version, run
+`git submodule update --init --recursive` before installing.
+
+For [native sessions][native] on Linux, use a CUDA toolkit with cuSPARSE
+and a C++17-capable CUDA compiler. For CUDA 12, replace the install command
+above with this one in a fresh Python 3.10+ environment.
+
+```bash
+EASYGRAPH_ENABLE_GPU=TRUE python -m pip install -v ".[cuda12]"
+```
+
+For developers checking the optional CMake GPU switch in a Windows source
+build with CUDA, use a fresh `cmd.exe` in the checkout. The standard Windows
+install above needs no build flag. Use the CPU build on macOS.
+
+```bat
+rem Enable the GPU build switch for this installation
+set "EASYGRAPH_ENABLE_GPU=TRUE"
+python -m pip install -v .
+set "EASYGRAPH_ENABLE_GPU="
+```
+
+With the switch enabled, look for `easygraph gpu module is enabled` in the
+CMake output. The [snapshot example][continuous] targets Linux.
+
+## Other installation options
+
+The conda package is no longer maintained. Remove an older conda installation
+with `conda` before installing with pip.
+
+EasyGraph installs PyTorch automatically when its [release policy](https://github.com/easy-graph/Easy-Graph/blob/HEAD/scripts/PYTHON_RELEASE.md)
+lists a compatible stable wheel. Otherwise, core algorithms and the C++ backend
+remain available. For graph learning, use the [PyTorch installer](https://pytorch.org/get-started/locally/)
+and restart Python. Additional packages may require
+`python -m pip install "Python-EasyGraph[torch]"`.
+
+[gpu]: https://github.com/easy-graph/Easy-Graph/blob/HEAD/docs/gpu/README.md
+[native]: https://github.com/easy-graph/Easy-Graph/blob/HEAD/docs/gpu/README.md#native-sessions
+[state]: https://github.com/easy-graph/Easy-Graph/blob/HEAD/docs/gpu/state.md
+[examples]: https://github.com/easy-graph/Easy-Graph/tree/HEAD/examples
+[continuous]: https://github.com/easy-graph/Easy-Graph/blob/HEAD/examples/README.md#revisit-a-native-snapshot
+
 # Introduction
-The framework of EasyGraph is composed of four components: **EasyGraph (Core)**, **EasyHypergraph**, **EGGPU**, and **EasyGNN**. 
-![Framework of EasyGraph.](EG_framework.png)
 
-**EasyGraph** is an open-source network analysis library primarily written in Python. It supports both undirected and directed networks and accommodates various network data formats. EasyGraph includes a comprehensive suite of network analysis algorithms such as community detection, structural hole spanner detection, network embedding, and motif detection. Additionally, it optimizes performance by implementing key components in C++ and utilizing multiprocessing.
+EasyGraph is an open-source project for directed and undirected networks,
+hypergraphs and graph learning. It includes **EasyGraph (Core)**,
+**[EasyHypergraph](https://easy-graph.github.io/docs/hypergraph.html)**,
+**[EGGPU][gpu]** and **EasyGNN**.
 
-<!-- # New Features in Version 1.3
-- **Support for more hypergraph metrics and algorithms.** Such as [hypercoreness](https://www.nature.com/articles/s41467-023-41887-2), [vector-centrality](https://www.sciencedirect.com/science/article/pii/S0960077922006075), [s-centrality](https://epjds.epj.org/articles/epjdata/abs/2020/01/13688_2020_Article_231/13688_2020_Article_231.html), and so on.
-- **Support for more hypergraph datasets.** Static hypergraph datasets and dynamic datasets can be both loaded by calling the corresponding dataset name.
-- **Support for more flexible dynamic hypergraph visualization.** Users can define dynamic hypergraphs and visualize the structure of the hypergraph at each timestamp.
-- **Support for more efficient hypergraph computation and hypergraph learning.** Adoption of suitable storage structure and caching strategy for different metrics/hypergraph neural networks.
--->
-👉 For more details, please refer to our [documentation](https://easy-graph.github.io/) page.
+![Framework of EasyGraph](https://raw.githubusercontent.com/easy-graph/Easy-Graph/HEAD/EG_framework.png)
 
+## PageRank and structural holes
 
----
-**EasyHypergraph** is a comprehensive, computation-effective, and storage-saving hypergraph computation tool designed not only for in-depth hypergraph analysis but also for the growing field of hypergraph learning. 
-It bridges the gap between EasyGraph and higher-order relationships. EasyHypergraph is developed as an integrated module within the EasyGraph framework, maintaining full compatibility with its core architecture.
+PageRank ranks node 3 first in this graph. The [HIS](https://keg.cs.tsinghua.edu.cn/jietang/publications/WWW13-Lou&Tang-Structural-Hole-Information-Diffusion.pdf)
+algorithm measures how nodes bridge the two communities. Nodes 4 and 5
+tie for the highest [structural hole](https://en.wikipedia.org/wiki/Structural_holes) score.
 
-👉 For more details, please refer to its [documentation](https://easy-graph.github.io/docs/hypergraph.html) page.
+```python
+import easygraph as eg
 
----
-**EGGPU** is a high-performance GPU-accelerated network analysis library that supports essential functions such as betweenness centrality, k-core centrality, and single-source shortest path,as well as structural hole metrics like constraint. Built on top of the EasyGraph library, EGGPU features an efficient system architecture and native CUDA implementation, while providing a user-friendly Python API and significant speedups for large-scale network analysis.
+G = eg.Graph()
+G.add_edges([(1, 2), (2, 3), (1, 3), (3, 4), (4, 5), (3, 5), (5, 6)])
+with eg.gpu.use():
+    ranks = eg.pagerank(G)
+    run = eg.gpu.last_execution()
+    assert run["backend"] == ("cooperative" if run["devices"] else "default")
+    assert max(ranks, key=ranks.get) == 3
+    print(ranks, run["backend"], run["devices"])
 
-👉 For more details, please refer to its [documentation](https://easy-graph.github.io/docs/eggpu.html) page.
+communities = [frozenset([1, 2, 3]), frozenset([4, 5, 6])]
+_, _, scores = eg.get_structural_holes_HIS(G, C=communities)
+best = max(row[0] for row in scores.values())
+assert {node for node, row in scores.items() if row[0] == best} == {4, 5}
+print(scores)
+```
 
 # 📢 EasyGraph News
 
@@ -93,99 +258,17 @@ It bridges the gap between EasyGraph and higher-order relationships. EasyHypergr
 
 # Stargazers
 
+⭐ **If you find EasyGraph useful, please consider giving us a star!**
+
 [![Stars][star-image]][star-url]
 
 [star-image]:https://reporoster.com/stars/easy-graph/Easy-Graph
 [star-url]: https://github.com/easy-graph/Easy-Graph/stargazers
 
-# Install
-
-## Supported Versions
-
-``3.8 <= Python < 3.16`` is required.
-
-## Installation With pip
-```
-    $ pip install --upgrade Python-EasyGraph
-```
-The conda package is no longer updated or maintained.
-
-If you've previously installed EasyGraph with conda, please uninstall it with ``conda`` and reinstall with ``pip``.
-
-## Build From Source
-If prebuilt EasyGraph wheels are not supported for your platform (OS / CPU arch, check [here](https://pypi.org/simple/python-easygraph/)), or you want to have GPU-based functions enabled, you can build it locally.
-
-### Prerequisites
-- CMake >= 3.23
-- A compiler that fully supports C++11
-- CUDA Toolkit 11.8 or later would be preferred (If need GPUs enabled)
-
-### Installation
-#### On Linux
-```
-    git clone --recursive https://github.com/easy-graph/Easy-Graph
-    export EASYGRAPH_ENABLE_GPU="TRUE"  # for users who want to enable GPUs
-    pip install ./Easy-Graph
-```
-
-#### On Windows
-```
-    % For Windows users who want to enable GPU-based functions, %
-    % you must execute the commands below in cmd but not PowerShell. %
-    git clone --recursive https://github.com/easy-graph/Easy-Graph
-    set EASYGRAPH_ENABLE_GPU=TRUE   % for users who want to enable GPUs %
-    pip install ./Easy-Graph
-```
-
-#### On macOS
-```
-    # Since macOS doesn't support CUDA, we can't have GPUs enabled on macOS
-    git clone --recursive https://github.com/easy-graph/Easy-Graph
-    pip install ./Easy-Graph
-```
-
-## Hint
-
-EasyGraph automatically installs a compatible PyTorch version when a compatible
-stable wheel is listed in its release policy for your Python version, OS and CPU
-on PyPI. Otherwise, core graph algorithms and the C++ backend remain available,
-and importing EasyGraph shows one message linking to the [official PyTorch
-installer](https://pytorch.org/get-started/locally/). Install PyTorch from there
-and restart Python to enable its features. Additional graph-learning packages
-may require `pip install 'Python-EasyGraph[torch]'` or their own installation
-instructions. Maintainers can refresh the policy for a new Python release using
-[the release checklist](scripts/PYTHON_RELEASE.md).
-
-# Simple Example
-
-This example demonstrates the general usage of methods in EasyGraph.
-```python
-  >>> import easygraph as eg
-  >>> G = eg.Graph()
-  >>> G.add_edges([(1,2), (2,3), (1,3), (3,4), (4,5), (3,5), (5,6)])
-  >>> eg.pagerank(G)
-  {1: 0.14272233049003707, 2: 0.14272233049003694, 3: 0.2685427766200994, 4: 0.14336430577918527, 5: 0.21634929087322705, 6: 0.0862989657474143}
-```
-This is a simple example for the detection of [structural hole spanners](https://en.wikipedia.org/wiki/Structural_holes)
-using the [HIS](https://keg.cs.tsinghua.edu.cn/jietang/publications/WWW13-Lou&Tang-Structural-Hole-Information-Diffusion.pdf) algorithm.
-
-```python
-  >>> import easygraph as eg
-  >>> G = eg.Graph()
-  >>> G.add_edges([(1,2), (2,3), (1,3), (3,4), (4,5), (3,5), (5,6)])
-  >>> _, _, H = eg.get_structural_holes_HIS(G, C=[frozenset([1,2,3]), frozenset([4,5,6])])
-  >>> H # The structural hole score of each node. Note that node `4` is regarded as the most possible structural hole spanner.
-  {1: {0: 0.703948974609375},
-   2: {0: 0.703948974609375},
-   3: {0: 1.2799804687499998},
-   4: {0: 1.519976806640625},
-   5: {0: 1.519976806640625},
-   6: {0: 0.83595703125}
-  }
-```
 # Citation
 
-If you use EasyGraph in a scientific publication, we kindly request that you cite the following paper:
+If you use EasyGraph in a scientific publication, please cite our paper.
+
 ```
   @article{gao2023easygraph,
       title={{EasyGraph: A Multifunctional, Cross-Platform, and Effective Library for Interdisciplinary Network Analysis}},
@@ -197,4 +280,5 @@ If you use EasyGraph in a scientific publication, we kindly request that you cit
       pages={100839},
   }
 ```
-📢 If you notice anything unexpected, please open an issue and let us know. If you have any questions or require a specific feature, feel free to discuss them with us. We are motivated to constantly make EasyGraph even better and let more developers benefit!
+
+To report a problem or suggest a feature, see the [contributing guide](https://github.com/easy-graph/Easy-Graph/blob/HEAD/CONTRIBUTING.md).

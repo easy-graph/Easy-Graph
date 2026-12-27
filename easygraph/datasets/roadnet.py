@@ -16,14 +16,13 @@ J. Leskovec and A. Krevl, “SNAP Datasets: Stanford Large Network Dataset Colle
 https://snap.stanford.edu/data/roadNet-CA.html
 """
 
-import gzip
 import os
-import shutil
 
 import easygraph as eg
 
-from easygraph.classes.graph import Graph
-
+from ._snap import download_gzip
+from ._snap import prepare_edge_list
+from ._snap import read_edges
 from .graph_dataset_base import EasyGraphBuiltinDataset
 from .utils import download
 
@@ -65,30 +64,21 @@ class RoadNetCADataset(EasyGraphBuiltinDataset):
             transform=transform,
         )
 
+    def _download(self):
+        prepare_edge_list(self)
+
     def download(self):
         r"""Download and decompress the .txt.gz file."""
-        compressed_path = os.path.join(self.raw_dir, self.name + ".txt.gz")
-        extracted_path = os.path.join(self.raw_path, self.name + ".txt")
-
-        download(self.url, path=compressed_path)
-
-        if not os.path.exists(self.raw_path):
-            os.makedirs(self.raw_path)
-
-        with gzip.open(compressed_path, "rb") as f_in:
-            with open(extracted_path, "wb") as f_out:
-                shutil.copyfileobj(f_in, f_out)
+        download_gzip(
+            download, self.raw_dir, {self.name + ".txt.gz": self.url}, self.raw_path
+        )
 
     def process(self):
         graph = eg.Graph()  # Undirected road network
         edge_list_path = os.path.join(self.raw_path, self.name + ".txt")
 
         with open(edge_list_path, "r") as f:
-            for line in f:
-                if line.startswith("#") or line.strip() == "":
-                    continue
-                u, v = map(int, line.strip().split())
-                graph.add_edge(u, v)
+            read_edges(graph, f)
 
         self._g = graph
         self._num_nodes = graph.number_of_nodes()
@@ -100,7 +90,8 @@ class RoadNetCADataset(EasyGraphBuiltinDataset):
             print(f"  NumEdges: {self._num_edges}")
 
     def __getitem__(self, idx):
-        assert idx == 0, "RoadNetCADataset only contains one graph"
+        if idx != 0:
+            raise IndexError("RoadNetCADataset only contains one graph")
         return self._g if self._transform is None else self._transform(self._g)
 
     def __len__(self):

@@ -3,53 +3,101 @@ on:
   workflow_dispatch:
     inputs:
       artifact_run_id:
-        description: Successful wheel run to publish without rebuilding (leave empty to build)
+        description: Successful pybind11 wheel run at this commit (leave empty to build)
         required: false
         type: string
+      build_only:
+        description: Validate without publishing to PyPI
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+
+# Keep the PyPI digest check and the upload in the same critical section.
+concurrency:
+  group: python-easygraph-${{ inputs.build_only && github.run_id || 'publish' }}
+
+env:
+  PYPI_VERSION: "1.7.0"
+  CUDA_VISIBLE_DEVICES: ""
+  EASYGRAPH_ENABLE_GPU: "OFF"
+  MPLBACKEND: Agg
+
 jobs:
   build_sdist:
-    name: Build source distribution
-    if: inputs.artifact_run_id == ''
+    name: Select the release run or build the source distribution
     runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ inputs.artifact_run_id || github.run_id }}
     steps:
+      - name: Require the exact release branch for publishing or reuse
+        if: inputs.artifact_run_id != '' || !inputs.build_only || github.ref_type != 'branch'
+        run: test "$GITHUB_REF" = refs/heads/pybind11
+
+      - name: Verify the selected release run before downloading anything
+        if: inputs.artifact_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.artifact_run_id }}
+        shell: bash
+        run: |
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e '
+            (.id | tostring) == env.RUN_ID and
+            .repository.full_name == env.GITHUB_REPOSITORY and
+            .head_repository.full_name == env.GITHUB_REPOSITORY and
+            .event == "workflow_dispatch" and
+            .path == ".github/workflows/wheel_publish.yml" and
+            .head_branch == "pybind11" and .head_sha == env.GITHUB_SHA and
+            .status == "completed" and .conclusion == "success"'
+
       - uses: actions/checkout@v4
+        if: inputs.artifact_run_id == ''
         with:
+          ref: ${{ github.sha }}
           submodules: recursive
-      #  sdist used to compile in user local environment
+          persist-credentials: false
+
       - name: Build sdist
+        if: inputs.artifact_run_id == ''
         run: pipx run build --sdist
 
       - uses: actions/upload-artifact@v4
+        if: inputs.artifact_run_id == ''
         with:
           name: cibw-sdist
           path: dist/*.tar.gz
+          if-no-files-found: error
+
+  cpu:
+    needs: build_sdist
+    uses: ./.github/workflows/test.yaml
+    with:
+      sdist_run_id: ${{ needs.build_sdist.outputs.run_id }}
 
   build_wheels:
-      name: Build wheels on ${{ matrix.os }}
-      if: inputs.artifact_run_id == ''
-      runs-on: ${{ matrix.os }}
-      strategy:
-        matrix:
-          # macos-13 is closing down, macos-15 is apple silicon
-          # macos-15-intel is for the x86_64
-          # note: Apple has discontinued support for the x86_64 (Intel) architecture
-          os: [ ubuntu-latest, windows-latest,  macos-15, macos-15-intel]
-#          modify Python versions in pyproject.toml
-      steps: 
-      # 检出代码
-      - name: Checkout code
-        uses: actions/checkout@v4
+    name: Build wheels on ${{ matrix.os }}
+    if: inputs.artifact_run_id == ''
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15, macos-15-intel]
+    env:
+      CIBW_ENVIRONMENT_PASS_LINUX: CUDA_VISIBLE_DEVICES EASYGRAPH_ENABLE_GPU MPLBACKEND
+      CIBW_TEST_COMMAND: 'python -m pip check && python -I "{project}/scripts/wheel_smoke.py"'
+      CIBW_TEST_REQUIRES: packaging
+    steps:
+      - uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           submodules: recursive
-      
+          persist-credentials: false
+
       - uses: actions/setup-python@v5
-
-      # You can test your matrix by printing the current Python version
-      - name: Display Python version
-        run: python -c "import sys; print(sys.version)"
-      - name: Install dependencies
-        run: python -m pip install --upgrade pip setuptools wheel build packaging
-
+        with:
+          python-version: "3.12"
 
       # cibuildwheel 4 supports Python 3.15 but no longer supports Python 3.8.
       - name: Build Python 3.8-3.13 wheels
@@ -66,47 +114,73 @@ jobs:
         with:
           output-dir: dist/
 
-      - name: Upload wheels
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cibw-wheels-${{ matrix.os }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  verify:
+    needs: [build_sdist, build_wheels, cpu]
+    if: >-
+      !cancelled() && needs.build_sdist.result == 'success' && needs.cpu.result == 'success' &&
+      ((inputs.artifact_run_id == '' && needs.build_wheels.result == 'success') ||
+       (inputs.artifact_run_id != '' && needs.build_wheels.result == 'skipped'))
+    runs-on: ubuntu-latest
+    outputs:
+      artifact_id: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install packaging
+
+      - uses: actions/download-artifact@v4
+        with:
+          # Separate directories keep duplicate or misplaced wheels visible.
+          pattern: cibw-*
+          path: incoming
+          run-id: ${{ needs.build_sdist.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Validate the complete distribution set against the checkout
+        env:
+          CHECK_PYPI: ${{ inputs.build_only && 'no' || 'yes' }}
+        run: python -m scripts._release
+
+      - name: Bundle the checked files still missing from PyPI
+        id: bundle
+        if: github.ref == 'refs/heads/pybind11' && !inputs.build_only && hashFiles('dist/*') != ''
         uses: actions/upload-artifact@v4
         with:
-          name: cibw-wheels-${{ matrix.os }}-${{ strategy.job-index }}
-          path: dist/*.whl
-
+          name: verified-${{ github.sha }}-${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
 
   upload_pypi:
-      needs: [build_wheels, build_sdist]
-      if: >-
-        always() &&
-        ((github.ref == 'refs/heads/pybind11' && needs.build_wheels.result == 'success' && needs.build_sdist.result == 'success') || inputs.artifact_run_id != '')
-      runs-on: ubuntu-latest
-      environment: pypi
-      permissions:
-        id-token: write
-        actions: read
-      steps:
-        - name: Verify the reused wheel run succeeded
-          if: inputs.artifact_run_id != ''
-          env:
-            GH_TOKEN: ${{ github.token }}
-            GH_REPO: ${{ github.repository }}
-            RUN_ID: ${{ inputs.artifact_run_id }}
-          run: |
-            [[ "$RUN_ID" =~ ^[0-9]+$ ]] || exit 1
-            gh api "repos/$GH_REPO/actions/runs/$RUN_ID" \
-              --jq '.status == "completed" and .conclusion == "success" and .path == ".github/workflows/wheel_publish.yml"' | grep -qx true
+    needs: verify
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/pybind11' && !inputs.build_only &&
+      needs.verify.result == 'success' && needs.verify.outputs.artifact_id != ''
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact_id }}
+          merge-multiple: true
+          path: dist
 
-        - uses: actions/download-artifact@v4
-          with:
-            # unpacks all CIBW artifacts into dist/
-            pattern: cibw-*
-            path: dist
-            merge-multiple: true
-            run-id: ${{ inputs.artifact_run_id || github.run_id }}
-            github-token: ${{ github.token }}
-
-        - name: Publish distribution 📦 to PyPI
-          uses: pypa/gh-action-pypi-publish@v1.12.4
-          with:
-            password: ${{ secrets.PYPI_API_TOKEN }}
-            skip-existing: true
-
+      - name: Publish distribution 📦 to PyPI
+        uses: pypa/gh-action-pypi-publish@v1.12.4
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          skip-existing: false

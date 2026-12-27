@@ -3,7 +3,6 @@ from typing import Callable
 from typing import Optional
 from typing import Union
 
-import optuna
 import torch
 import torch.nn as nn
 
@@ -23,8 +22,8 @@ class VertexClassificationTask(BaseTask):
         ``evaluator`` (``eg.ml_metrics.BaseEvaluator``): The DHG evaluator object to evaluate performance of the model in the experiment.
         ``device`` (``torch.device``): The target device to run the experiment.
         ``structure_builder`` (``Optional[Callable]``): The function to build a structure with a fixed parameter ``trial``. The structure can be ``eg.Hypergraph``.
-        ``study_name`` (``Optional[str]``): The name of this study. If set to ``None``, the study name will be generated automatically according to current time. Defaults to ``None``.
-        ``overwrite`` (``bool``): The flag that whether to overwrite the existing study. Different studies are identified by the ``study_name``. Defaults to ``True``.
+        ``study_name`` (``Optional[str]``): A single directory name under ``work_root``. Defaults to a unique timestamped directory.
+        ``overwrite`` (``bool``): Reset the existing study log. Each run keeps its own checkpoints. Defaults to ``True``.
     """
 
     def __init__(
@@ -53,7 +52,7 @@ class VertexClassificationTask(BaseTask):
         self.to(self.device)
 
     def to(self, device: torch.device):
-        r"""Move the input data to the target device.
+        r"""Move the input data and any restored model and structure to the target device.
 
         Args:
             ``device`` (``torch.device``): The specified target device to store the input data.
@@ -62,6 +61,9 @@ class VertexClassificationTask(BaseTask):
         for name in self.vars_for_DL:
             if name in self.data.keys():
                 self.data[name] = self.data[name].to(device)
+        if hasattr(self, "best_model"):
+            self.best_model = self.best_model.to(device)
+            self.best_structure = self.best_structure.to(device)
         return self
 
     @property
@@ -76,24 +78,6 @@ class VertexClassificationTask(BaseTask):
             "val_mask",
             "test_mask",
         )
-
-    def experiment(self, trial: optuna.Trial):
-        r"""Run the experiment for a given trial.
-
-        Args:
-            ``trial`` (``optuna.Trial``): The ``optuna.Trial`` object.
-        """
-        return super().experiment(trial)
-
-    def run(self, max_epoch: int, num_trials: int = 1, direction: str = "maximize"):
-        r"""Run experiments with automatically hyper-parameter tuning.
-
-        Args:
-            ``max_epoch`` (``int``): The maximum number of epochs to train for each experiment.
-            ``num_trials`` (``int``): The number of trials to run. Defaults to ``1``.
-            ``direction`` (``str``): The direction to optimize. Defaults to ``"maximize"``.
-        """
-        return super().run(max_epoch, num_trials, direction)
 
     def train(
         self,

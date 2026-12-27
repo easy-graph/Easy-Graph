@@ -1,11 +1,18 @@
+import weakref as _weakref
+
 from typing import Dict
 from typing import List
 
-import easygraph
+import easygraph as easygraph
 import easygraph.convert as convert
 
 from easygraph.classes.graph import Graph
-from easygraph.utils.exception import EasyGraphError
+from easygraph.classes.graph import _degree_weight
+from easygraph.classes.graph import _link_edge
+from easygraph.classes.graph import _missing_neighbors
+from easygraph.classes.graph import _EDITED_ATTRIBUTES
+from easygraph.classes.graph import _CacheAwareEdgeAttrDict
+from easygraph.utils.exception import EasyGraphError, EdgeNotFound
 
 
 class DiGraph(Graph):
@@ -73,30 +80,15 @@ class DiGraph(Graph):
         self._id = 0
         self.cflag = 0
         self.cache = {}
-        self._node_index = self.node_index_dict()
+        self._mutation_generation = 0
+        self.device = "cpu"
         if incoming_graph_data is not None:
             convert.to_easygraph_graph(incoming_graph_data, create_using=self)
         self.graph.update(graph_attr)
 
-    def __iter__(self):
-        return iter(self._node)
-
-    def __len__(self):
-        return len(self._node)
-
-    def __contains__(self, node):
-        try:
-            return node in self._node
-        except TypeError:
-            return False
-
     def __getitem__(self, node):
         # return list(self._adj[node].keys())
         return self._adj[node]
-
-    @property
-    def node_index(self):
-        return self._node_index
 
     @property
     def ndata(self):
@@ -128,11 +120,16 @@ class DiGraph(Graph):
         """
         Return an edge list
         """
-        edges = list()
-        for u in self._adj:
-            for v in self._adj[u]:
-                edges.append((u, v, self._adj[u][v]))
-        return edges
+        if type(self) is DiGraph:
+            entries = self._native_edges()
+            if entries is not None:
+                return entries
+        return [(u, v, data) for u, row in self._adj.items() for v, data in row.items()]
+
+    def _iter_adjacency_edges(self):
+        for u, row in self._adj.items():
+            for v, data in row.items():
+                yield u, v, data
 
     @property
     def name(self):
@@ -154,32 +151,6 @@ class DiGraph(Graph):
         s : name
         """
         self.graph["name"] = s
-
-    @property
-    def node_index(self):
-        """
-        Assign an integer index for each node (start from 0)
-        """
-        if self.cache.get("node_index", None) is None:
-            node2index_dict = {}
-            index = 0
-            for n in self.nodes:
-                node2index_dict[n] = index
-                index += 1
-            self.cache["node_index"] = node2index_dict
-        return self.cache["node_index"]
-
-    @property
-    def index2node(self):
-        """
-        Assign an integer index for each node (start from 0)
-        """
-        if self.cache.get("index2node", None) is None:
-            index2node_dict = {}
-            for index, n in enumerate(self.nodes):
-                index2node_dict[index] = n
-            self.cache["index2node"] = index2node_dict
-        return self.cache["index2node"]
 
     def out_degree(self, weight="weight"):
         """Returns the weighted out degree of each node.
@@ -209,12 +180,17 @@ class DiGraph(Graph):
         >>> G.out_degree(weight='weight')
 
         """
+        if type(self) is DiGraph:
+            if weight is None:
+                return {u: len(row) for u, row in self._adj.items()}
+            result = self._native_degree(weight, incoming=False)
+            if result is not None:
+                return result
         degree = dict()
-        for u, v, d in self.edges:
-            if u in degree:
-                degree[u] += d.get(weight, 1)
-            else:
-                degree[u] = d.get(weight, 1)
+        edges = self._iter_adjacency_edges() if type(self) is DiGraph else self.edges
+        for u, v, d in edges:
+            cost = _degree_weight(d, weight)
+            degree[u] = degree[u] + cost if u in degree else cost
 
         # For isolated nodes
         for node in self.nodes:
@@ -251,12 +227,17 @@ class DiGraph(Graph):
         >>> G.in_degree(weight='weight')
 
         """
+        if type(self) is DiGraph:
+            if weight is None:
+                return {u: len(row) for u, row in self._pred.items()}
+            result = self._native_degree(weight, outgoing=False)
+            if result is not None:
+                return result
         degree = dict()
-        for u, v, d in self.edges:
-            if v in degree:
-                degree[v] += d.get(weight, 1)
-            else:
-                degree[v] = d.get(weight, 1)
+        edges = self._iter_adjacency_edges() if type(self) is DiGraph else self.edges
+        for u, v, d in edges:
+            cost = _degree_weight(d, weight)
+            degree[v] = degree[v] + cost if v in degree else cost
 
         # For isolated nodes
         for node in self.nodes:
@@ -299,6 +280,29 @@ class DiGraph(Graph):
         >>> G.degree(weight='weight_1')
 
         """
+        if type(self) is DiGraph:
+            if weight is None:
+                return {
+                    u: len(row) + len(self._pred[u]) for u, row in self._adj.items()
+                }
+            result = self._native_degree(weight)
+            if result is not None:
+                return result
+            incoming, outgoing = {}, {}
+            # The predecessor dict can have a different insertion order.
+            # Accumulate in edge order so floating-point sums stay unchanged.
+            for u, row in self._adj.items():
+                for v, data in row.items():
+                    cost = _degree_weight(data, weight)
+                    if u in outgoing:
+                        outgoing[u] = outgoing[u] + cost
+                    else:
+                        outgoing[u] = cost
+                    if v in incoming:
+                        incoming[v] = incoming[v] + cost
+                    else:
+                        incoming[v] = cost
+            return {u: outgoing.get(u, 0) + incoming.get(u, 0) for u in self._node}
         degree = dict()
         outdegree = self.out_degree(weight=weight)
         indegree = self.in_degree(weight=weight)
@@ -333,6 +337,8 @@ class DiGraph(Graph):
         >>> G.size(weight='weight')
 
         """
+        if weight is None and type(self) is DiGraph:
+            return sum(map(len, self._adj.values()))
         s = sum(d for v, d in self.out_degree(weight=weight).items())
         return int(s) if weight is None else s
 
@@ -351,7 +357,7 @@ class DiGraph(Graph):
             The number of edges in the graph.  If nodes `u` and `v` are
             specified return the number of edges between those nodes. If
             the graph is directed, this only returns the number of edges
-            from `u` to `v`.
+            from `u` to `v`. A missing endpoint gives zero.
 
         See Also
         --------
@@ -382,79 +388,9 @@ class DiGraph(Graph):
         1
 
         """
-        if u is None:
+        if u is None and v is None:
             return int(self.size())
-        if v in self._adj[u]:
-            return 1
-        return 0
-
-    def nbunch_iter(self, nbunch=None):
-        """Returns an iterator over nodes contained in nbunch that are
-        also in the graph.
-
-        The nodes in nbunch are checked for membership in the graph
-        and if not are silently ignored.
-
-        Parameters
-        ----------
-        nbunch : single node, container, or all nodes (default= all nodes)
-            The view will only report edges incident to these nodes.
-
-        Returns
-        -------
-        niter : iterator
-            An iterator over nodes in nbunch that are also in the graph.
-            If nbunch is None, iterate over all nodes in the graph.
-
-        Raises
-        ------
-        EasyGraphError
-            If nbunch is not a node or sequence of nodes.
-            If a node in nbunch is not hashable.
-
-        See Also
-        --------
-        Graph.__iter__
-
-        Notes
-        -----
-        When nbunch is an iterator, the returned iterator yields values
-        directly from nbunch, becoming exhausted when nbunch is exhausted.
-
-        To test whether nbunch is a single node, one can use
-        "if nbunch in self:", even after processing with this routine.
-
-        If nbunch is not a node or a (possibly empty) sequence/iterator
-        or None, a :exc:`EasyGraphError` is raised.  Also, if any object in
-        nbunch is not hashable, a :exc:`EasyGraphError` is raised.
-        """
-        if nbunch is None:  # include all nodes via iterator
-            bunch = iter(self._adj)
-        elif nbunch in self:  # if nbunch is a single node
-            bunch = iter([nbunch])
-        else:  # if nbunch is a sequence of nodes
-
-            def bunch_iter(nlist, adj):
-                try:
-                    for n in nlist:
-                        if n in adj:
-                            yield n
-                except TypeError as err:
-                    exc, message = err, err.args[0]
-                    # capture error for non-sequence/iterator nbunch.
-                    if "iter" in message:
-                        exc = EasyGraphError(
-                            "nbunch is not a node or a sequence of nodes."
-                        )
-                    # capture error for unhashable node.
-                    if "hashable" in message:
-                        exc = EasyGraphError(
-                            f"Node {n} in sequence nbunch is not a valid node."
-                        )
-                    raise exc
-
-            bunch = bunch_iter(nbunch, self._adj)
-        return bunch
+        return int(self.has_edge(u, v))
 
     def neighbors(self, node):
         """Returns an iterator of a node's neighbors (successors).
@@ -480,8 +416,8 @@ class DiGraph(Graph):
         # successors
         try:
             return iter(self._adj[node])
-        except KeyError:
-            print("No node {}".format(node))
+        except (KeyError, TypeError):
+            return _missing_neighbors(node)
 
     successors = neighbors
 
@@ -509,8 +445,8 @@ class DiGraph(Graph):
         # predecessors
         try:
             return iter(self._pred[node])
-        except KeyError:
-            print("No node {}".format(node))
+        except (KeyError, TypeError):
+            return _missing_neighbors(node)
 
     def all_neighbors(self, node):
         """Returns an iterator of a node's neighbors, including both successors and predecessors.
@@ -538,8 +474,8 @@ class DiGraph(Graph):
             neighbors = list(self._adj[node])
             neighbors.extend(self._pred[node])
             return iter(neighbors)
-        except KeyError:
-            print("No node {}".format(node))
+        except (KeyError, TypeError):
+            return _missing_neighbors(node)
 
     def add_node(self, node_for_adding, **node_attr):
         """Add one node
@@ -572,7 +508,10 @@ class DiGraph(Graph):
         ... })
 
         """
-        self._add_one_node(node_for_adding, node_attr)
+        try:
+            self._add_one_node(node_for_adding, node_attr)
+        finally:
+            self._clear_cache()
 
     def add_nodes(self, nodes_for_adding: list, nodes_attr: List[Dict] = []):
         """Add nodes with a list of nodes.
@@ -613,21 +552,7 @@ class DiGraph(Graph):
         ... ])
 
         """
-        if nodes_attr is None:
-            nodes_attr = []
-        if not len(nodes_attr) == 0:  # Nodes attributes included in input
-            assert len(nodes_for_adding) == len(
-                nodes_attr
-            ), "Nodes and Attributes lists must have same length."
-        else:  # Set empty attribute for each node
-            nodes_attr = [dict() for i in range(len(nodes_for_adding))]
-
-        for i in range(len(nodes_for_adding)):
-            try:
-                self._add_one_node(nodes_for_adding[i], nodes_attr[i])
-            except Exception as err:
-                print(err)
-                pass
+        self._add_node_batch(nodes_for_adding, nodes_attr)
 
     def add_nodes_from(self, nodes_for_adding, **attr):
         """Add multiple nodes.
@@ -673,31 +598,16 @@ class DiGraph(Graph):
         11
 
         """
-        for n in nodes_for_adding:
-            try:
-                newnode = n not in self._node
-                newdict = attr
-            except TypeError:
-                n, ndict = n
-                newnode = n not in self._node
-                newdict = attr.copy()
-                newdict.update(ndict)
-            if newnode:
-                if n is None:
-                    raise ValueError("None cannot be a node")
-                self._adj[n] = self.adjlist_inner_dict_factory()
-                self._pred[n] = self.adjlist_inner_dict_factory()
-                self._node[n] = self.node_attr_dict_factory()
-            self._node[n].update(newdict)
+        self._insert_nodes(nodes_for_adding, attr, directed=True)
 
     def _add_one_node(self, one_node_for_adding, node_attr: dict = {}):
         node = one_node_for_adding
+        if node is None:
+            raise AssertionError("Nodes can not be None.")
         if node not in self._node:
+            attr_dict = self._add_node_rows(node, self._adj, self._pred)
             self._node_index[node] = self._id
             self._id += 1
-            self._adj[node] = self.adjlist_inner_dict_factory()
-            self._pred[node] = self.adjlist_inner_dict_factory()
-            attr_dict = self._node[node] = self.node_attr_dict_factory()
             attr_dict.update(node_attr)
         else:  # If already exists, there is no complain and still updating the node attribute
             self._node[node].update(node_attr)
@@ -737,7 +647,12 @@ class DiGraph(Graph):
         ... })
 
         """
-        self._add_one_edge(u_of_edge, v_of_edge, edge_attr)
+        change = None
+        try:
+            change = self._add_one_edge(u_of_edge, v_of_edge, edge_attr)
+        finally:
+            if change is not _EDITED_ATTRIBUTES:
+                self._clear_cache()
 
     def add_weighted_edge(self, u_of_edge, v_of_edge, weight):
         """Add a weighted edge
@@ -757,7 +672,12 @@ class DiGraph(Graph):
         >>> G.add_weighted_edge( 1 , 3 , 1.0)
 
         """
-        self._add_one_edge(u_of_edge, v_of_edge, edge_attr={"weight": weight})
+        change = None
+        try:
+            change = self._add_one_edge(u_of_edge, v_of_edge, edge_attr={"weight": weight})
+        finally:
+            if change is not _EDITED_ATTRIBUTES:
+                self._clear_cache()
 
     def add_edges(self, edges_for_adding, edges_attr: List[Dict] = []):
         """Add a list of edges.
@@ -793,23 +713,7 @@ class DiGraph(Graph):
         ... ])
 
         """
-        if edges_attr is None:
-            edges_attr = []
-        if not len(edges_attr) == 0:  # Edges attributes included in input
-            assert len(edges_for_adding) == len(
-                edges_attr
-            ), "Edges and Attributes lists must have same length."
-        else:  # Set empty attribute for each edge
-            edges_attr = [dict() for i in range(len(edges_for_adding))]
-
-        for i in range(len(edges_for_adding)):
-            try:
-                edge = edges_for_adding[i]
-                attr = edges_attr[i]
-                assert len(edge) == 2, "Edge tuple {} must be 2-tuple.".format(edge)
-                self._add_one_edge(edge[0], edge[1], attr)
-            except Exception as err:
-                print(err)
+        self._add_edges_with_attrs(edges_for_adding, edges_attr)
 
     def add_edges_from(self, ebunch_to_add, **attr):
         """Add all the edges in ebunch_to_add.
@@ -849,100 +753,46 @@ class DiGraph(Graph):
         >>> G.add_edges_from([(1, 2), (2, 3)], weight=3)
         >>> G.add_edges_from([(3, 4), (1, 4)], label="WN2898")
         """
-        for e in ebunch_to_add:
-            ne = len(e)
-            if ne == 3:
-                u, v, dd = e
-            elif ne == 2:
-                u, v = e
-                dd = {}
-            else:
-                raise EasyGraphError(f"Edge tuple {e} must be a 2-tuple or 3-tuple.")
-            if u not in self._adj:
-                if u is None:
-                    raise ValueError("None cannot be a node")
-                self._adj[u] = self.adjlist_inner_dict_factory()
-                self._pred[u] = self.adjlist_inner_dict_factory()
-                self._node[u] = self.node_attr_dict_factory()
-            if v not in self._adj:
-                if v is None:
-                    raise ValueError("None cannot be a node")
-                self._adj[v] = self.adjlist_inner_dict_factory()
-                self._pred[v] = self.adjlist_inner_dict_factory()
-                self._node[v] = self.node_attr_dict_factory()
-            datadict = self._adj[u].get(v, self.edge_attr_dict_factory())
-            datadict.update(attr)
-            datadict.update(dd)
-            self._adj[u][v] = datadict
-            self._pred[v][u] = datadict
-
-    def add_edges_from_file(self, file, weighted=False):
-        """Added edges from file
-        For example, txt files,
-
-        Each line is in form like:
-        a b 23.0
-        which denotes an edge `a → b` with weight 23.0.
-
-        Parameters
-        ----------
-        file : string
-            The file path.
-
-        weighted : boolean, optional (default : False)
-            If the file consists of weight information, set `True`.
-            The weight key will be set as 'weight'.
-
-        Examples
-        --------
-
-        If `./club_network.txt` is:
-
-        Jack Mary 23.0
-
-        Mary Tom 15.0
-
-        Tom Ben 20.0
-
-        Then add them to *G*
-
-        >>> G.add_edges_from_file(file='./club_network.txt', weighted=True)
-
-
-        """
-        import re
-
-        with open(file, "r") as fp:
-            edges = fp.readlines()
-        if weighted:
-            for edge in edges:
-                edge = re.sub(",", " ", edge)
-                edge = edge.split()
-                try:
-                    self.add_edge(edge[0], edge[1], weight=float(edge[2]))
-                except:
-                    pass
-        else:
-            for edge in edges:
-                edge = re.sub(",", " ", edge)
-                edge = edge.split()
-                try:
-                    self.add_edge(edge[0], edge[1])
-                except:
-                    pass
+        self._add_edge_batch(ebunch_to_add, attr, self._pred, type(self) is DiGraph)
 
     def _add_one_edge(self, u_of_edge, v_of_edge, edge_attr: dict = {}):
         u, v = u_of_edge, v_of_edge
-        # add nodes
+        if u is None or v is None:
+            raise AssertionError("Nodes can not be None.")
         if u not in self._node:
             self._add_one_node(u)
         if v not in self._node:
             self._add_one_node(v)
         # add the edge
-        datadict = self._adj[u].get(v, self.edge_attr_dict_factory())
-        datadict.update(edge_attr)
-        self._adj[u][v] = datadict
-        self._pred[v][u] = datadict
+        row = self._adj[u]
+        datadict = row.get(v)
+        new = datadict is None
+        if (
+            datadict is None
+            and type(self) is DiGraph
+            and type(edge_attr) is dict
+            and self.edge_attr_dict_factory is dict
+        ):
+            datadict = dict.__new__(_CacheAwareEdgeAttrDict)
+            datadict._owner_ref = _weakref.ref(self)
+            if edge_attr:
+                dict.update(datadict, edge_attr)
+        elif (
+            type(self) is DiGraph
+            and type(datadict) is _CacheAwareEdgeAttrDict
+            and type(edge_attr) is dict
+            and self.edge_attr_dict_factory is dict
+            and datadict._owner_ref is not None
+            and datadict._owner_ref() is self
+            and self._pred[v].get(u) is datadict
+        ):
+            keys = tuple(edge_attr)
+            dict.update(datadict, edge_attr)
+            datadict._invalidate(keys)
+            return _EDITED_ATTRIBUTES
+        else:
+            datadict = self._update_edge_attrs(datadict, edge_attr)
+        _link_edge(row, v, self._pred[v], u, datadict, new)
 
     def remove_node(self, node_to_remove):
         """Remove one node from your graph.
@@ -968,7 +818,9 @@ class DiGraph(Graph):
             preds = list(self._pred[node_to_remove])
             del self._node[node_to_remove]
         except KeyError:  # Node not exists in self
-            raise KeyError("No node {} in graph.".format(node_to_remove))
+            raise EasyGraphError(
+                f"No node {node_to_remove!r} in graph. Use remove_nodes_from to ignore absent nodes."
+            ) from None
         for succ in succs:  # Remove edges start with node_to_remove
             del self._pred[succ][node_to_remove]
         for pred in preds:  # Remove edges end with node_to_remove
@@ -977,37 +829,13 @@ class DiGraph(Graph):
         # Remove this node
         del self._adj[node_to_remove]
         del self._pred[node_to_remove]
-
-    def remove_nodes(self, nodes_to_remove: list):
-        """Remove nodes from your graph.
-
-        Parameters
-        ----------
-        nodes_to_remove : list of object
-            The list of nodes you want to remove.
-
-        See Also
-        --------
-        remove_node
-
-        Examples
-        --------
-        Remove node *[1, 2, 'a', 'b']* from *G*
-
-        >>> G.remove_nodes([1, 2, 'a', 'b'])
-
-        """
-        for (
-            node
-        ) in (
-            nodes_to_remove
-        ):  # If not all nodes included in graph, give up removing other nodes
-            assert node in self._node, "Remove Error: No node {} in graph".format(node)
-        for node in nodes_to_remove:
-            self.remove_node(node)
+        self._node_index.pop(node_to_remove, None)
+        self._clear_cache()
 
     def remove_edge(self, u, v):
-        """Remove one edge from your graph.
+        """Remove one edge or raise EdgeNotFound if it is absent.
+
+        Use remove_edges_from([(u, v)]) to ignore an absent edge.
 
         Parameters
         ----------
@@ -1030,37 +858,27 @@ class DiGraph(Graph):
         """
         try:
             del self._adj[u][v]
-            del self._pred[v][u]
         except KeyError:
-            raise KeyError("No edge {}-{} in graph.".format(u, v))
+            raise EdgeNotFound(u, v) from None
+        del self._pred[v][u]
+        self._clear_cache()
 
-    def remove_edges(self, edges_to_remove: [tuple]):
-        """Remove a list of edges from your graph.
+    def remove_edges(self, edges_to_remove):
+        """Remove edge pairs in order, stopping at the first missing edge.
 
-        Parameters
-        ----------
-        edges_to_remove : list of tuple
-            The list of edges you want to remove,
-            Each element is (u, v) tuple, which denote the start and destination
-            end of the edge, respectively.
-
-        See Also
-        --------
-        remove_edge
+        Earlier removals remain in effect if this raises EdgeNotFound.
+        Use remove_edges_from to skip missing pairs.
 
         Examples
         --------
-        Remove the edges *('Jack', 'Mary')* amd *('Mary', 'Tom')* from *G*
-
-        >>> G.remove_edge([
-        ...     ('Jack', 'Mary'),
-        ...     ('Mary', 'Tom')
-        ... ])
-
+        >>> G.remove_edges([('Jack', 'Mary'), ('Mary', 'Tom')])
         """
+        if type(self) is DiGraph:
+            return self._remove_simple_edges(edges_to_remove, strict=True)
         for edge in edges_to_remove:
             u, v = edge[:2]
             self.remove_edge(u, v)
+        self._clear_cache()
 
     def remove_edges_from(self, ebunch):
         """Remove all edges specified in ebunch.
@@ -1088,25 +906,7 @@ class DiGraph(Graph):
         >>> ebunch = [(1, 2), (2, 3)]
         >>> G.remove_edges_from(ebunch)
         """
-        for e in ebunch:
-            u, v = e[:2]  # ignore edge data
-            if u in self._adj and v in self._adj[u]:
-                del self._adj[u][v]
-                del self._pred[v][u]
-
-    def has_node(self, node):
-        """Returns whether a node exists
-
-        Parameters
-        ----------
-        node
-
-        Returns
-        -------
-        Bool : True (exist) or False (not exists)
-
-        """
-        return node in self._node
+        self._remove_simple_edges(ebunch, strict=False)
 
     def has_edge(self, u, v):
         """Returns whether an edge exists
@@ -1124,26 +924,12 @@ class DiGraph(Graph):
         """
         try:
             return v in self._adj[u]
-        except KeyError:
+        except (KeyError, TypeError):
             return False
-
-    def number_of_nodes(self):
-        """Returns the number of nodes.
-
-        Returns
-        -------
-        number_of_nodes : int
-            The number of nodes.
-        """
-        return len(self._node)
 
     def is_directed(self):
         """Returns True if graph is a directed_graph, False otherwise."""
         return True
-
-    def is_multigraph(self):
-        """Returns True if graph is a multigraph, False otherwise."""
-        return False
 
     def copy(self):
         """Return a deep copy of the graph.
@@ -1160,83 +946,10 @@ class DiGraph(Graph):
         >>> G2 = G1.copy()
 
         """
-        G = self.__class__()
-        G.graph.update(self.graph)
-        for node, node_attr in self._node.items():
-            G.add_node(node, **node_attr)
-        for u, nbrs in self._adj.items():
-            for v, edge_data in nbrs.items():
-                G.add_edge(u, v, **edge_data)
-
-        return G
-
-    def nodes_subgraph(self, from_nodes: list):
-        """Returns a subgraph of some nodes
-
-        Parameters
-        ----------
-        from_nodes : list of object
-            The nodes in subgraph.
-
-        Returns
-        -------
-        nodes_subgraph : easygraph.Graph
-            The subgraph consisting of *from_nodes*.
-
-        Examples
-        --------
-
-        >>> G = eg.Graph()
-        >>> G.add_edges([(1,2), (2,3), (2,4), (4,5)])
-        >>> G_sub = G.nodes_subgraph(from_nodes= [1,2,3])
-
-        """
-        # Edge
-        from_nodes = set(from_nodes)
-        G = self.__class__()
-        G.graph.update(self.graph)
-        from_nodes = set(from_nodes)
-        for node in from_nodes:
-            try:
-                G.add_node(node, **self._node[node])
-            except KeyError:
-                pass
-
-            for v, edge_data in self._adj[node].items():
-                if v in from_nodes:
-                    G.add_edge(node, v, **edge_data)
-        return G
-
-    def ego_subgraph(self, center):
-        """Returns an ego network graph of a node.
-
-        Parameters
-        ----------
-        center : object
-            The center node of the ego network graph
-
-        Returns
-        -------
-        ego_subgraph : easygraph.Graph
-            The ego network graph of *center*.
-
-
-        Examples
-        --------
-        >>> G = eg.Graph()
-        >>> G.add_edges([
-        ...     ('Jack', 'Maria'),
-        ...     ('Maria', 'Andy'),
-        ...     ('Jack', 'Tom')
-        ... ])
-        >>> G.ego_subgraph(center='Jack')
-        """
-        neighbors_of_center = list(self.all_neighbors(center))
-        neighbors_of_center.append(center)
-        return self.nodes_subgraph(from_nodes=neighbors_of_center)
+        return Graph.copy(self)
 
     def to_index_node_graph(self, begin_index=0):
-        """Returns a deep copy of graph, with each node switched to its index.
+        """Return a graph with node indices and independent attribute mappings.
 
         Considering that the nodes of your graph may be any possible hashable Python object,
         you can get an isomorphic graph of the original one, with each node switched to its index.
@@ -1271,45 +984,22 @@ class DiGraph(Graph):
         >>> G_index_graph, index_of_node, node_of_index = G.to_index_node_graph()
 
         """
-        G = self.__class__()
-        G.graph.update(self.graph)
-        index_of_node = dict()
-        node_of_index = dict()
-        for index, (node, node_attr) in enumerate(self._node.items()):
-            G.add_node(index + begin_index, **node_attr)
-            index_of_node[node] = index + begin_index
-            node_of_index[index + begin_index] = node
-        for u, nbrs in self._adj.items():
-            for v, edge_data in nbrs.items():
-                G.add_edge(index_of_node[u], index_of_node[v], **edge_data)
-
-        return G, index_of_node, node_of_index
+        return Graph.to_index_node_graph(self, begin_index)
 
     def cpp(self):
-        G = DiGraphC()
-        G.graph.update(self.graph)
-        for u, attr in self.nodes.items():
-            G.add_node(u, **attr)
-        for u, v, attr in self.edges:
-            G.add_edge(u, v, **attr)
-        G.generate_linkgraph()
-        return G
+        from ._native_graphs import DiGraphC
+        from ._native_graphs import _convert
+
+        return _convert(self, DiGraphC, standard=type(self) is DiGraph)
 
 
-try:
-    import cpp_easygraph
+def __getattr__(name):
+    # Preserve the historical dotted name and wildcard export for native types.
+    if name in ("DiGraphC", "__all__"):
+        from ._native_graphs import DiGraphC
 
-    class DiGraphC(cpp_easygraph.DiGraph):
-        cflag = 1
-
-except ImportError:
-
-    class DiGraphC:
-        def __init__(self, **graph_attr):
-            print(
-                "Object cannot be instantiated because C extension has not been"
-                " successfully compiled and installed. Please refer to"
-                " https://github.com/easy-graph/Easy-Graph/blob/master/README.rst and"
-                " reinstall easygraph."
-            )
-            raise RuntimeError
+        globals()["DiGraphC"] = DiGraphC
+        if name == "__all__":
+            return [key for key in globals() if not key.startswith("_")]
+        return DiGraphC
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
