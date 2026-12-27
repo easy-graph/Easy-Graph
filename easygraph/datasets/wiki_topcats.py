@@ -16,14 +16,52 @@ H. Yin, A. Benson, J. Leskovec, D. Gleich.
 Data: https://snap.stanford.edu/data/wiki-topcats.html
 """
 
-import gzip
-import os
-
 import easygraph as eg
 
+from easygraph.datasets._snap import download_gzip
 from easygraph.datasets.graph_dataset_base import EasyGraphBuiltinDataset
 from easygraph.datasets.utils import download
-from easygraph.datasets.utils import extract_archive
+
+
+_EDGES = "wiki-topcats.txt.gz"
+_CATEGORIES = "wiki-topcats-categories.txt.gz"
+_NAMES = "wiki-topcats-page-names.txt.gz"
+
+
+def _read_names(nodes, lines, numbered=None):
+    for attrs in nodes.values():
+        attrs["name"] = ""
+    for index, line in enumerate(lines):
+        title = line.strip()
+        if not title:
+            continue
+        if numbered is not False:
+            fields = title.split(maxsplit=1)
+            if numbered is None:
+                numbered = len(fields) == 2 and fields[0].isdecimal()
+            elif not fields[0].isdecimal():
+                # A numeric title looked like an ID. Discard tentative names
+                # and replay by original line number, including blank lines.
+                lines.seek(0)
+                return _read_names(nodes, lines, numbered=False)
+            if numbered:
+                index = int(fields[0])
+                title = fields[1] if len(fields) == 2 else ""
+        if index in nodes:
+            nodes[index]["name"] = title
+
+
+def _read_categories(nodes, lines):
+    for attrs in nodes.values():
+        attrs["label"] = []
+    for line in lines:
+        if not line.strip():
+            continue
+        category, members = line.split(";", 1)
+        category = category.strip()
+        for node in map(int, members.replace(";", " ").split()):
+            if node in nodes:
+                nodes[node]["label"].append(category)
 
 
 class WikiTopCatsDataset(EasyGraphBuiltinDataset):
@@ -39,67 +77,42 @@ class WikiTopCatsDataset(EasyGraphBuiltinDataset):
             transform=transform,
         )
 
-    def download(self):
-        # Download the main graph file
-        gz_path = os.path.join(self.raw_dir, "wiki-topcats.txt.gz")
-        download(self.url, path=gz_path)
+    def _download(self):
+        # Defer downloading until process() can validate and build in one pass.
+        self._refresh = self._force_reload
 
-        # Also download category info and page names
-        cat_url = "https://snap.stanford.edu/data/wiki-topcats-categories.txt.gz"
-        names_url = "https://snap.stanford.edu/data/wiki-topcats-page-names.txt.gz"
-        download(
-            cat_url, path=os.path.join(self.raw_dir, "wiki-topcats-categories.txt.gz")
-        )
-        download(
-            names_url, path=os.path.join(self.raw_dir, "wiki-topcats-page-names.txt.gz")
+    def download(self):
+        self._read_files(self._force_reload)
+
+    def _read_files(self, force, graph_type=None):
+        metadata = {_CATEGORIES: _read_categories, _NAMES: _read_names}
+        files = {name: self.url.replace(_EDGES, name) for name in (_EDGES, *metadata)}
+        return download_gzip(
+            download,
+            self.raw_dir,
+            files,
+            graph_type=graph_type,
+            metadata=metadata,
+            force=force,
         )
 
     def process(self):
-        raw = self.raw_dir
-
-        # Decompress and read edges
-        edge_gz = os.path.join(raw, "wiki-topcats.txt.gz")
-        edge_txt = os.path.join(raw, "wiki-topcats.txt")
-        if not os.path.exists(edge_txt):
-            with gzip.open(edge_gz, "rt") as fin, open(edge_txt, "w") as fout:
-                fout.writelines(fin)
-        G = eg.DiGraph()
-        edge_count = 0
-        with open(edge_txt, "r") as f:
-            for line in f:
-                u, v = map(int, line.strip().split())
-                G.add_edge(u, v)
-                edge_count += 1
+        G = self._read_files(self._refresh, eg.DiGraph)
+        self._refresh = False
         if self.verbose:
-            print(f"Loaded graph: {G.number_of_nodes()} nodes, {edge_count} edges")
-
-        # Compress node names
-        names_gz = os.path.join(raw, "wiki-topcats-page-names.txt.gz")
-        names = {}
-        with gzip.open(names_gz, "rt") as f:
-            for idx, line in enumerate(f):
-                names[idx] = line.strip()
-
-        # Load categories
-        cats_gz = os.path.join(raw, "wiki-topcats-categories.txt.gz")
-        labels = {}  # mapping: node -> list of category strings
-        with gzip.open(cats_gz, "rt") as f:
-            for idx, line in enumerate(f):
-                categories = line.strip().split(";")
-                categories = [cat.strip() for cat in categories if cat.strip()]
-                labels[idx] = categories
-
-        # Attach node features: empty, and node labels
-        for n in G.nodes:
-            G.add_node(n, name=names.get(n, ""), label=labels.get(n, []))
+            print(
+                f"Loaded graph: {G.number_of_nodes()} nodes,"
+                f" {G.number_of_edges()} edges"
+            )
 
         self._graph = G
         self._graphs = [G]
         self._processed = True
 
     def __getitem__(self, idx):
-        assert idx == 0
-        return self._graph
+        if idx != 0:
+            raise IndexError("WikiTopCatsDataset only contains one graph")
+        return self._graph if self._transform is None else self._transform(self._graph)
 
     def __len__(self):
         return 1

@@ -1,4 +1,3 @@
-import random
 import unittest
 
 import easygraph as eg
@@ -26,16 +25,11 @@ class TestMotifEnumeration(unittest.TestCase):
         self.G.add_edges_from(
             [(1, 2), (2, 3), (3, 1), (3, 4), (4, 5)]  # triangle  # tail
         )
+        self.triples = [{1, 2, 3}, {1, 3, 4}, {2, 3, 4}, {3, 4, 5}]
 
     def test_esu_enumeration_correct(self):
         motifs = eg.enumerate_subgraph(self.G, 3)
-        motifs = [frozenset(m) for m in motifs]
-        expected = [{1, 2, 3}, {2, 3, 4}, {3, 4, 5}]
-        expected = [frozenset(x) for x in expected]
-        self.assertTrue(all(m in motifs for m in expected))
-        for m in motifs:
-            self.assertEqual(len(m), 3)
-            self.assertTrue(isinstance(m, frozenset))
+        self.assertCountEqual(motifs, self.triples)
 
     def test_empty_graph(self):
         G = eg.Graph()
@@ -57,11 +51,9 @@ class TestMotifEnumeration(unittest.TestCase):
         self.assertEqual(sorted(motifs), sorted(expected))
 
     def test_random_enumerate_cut_prob_valid(self):
-        random.seed(0)
         cut_prob = [1.0] * 3
         motifs = eg.random_enumerate_subgraph(self.G, 3, cut_prob)
-        for m in motifs:
-            self.assertEqual(len(m), 3)
+        self.assertCountEqual(motifs, self.triples)
 
     def test_random_enumerate_cut_prob_invalid_length(self):
         cut_prob = [1.0, 0.9]
@@ -87,3 +79,26 @@ class TestMotifEnumeration(unittest.TestCase):
             eg.enumerate_subgraph(MG, 3)
         with self.assertRaises(eg.EasyGraphNotImplemented):
             eg.random_enumerate_subgraph(MG, 3, [1.0] * 3)
+
+    def test_incoming_paths_and_incomparable_labels(self):
+        g = eg.DiGraph()
+        center = (2, "x")
+        g.add_nodes_from([1, center, "1", 9])
+        g.add_edges_from([(center, 1), (center, "1"), (1, center), (center, center)])
+        expected = [{1, center, "1"}]
+        self.assertEqual(eg.enumerate_subgraph(g, 3), expected)
+        self.assertEqual(eg.random_enumerate_subgraph(g, 3, [1] * 3), expected)
+        self.assertEqual(eg.random_enumerate_subgraph(g, 3, [1, 0, 1]), [])
+        self.assertIn({9}, eg.enumerate_subgraph(g, 1))
+
+    def test_validate_size_and_probabilities_before_search(self):
+        for k in (-1, 0):
+            with self.assertRaises(ValueError):
+                eg.enumerate_subgraph(self.G, k)
+        for p in (-0.1, 1.1, float("nan")):
+            with self.assertRaises(ValueError):
+                eg.random_enumerate_subgraph(self.G, 2, [1, p])
+
+    def test_long_path_does_not_use_python_recursion(self):
+        g = eg.path_graph(1100)
+        self.assertEqual(eg.enumerate_subgraph(g, 1100), [set(g)])

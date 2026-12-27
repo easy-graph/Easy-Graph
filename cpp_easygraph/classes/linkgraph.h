@@ -18,7 +18,13 @@ struct Graph_L{
     std::vector<int> head;
     std::vector<LinkEdge> edges;
     std::vector<int> degree;
-    int max_deg = -1;
+    int max_deg = 0;
+    bool finite = true, nonnegative = true, unit = true;
+
+    void check_distances() const {
+        if (!finite || !nonnegative)
+            throw py::value_error("Shortest paths require finite nonnegative distances");
+    }
 
    
     Graph_L(int vertex_num = 0, bool directed = true, bool deg = false){
@@ -27,6 +33,7 @@ struct Graph_L{
         this->is_deg = deg;
         this->is_directed = directed;
         LinkEdge le;
+        le.w = 1.;
         le.to = -1;
         le.next = -1;
         edges.emplace_back(le);
@@ -50,10 +57,10 @@ struct Graph_L{
     void add_unweighted_edge(const int &u, const int &v) {
         LinkEdge le;
         le.to = v;
+        le.w = 1.;
         le.next = head[u];
-        this->edges.emplace_back(le);  
-        this->head[u] = this->e;
-        this->e += 1;
+        this->edges.emplace_back(le);
+        this->head[u] = ++this->e;
         if(this->is_deg){
             this->degree[u]++;
             this->max_deg = std::max(this->max_deg, this->degree[u]);
@@ -66,6 +73,9 @@ struct Graph_L{
         this->e += 1; 
         le.to = v;
         le.w = w;
+        finite &= std::isfinite(w);
+        nonnegative &= w >= 0.;
+        unit &= w == 1.;
         le.next = head[u];
         // printf("next:%d\n",this->head[u]);
         this->edges.emplace_back(le);  
@@ -87,5 +97,5 @@ struct compare_node {
 		return d > rhs.d;
 	}
 };
-
+// Shared by current upstream ego-graph and shortest-path routines.
 std::vector<double> _dijkstra(const Graph_L& G_l, int source, int target);

@@ -1,5 +1,7 @@
 import easygraph as eg
 
+from easygraph.functions._node_checks import selected_nodes as _selected_nodes
+
 
 __all__ = [
     "plot_Followers",
@@ -7,6 +9,34 @@ __all__ = [
     "plot_Betweenness_Centrality",
     "plot_Neighborhood_Followers",
 ]
+
+
+def _plot_cdf(G, SHS, values, title):
+    """Plot each nonempty sample at its exact, right-continuous jumps."""
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    spanners = _selected_nodes(G.nodes, SHS, strict=False)
+    ordinary, selected = [], []
+    for node, value in values:
+        sample = selected if node in spanners else ordinary
+        sample.append(value)
+
+    _, ax = plt.subplots()
+    for sample, style, label in (
+        (ordinary, "b--", "Ordinary User"),
+        (selected, "r", "SH Spanner"),
+    ):
+        if not sample:
+            continue
+        x, counts = np.unique(sample, return_counts=True)
+        y = np.cumsum(counts) / len(sample)
+        # Include the first vertical jump, even for a constant sample.
+        ax.step(np.r_[x[0], x], np.r_[0.0, y], style, where="post", label=label)
+    ax.set(title=title, xlabel=title, ylabel="Cumulative Distribution Function")
+    if ordinary or selected:
+        ax.legend(loc="lower right")
+    plt.show()
 
 
 # Number of Followers
@@ -27,38 +57,7 @@ def plot_Followers(G, SHS):
     plt : CDF curves
         the CDF curves of "Number of Followers" of SH spanners and ordinary users in graph G.
     """
-    import matplotlib.pyplot as plt
-    import numpy as np
-    import statsmodels.api as sm
-
-    assert len(SHS) < len(
-        G.nodes
-    ), "The number of SHS must be less than the number of nodes in the graph."
-    OU = []
-    for i in G:
-        if i not in SHS:
-            OU.append(i)
-    degree = G.degree()
-    sample1 = []
-    sample2 = []
-    for i in degree.keys():
-        if i in OU:
-            sample1.append(degree[i])
-        elif i in SHS:
-            sample2.append(degree[i])
-    X1 = np.linspace(min(sample1), max(sample1))
-    ecdf = sm.distributions.ECDF(sample1)
-    Y1 = ecdf(X1)
-    X2 = np.linspace(min(sample2), max(sample2))
-    ecdf = sm.distributions.ECDF(sample2)
-    Y2 = ecdf(X2)
-    plt.plot(X1, Y1, "b--", label="Ordinary User")
-    plt.plot(X2, Y2, "r", label="SH Spanner")
-    plt.title("Number of Followers")
-    plt.xlabel("Number of Followers")
-    plt.ylabel("Cumulative Distribution Function")
-    plt.legend(loc="lower right")
-    plt.show()
+    _plot_cdf(G, SHS, G.degree().items(), "Number of Followers")
 
 
 # Number of Connected Communities
@@ -79,49 +78,11 @@ def plot_Connected_Communities(G, SHS):
     plt : CDF curves
         the CDF curves of "Number of Connected Communities" of SH spanners and ordinary users in graph G.
     """
-    import matplotlib.pyplot as plt
-    import numpy as np
-    import statsmodels.api as sm
-
-    OU = []
-    for i in G:
-        if i not in SHS:
-            OU.append(i)
-    sample1 = []
-    sample2 = []
-    cmts = eg.LPA(G)
-    for i in OU:
-        s = set()
-        neighbors = G.neighbors(node=i)
-        for j in neighbors:
-            for k in cmts:
-                if j in cmts[k]:
-                    s.add(k)
-        sample1.append(len(s))
-    for i in SHS:
-        s = set()
-        neighbors = G.neighbors(node=i)
-        for j in neighbors:
-            for k in cmts:
-                if j in cmts[k]:
-                    s.add(k)
-        sample2.append(len(s))
-    print(len(cmts))
-    print(sample1)
-    print(sample2)
-    X1 = np.linspace(min(sample1), max(sample1))
-    ecdf = sm.distributions.ECDF(sample1)
-    Y1 = ecdf(X1)
-    X2 = np.linspace(min(sample2), max(sample2))
-    ecdf = sm.distributions.ECDF(sample2)
-    Y2 = ecdf(X2)
-    plt.plot(X1, Y1, "b--", label="Ordinary User")
-    plt.plot(X2, Y2, "r", label="SH Spanner")
-    plt.title("Number of Connected Communities")
-    plt.xlabel("Number of Connected Communities")
-    plt.ylabel("Cumulative Distribution Function")
-    plt.legend(loc="lower right")
-    plt.show()
+    community = {
+        node: label for label, members in eg.LPA(G).items() for node in members
+    }
+    counts = ((node, len({community[v] for v in G.neighbors(node)})) for node in G)
+    _plot_cdf(G, SHS, counts, "Number of Connected Communities")
 
 
 # Betweenness Centrality
@@ -142,42 +103,16 @@ def plot_Betweenness_Centrality(G, SHS):
     plt : CDF curves
         the CDF curves of "Betweenness Centrality" of SH spanners and ordinary users in graph G.
     """
-    import matplotlib.pyplot as plt
-    import numpy as np
-    import statsmodels.api as sm
-
-    OU = []
-    for i in G:
-        if i not in SHS:
-            OU.append(i)
-    bc = eg.betweenness_centrality(G)
-    bc = dict(zip(G.nodes, bc))
-    sample1 = []
-    sample2 = []
-    for i in bc.keys():
-        if i in OU:
-            sample1.append(bc[i])
-        else:
-            sample2.append(bc[i])
-    X1 = np.linspace(min(sample1), max(sample1))
-    ecdf = sm.distributions.ECDF(sample1)
-    Y1 = ecdf(X1)
-    X2 = np.linspace(min(sample2), max(sample2))
-    ecdf = sm.distributions.ECDF(sample2)
-    Y2 = ecdf(X2)
-    plt.plot(X1, Y1, "b--", label="Ordinary User")
-    plt.plot(X2, Y2, "r", label="SH Spanner")
-    plt.title("Betweenness Centrality")
-    plt.xlabel("Betweenness Centrality")
-    plt.ylabel("Cumulative Distribution Function")
-    plt.legend(loc="lower right")
-    plt.show()
+    scores = eg.betweenness_centrality(G)
+    values = ((node, scores[i]) for node, i in G.node_index.items())
+    _plot_cdf(G, SHS, values, "Betweenness Centrality")
 
 
 # Arg. Number of Followers of the Neighborhood Users
 def plot_Neighborhood_Followers(G, SHS):
     """
     Returns the CDF curves of "Arg. Number of Followers of the Neighborhood Users" of SH spanners and ordinary users in graph G.
+    Nodes with no neighbors contribute zero to their group's sample.
 
     Parameters
     ----------
@@ -193,41 +128,19 @@ def plot_Neighborhood_Followers(G, SHS):
         the CDF curves of "Arg. Number of Followers of the Neighborhood Users
         " of SH spanners and ordinary users in graph G.
     """
-    import matplotlib.pyplot as plt
-    import numpy as np
-    import statsmodels.api as sm
-
-    OU = []
-    for i in G:
-        if i not in SHS:
-            OU.append(i)
-    sample1 = []
-    sample2 = []
     degree = G.degree()
-    for i in OU:
-        num = 0
-        sum = 0
-        for neighbor in G.neighbors(node=i):
-            num = num + 1
-            sum = sum + degree[neighbor]
-        sample1.append(sum / num)
-    for i in SHS:
-        num = 0
-        sum = 0
-        for neighbor in G.neighbors(node=i):
-            num = num + 1
-            sum = sum + degree[neighbor]
-        sample2.append(sum / num)
-    X1 = np.linspace(min(sample1), max(sample1))
-    ecdf = sm.distributions.ECDF(sample1)
-    Y1 = ecdf(X1)
-    X2 = np.linspace(min(sample2), max(sample2))
-    ecdf = sm.distributions.ECDF(sample2)
-    Y2 = ecdf(X2)
-    plt.plot(X1, Y1, "b--", label="Ordinary User")
-    plt.plot(X2, Y2, "r", label="SH Spanner")
-    plt.title("Arg. Number of Followers of the Neighborhood Users")
-    plt.xlabel("Arg. Number of Followers of the Neighborhood Users")
-    plt.ylabel("Cumulative Distribution Function")
-    plt.legend(loc="lower right")
-    plt.show()
+
+    def neighborhood_means():
+        for node in G:
+            total = count = 0
+            for neighbor in G.neighbors(node):
+                total += degree[neighbor]
+                count += 1
+            yield node, total / count if count else 0
+
+    _plot_cdf(
+        G,
+        SHS,
+        neighborhood_means(),
+        "Arg. Number of Followers of the Neighborhood Users",
+    )

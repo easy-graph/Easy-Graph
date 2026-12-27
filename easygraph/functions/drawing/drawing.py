@@ -22,12 +22,23 @@ __all__ = [
     "draw_ego_graph",
 ]
 
+from easygraph.functions._node_checks import selected_nodes as _selected_nodes
 from easygraph.functions.drawing.defaults import default_hypergraph_strength
 from easygraph.functions.drawing.defaults import default_hypergraph_style
 from easygraph.functions.drawing.defaults import default_size
 from easygraph.functions.drawing.layout import force_layout
-from easygraph.functions.drawing.utils import draw_circle_edge
-from easygraph.functions.drawing.utils import draw_vertex
+
+from . import utils as _draw_utils
+
+
+def __getattr__(name):
+    if name in ("draw_circle_edge", "draw_vertex"):
+        return getattr(_draw_utils, name)
+    raise AttributeError(name)
+
+
+def __dir__():
+    return sorted(set(globals()).union(("draw_circle_edge", "draw_vertex")))
 
 
 def draw_hypergraph(
@@ -59,7 +70,7 @@ def draw_hypergraph(
         ``e_color`` (``str`` or ``list``): The `color <https://matplotlib.org/stable/gallery/color/named_colors.html>`_ of hyperedges. Defaults to ``'gray'``.
         ``e_fill_color`` (``str`` or ``list``): The fill `color <https://matplotlib.org/stable/gallery/color/named_colors.html>`_ of hyperedges. Defaults to ``'whitesmoke'``.
         ``e_line_width`` (``float`` or ``list``): The line width of hyperedges. Defaults to ``1.0``.
-        ``font_size`` (``float``): The font size of labels. Defaults to ``1.0``.
+        ``font_size`` (``float``): Label size in points. The default ``1.0`` selects automatic sizing.
         ``font_family`` (``str``): The font family of labels. Defaults to ``'sans-serif'``.
         ``push_v_strength`` (``float``): The strength of pushing vertices. Defaults to ``1.0``.
         ``push_e_strength`` (``float``): The strength of pushing hyperedges. Defaults to ``1.0``.
@@ -72,7 +83,7 @@ def draw_hypergraph(
         hg, eg.Hypergraph
     ), "The input object must be a EasyGraph's hypergraph object."
     assert e_style in ["circle"], "e_style must be 'circle'"
-    assert hg.num_e > 0, "g must be a non-empty structure"
+    assert hg.num_v > 0, "g must be a non-empty structure"
     fig, ax = plt.subplots(figsize=(6, 6))
 
     num_v, e_list = hg.num_v, deepcopy(hg.e[0])
@@ -81,7 +92,12 @@ def draw_hypergraph(
         hg.num_v, hg.num_e, v_color, e_color, e_fill_color
     )
     v_size, v_line_width, e_line_width, font_size = default_size(
-        num_v, e_list, v_size, v_line_width, e_line_width
+        num_v,
+        e_list,
+        v_size,
+        v_line_width,
+        e_line_width,
+        font_size=None if font_size == 1.0 else font_size,
     )
     (
         push_v_strength,
@@ -106,7 +122,7 @@ def draw_hypergraph(
         pull_center_strength,
     )
     if e_style == "circle":
-        draw_circle_edge(
+        _draw_utils.draw_circle_edge(
             ax,
             v_coor,
             v_size,
@@ -118,7 +134,7 @@ def draw_hypergraph(
     else:
         raise ValueError("e_style must be 'circle'")
 
-    draw_vertex(
+    _draw_utils.draw_vertex(
         ax,
         v_coor,
         v_label,
@@ -126,13 +142,12 @@ def draw_hypergraph(
         font_family,
         v_size,
         v_color,
-        e_color,
+        e_color if len(e_list) else v_color,
         v_line_width,
     )
 
-    plt.xlim((0, 1.0))
-    plt.ylim((0, 1.0))
-    plt.axis("off")
+    ax.set(xlim=(0, 1), ylim=(0, 1), aspect="equal")
+    ax.axis("off")
     fig.tight_layout()
     plt.show()
 
@@ -157,18 +172,14 @@ def _draw_single_dynamic_hypergraph(
     pull_e_strength: float = 1.0,
     pull_center_strength: float = 1.0,
 ):
-    import matplotlib.pyplot as plt
-
     assert isinstance(
         hg, eg.Hypergraph
     ), "The input object must be a EasyGraph's hypergraph object."
     assert e_style in ["circle"], "e_style must be 'circle'"
-    assert hg.num_e > 0, "g must be a non-empty structure"
-
     num_v, e_list = hg.num_v, deepcopy(hg.e_of_group(group_name)[0])
     # default configures
     v_color, e_color, e_fill_color = default_hypergraph_style(
-        hg.num_v, hg.num_e, v_color, e_color, e_fill_color
+        num_v, len(e_list), v_color, e_color, e_fill_color
     )
     v_size, v_line_width, e_line_width, font_size = default_size(
         num_v, e_list, v_size, v_line_width, e_line_width, font_size
@@ -197,7 +208,7 @@ def _draw_single_dynamic_hypergraph(
         pull_center_strength,
     )
     if e_style == "circle":
-        draw_circle_edge(
+        _draw_utils.draw_circle_edge(
             ax,
             v_coor,
             v_size,
@@ -209,7 +220,7 @@ def _draw_single_dynamic_hypergraph(
     else:
         raise ValueError("e_style must be 'circle'")
 
-    draw_vertex(
+    _draw_utils.draw_vertex(
         ax,
         v_coor,
         v_label,
@@ -220,10 +231,9 @@ def _draw_single_dynamic_hypergraph(
         v_color,
         v_line_width,
     )
-    plt.title(group_name, fontsize=title_font_size)
-    plt.xlim((0, 1.0))
-    plt.ylim((0, 1.0))
-    plt.axis("off")
+    ax.set_title(group_name, fontsize=title_font_size)
+    ax.set(xlim=(0, 1), ylim=(0, 1), aspect="equal")
+    ax.axis("off")
 
 
 def draw_dynamic_hypergraph(
@@ -252,26 +262,57 @@ def draw_dynamic_hypergraph(
     Parameters
     ----------
     G eg.Hypergraph
-    group_name_list The groups to visualize
+    group_name_list The groups to visualize, defaulting to all groups in order
     column_size The number of subplots placed in each row
     save_path path to save visualization
-    title_font_size The font size of tilte of each subplot
+    title_font_size The font size of each subplot title
+
+    Edge style lists covering the whole hypergraph follow the order of G.e,
+    even when only a subset of groups is drawn.
 
     """
     import math
 
     import matplotlib.pyplot as plt
 
-    # if group_name_list == None:
-    #     group_name_list = G.group_names
-    COLUMN_SIZE = 3 if column_size == None else column_size
+    from matplotlib.colors import is_color_like
+
+    if group_name_list is None:
+        group_name_list = G.group_names
+
+    lengths = [
+        len(value)
+        for value in (e_color, e_fill_color)
+        if isinstance(value, list) and not is_color_like(value)
+    ]
+    if isinstance(e_line_width, list):
+        lengths.append(len(e_line_width))
+    total = 0
+    offsets = {}
+    if lengths:
+        # G.e follows group order. Stop once no list can cover all edges.
+        selected = set(group_name_list)
+        longest = max(lengths)
+        for name, edges in G._raw_groups.items():
+            if name in selected:
+                offsets[name] = total
+            total += len(edges)
+            if total > longest:
+                break
+
+    def group_style(name, value, color=False):
+        if not isinstance(value, list) or len(value) != total or name not in offsets:
+            return value
+        if color and is_color_like(value):
+            return value
+        start = offsets[name]
+        return value[start : start + len(G._raw_groups[name])]
+
+    COLUMN_SIZE = 3 if column_size is None else column_size
     ROW_SIZE = math.ceil(len(group_name_list) / COLUMN_SIZE)
     fig = plt.figure()
 
-    sub = 1
-    for gn in group_name_list:
-        if sub > len(group_name_list):
-            break
+    for sub, gn in enumerate(group_name_list, start=1):
         tmp_ax = fig.add_subplot(ROW_SIZE, COLUMN_SIZE, sub)
         _draw_single_dynamic_hypergraph(
             G,
@@ -283,9 +324,9 @@ def draw_dynamic_hypergraph(
             v_size=v_size,
             v_color=v_color,
             v_line_width=v_line_width,
-            e_color=e_color,
-            e_fill_color=e_fill_color,
-            e_line_width=e_line_width,
+            e_color=group_style(gn, e_color, color=True),
+            e_fill_color=group_style(gn, e_fill_color, color=True),
+            e_line_width=group_style(gn, e_line_width),
             font_size=font_size,
             font_family=font_family,
             push_v_strength=push_v_strength,
@@ -293,7 +334,6 @@ def draw_dynamic_hypergraph(
             pull_e_strength=pull_e_strength,
             pull_center_strength=pull_center_strength,
         )
-        sub += 1
     fig.tight_layout()
     if save_path is not None:
         plt.savefig(save_path)
@@ -387,8 +427,8 @@ def draw_easygraph_nodes(
 
     Examples
     --------
-    >>> G = eg.dodecahedral_graph()
-    >>> nodes = eg.draw_easygraph_nodes(G, pos=eg.spring_layout(G))
+    >>> G = eg.path_graph(4)
+    >>> nodes = eg.draw_easygraph_nodes(G, pos=eg.circular_position(G))
 
 
 
@@ -412,10 +452,14 @@ def draw_easygraph_nodes(
     try:
         xy = np.asarray([pos[v] for v in nodelist])
     except KeyError as err:
-        raise eg.EasygraphError(f"Node {err} has no position.") from err
+        raise eg.EasyGraphError(f"Node {err} has no position.") from err
 
     if isinstance(alpha, Iterable):
-        node_color = apply_alpha(node_color, alpha, nodelist, cmap, vmin, vmax)
+        node_color = _draw_utils.apply_alpha(
+            node_color, alpha, nodelist, cmap, vmin, vmax
+        )
+        # Colors have already been mapped to RGBA.
+        cmap = vmin = vmax = None
         alpha = None
 
     node_collection = ax.scatter(
@@ -596,13 +640,16 @@ def draw_easygraph_edges(
     attribute (see examples).
 
     """
+    from numbers import Number
+
     import matplotlib as mpl
     import matplotlib.collections  # call as mpl.collections
     import matplotlib.colors  # call as mpl.colors
     import matplotlib.patches  # call as mpl.patches
-    import matplotlib.path  # call as mpl.path
     import matplotlib.pyplot as plt
     import numpy as np
+
+    from ._artists import _self_loop_path
 
     # The default behavior is to use LineCollection to draw edges for
     # undirected graphs (for performance reasons) and use FancyArrowPatches
@@ -666,10 +713,15 @@ def draw_easygraph_edges(
     # FancyArrowPatch handles color=None different from LineCollection
     if edge_color is None:
         edge_color = "k"
-    edgelist_tuple = list(map(tuple, edgelist))
 
-    # set edge positions
-    edge_pos = np.asarray([(pos[e[0]], pos[e[1]]) for e in edgelist])
+    # Keep edge styles aligned. Do not silently drop part of a styled list.
+    try:
+        edge_pos = np.asarray([(pos[e[0]], pos[e[1]]) for e in edgelist])
+    except KeyError as exc:
+        import warnings
+
+        warnings.warn(f"Node {exc} has no position. No edges were drawn.", stacklevel=2)
+        return []
 
     # Check if edge_color is an array of floats and map to edge_cmap.
     # This is the only case handled differently from matplotlib
@@ -721,7 +773,7 @@ def draw_easygraph_edges(
         arrow_collection = []
 
         if isinstance(arrowsize, list):
-            if len(arrowsize) != len(edge_pos):
+            if len(arrowsize) != len(edgelist):
                 raise ValueError("arrowsize should have the same length as edgelist")
         else:
             mutation_scale = arrowsize  # scale factor of arrow head
@@ -742,23 +794,8 @@ def draw_easygraph_edges(
                 # this is called with _screen space_ values so convert back
                 # to data space
                 data_loc = ax.transData.inverted().transform(posA)
-                v_shift = 0.1 * selfloop_ht
-                h_shift = v_shift * 0.5
-                # put the top of the loop first so arrow is not hidden by node
-                path = [
-                    # 1
-                    data_loc + np.asarray([0, v_shift]),
-                    # 4 4 4
-                    data_loc + np.asarray([h_shift, v_shift]),
-                    data_loc + np.asarray([h_shift, 0]),
-                    data_loc,
-                    # 4 4 4
-                    data_loc + np.asarray([-h_shift, 0]),
-                    data_loc + np.asarray([-h_shift, v_shift]),
-                    data_loc + np.asarray([0, v_shift]),
-                ]
-
-                ret = mpl.path.Path(ax.transData.transform(path), [1, 4, 4, 4, 4, 4, 4])
+                path = _self_loop_path(data_loc, 0.1 * selfloop_ht)
+                ret = ax.transData.transform_path(path)
             # if not, fall back to the user specified behavior
             else:
                 ret = base_connection_style(posA, posB, *args, **kwargs)
@@ -767,7 +804,14 @@ def draw_easygraph_edges(
 
         # FancyArrowPatch doesn't handle color strings
         arrow_colors = mpl.colors.colorConverter.to_rgba_array(edge_color, alpha)
-        for i, (src, dst) in zip(fancy_edges_indices, edge_pos):
+        node_index = None
+        if np.iterable(node_size):
+            node_index = {}
+            for index, node in enumerate(nodelist):
+                node_index.setdefault(node, index)
+
+        for i in fancy_edges_indices:
+            src, dst = edge_pos[i]
             x1, y1 = src
             x2, y2 = dst
             shrink_source = 0  # space from source to tail
@@ -777,10 +821,13 @@ def draw_easygraph_edges(
                 # Scale each factor of each arrow based on arrowsize list
                 mutation_scale = arrowsize[i]
 
-            if np.iterable(node_size):  # many node sizes
+            if node_index is not None:
                 source, target = edgelist[i][:2]
-                source_node_size = node_size[nodelist.index(source)]
-                target_node_size = node_size[nodelist.index(target)]
+                try:
+                    source_node_size = node_size[node_index[source]]
+                    target_node_size = node_size[node_index[target]]
+                except KeyError as exc:
+                    raise ValueError(f"{exc.args[0]!r} is not in the nodelist") from exc
                 shrink_source = to_marker_edge(source_node_size, node_shape)
                 shrink_target = to_marker_edge(target_node_size, node_shape)
             else:
@@ -849,13 +896,12 @@ def draw_easygraph_edges(
     # Draw the edges
     if use_linecollection:
         edge_viz_obj = _draw_networkx_edges_line_collection()
-        # Make sure selfloop edges are also drawn
-        selfloops_to_draw = [loop for loop in eg.selfloop_edges(G) if loop in edgelist]
-        if selfloops_to_draw:
-            fancy_edges_indices = [
-                edgelist_tuple.index(loop) for loop in selfloops_to_draw
-            ]
-            edge_pos = np.asarray([(pos[e[0]], pos[e[1]]) for e in selfloops_to_draw])
+        # EasyGraph includes attributes in its edge tuples. Only compare
+        # endpoints and keep the original index for colors and sizes.
+        fancy_edges_indices = [
+            i for i, edge in enumerate(edgelist) if edge[0] == edge[1]
+        ]
+        if fancy_edges_indices:
             arrowstyle = "-"
             _draw_networkx_edges_fancy_arrow_patch()
     else:
@@ -907,6 +953,7 @@ def draw_SHS_center(G, SHS, rate=1, style="center"):
     import matplotlib.pyplot as plt
     import numpy as np
 
+    SHS = _selected_nodes(G.nodes, SHS, strict=False)
     plt.figure(figsize=(8, 8))
     pos = eg.random_position(G)
     center = np.zeros((len(SHS), 2), float)
@@ -1048,7 +1095,7 @@ def draw_SHS_center(G, SHS, rate=1, style="center"):
                     )
                 k += 1
         for i in G.edges:
-            (u, v, t) = i
+            u, v = i[:2]
             if u in s and v in s:
                 p1 = [pos[i[0]][0], pos[i[1]][0]]
                 p2 = [pos[i[0]][1], pos[i[1]][1]]
@@ -1084,6 +1131,7 @@ def draw_SHS_center_kk(G, SHS, rate=1, style="center"):
     import matplotlib.pyplot as plt
     import numpy as np
 
+    SHS = _selected_nodes(G.nodes, SHS, strict=False)
     pos = eg.kamada_kawai_layout(G)
     center = np.zeros((len(SHS), 2), float)
     node = np.zeros((len(pos) - len(SHS), 2), float)
@@ -1253,7 +1301,7 @@ def draw_kamada_kawai(G, rate=1, style="side"):
 
     pos = eg.kamada_kawai_layout(G)
     node = np.zeros((len(pos), 2), float)
-    m, n = 0, 0
+    m = 0
     if rate == 1:
         for i in pos:
             node[m][0] = pos[i][0]
@@ -1364,65 +1412,7 @@ def draw_louvain_com(G, l_com):
     G : graph
     l_com : communities created by louvain algorithm
     """
-    import matplotlib.pyplot as plt
-    import numpy as np
-
-    plt.figure(figsize=(8, 8))
-    n = len(l_com)
-    colors = get_n_colors(n + 1)
-    com_pos = community_pos(n)
-    node = np.zeros((len(G.nodes), 2), float)
-    node_idx = np.zeros(len(G.nodes) + 1)
-    edge_label = edge_partition(G, l_com)
-    k = 0
-
-    for i in range(n):
-        n_pos = node_pos(len(l_com[i]))
-        com_list = list(l_com[i])
-        m = len(com_list)
-        start = k
-        for j in range(m):
-            node[k][0] = com_pos[i][0] + n_pos[j][0]
-            node[k][1] = com_pos[i][1] + n_pos[j][1]
-            node_idx[com_list[j]] = k
-            k += 1
-        plt.scatter(
-            node[start:k, 0],
-            node[start:k, 1],
-            marker="o",
-            color=colors[i],
-            edgecolors=colors[i],
-            s=300,
-            linewidth=0.5,
-            zorder=2,
-        )
-        for j in range(m):
-            x = int(node_idx[com_list[j]])
-            plt.text(
-                node[x][0],
-                node[x][1],
-                com_list[j],
-                fontsize=10,
-                verticalalignment="center",
-                horizontalalignment="center",
-                color="white",
-            )
-    for i in G.edges:
-        x = int(node_idx[int(i[0])])
-        y = int(node_idx[int(i[1])])
-        p1 = [node[x][0], node[y][0]]
-        p2 = [node[x][1], node[y][1]]
-        plt.plot(
-            p1,
-            p2,
-            color=colors[edge_label[(i[0], i[1])]],
-            linestyle="-",
-            alpha=0.3,
-            linewidth=1.5,
-            zorder=1,
-        )
-    plt.show()
-    return
+    _draw_communities(G, l_com)
 
 
 def draw_lpa_com(G, lpa_com):
@@ -1434,66 +1424,7 @@ def draw_lpa_com(G, lpa_com):
     G : graph
     lpa_com : communities created by LPA
     """
-    import matplotlib.pyplot as plt
-    import numpy as np
-
-    plt.figure(figsize=(8, 8))
-    list_lpa_com = list(lpa_com.values())
-    n = len(list_lpa_com)
-    colors = get_n_colors(n + 1)
-    com_pos = community_pos(n)
-    node = np.zeros((len(G.nodes), 2), float)
-    node_idx = np.zeros(len(G.nodes) + 1)
-    edge_label = edge_partition(G, list_lpa_com)
-    k = 0
-
-    for i in range(n):
-        cur_com = list_lpa_com[i]
-        m = len(cur_com)
-        n_pos = node_pos(m)
-        start = k
-        for j in range(m):
-            node[k][0] = com_pos[i][0] + n_pos[j][0]
-            node[k][1] = com_pos[i][1] + n_pos[j][1]
-            node_idx[cur_com[j]] = k
-            k += 1
-        plt.scatter(
-            node[start:k, 0],
-            node[start:k, 1],
-            marker="o",
-            color=colors[i],
-            edgecolors=colors[i],
-            s=300,
-            linewidth=0.5,
-            zorder=2,
-        )
-        for j in range(m):
-            x = int(node_idx[cur_com[j]])
-            plt.text(
-                node[x][0],
-                node[x][1],
-                cur_com[j],
-                fontsize=10,
-                verticalalignment="center",
-                horizontalalignment="center",
-                color="white",
-            )
-    for i in G.edges:
-        x = int(node_idx[int(i[0])])
-        y = int(node_idx[int(i[1])])
-        p1 = [node[x][0], node[y][0]]
-        p2 = [node[x][1], node[y][1]]
-        plt.plot(
-            p1,
-            p2,
-            color=colors[edge_label[(i[0], i[1])]],
-            linestyle="-",
-            alpha=0.3,
-            linewidth=1.5,
-            zorder=1,
-        )
-    plt.show()
-    return
+    _draw_communities(G, lpa_com.values())
 
 
 def draw_gm_com(G, gm_com):
@@ -1505,32 +1436,37 @@ def draw_gm_com(G, gm_com):
     G : graph
     gm_com : communities created by greedy modularity
     """
-    import matplotlib.pyplot as plt
-    import numpy as np
+    _draw_communities(G, gm_com)
 
-    plt.figure(figsize=(8, 8))
-    list_gm_com = [list(i) for i in gm_com]
-    n = len(list_gm_com)
+
+def _draw_communities(G, communities):
+    """Place each community on a circle around its own center."""
+    import warnings
+
+    import matplotlib.pyplot as plt
+
+    from matplotlib.patches import PathPatch
+
+    from ._artists import _self_loop_path
+
+    nodes = G.nodes
+    groups = [_selected_nodes(nodes, group, strict=False) for group in communities]
+    n = len(groups)
     colors = get_n_colors(n + 1)
     com_pos = community_pos(n)
-    node = np.zeros((len(G.nodes), 2), float)
-    node_idx = np.zeros(len(G.nodes) + 1)
-    edge_label = edge_partition(G, list_gm_com)
-    k = 0
-
-    for i in range(n):
-        cur_com = list_gm_com[i]
-        m = len(cur_com)
-        n_pos = node_pos(m)
-        start = k
-        for j in range(m):
-            node[k][0] = com_pos[i][0] + n_pos[j][0]
-            node[k][1] = com_pos[i][1] + n_pos[j][1]
-            node_idx[cur_com[j]] = k
-            k += 1
-        plt.scatter(
-            node[start:k, 0],
-            node[start:k, 1],
+    pos = {}
+    _, ax = plt.subplots(figsize=(8, 8))
+    ax.set_aspect("equal", adjustable="datalim")
+    for i, group in enumerate(groups):
+        if not group:
+            continue
+        offsets = node_pos(len(group))
+        for j, node in enumerate(group):
+            pos[node] = com_pos[i] + offsets[j]
+        x, y = zip(*(pos[node] for node in group))
+        ax.scatter(
+            x,
+            y,
             marker="o",
             color=colors[i],
             edgecolors=colors[i],
@@ -1538,41 +1474,51 @@ def draw_gm_com(G, gm_com):
             linewidth=0.5,
             zorder=2,
         )
-        for j in range(m):
-            x = int(node_idx[cur_com[j]])
-            plt.text(
-                node[x][0],
-                node[x][1],
-                cur_com[j],
+        for node in group:
+            ax.text(
+                *pos[node],
+                node,
                 fontsize=10,
                 verticalalignment="center",
                 horizontalalignment="center",
                 color="white",
             )
-    for i in G.edges:
-        x = int(node_idx[int(i[0])])
-        y = int(node_idx[int(i[1])])
-        p1 = [node[x][0], node[y][0]]
-        p2 = [node[x][1], node[y][1]]
-        plt.plot(
-            p1,
-            p2,
-            color=colors[edge_label[(i[0], i[1])]],
-            linestyle="-",
-            alpha=0.3,
-            linewidth=1.5,
-            zorder=1,
+    if len(pos) < len(G):
+        warnings.warn(
+            "Omitting nodes without a community and their edges.", stacklevel=3
         )
+    edge_label = edge_partition(G, groups)
+    loop_height = 0.1 * max(ax.dataLim.width, ax.dataLim.height, 1.0)
+    for edge in G.edges:
+        u, v = edge[:2]
+        if u not in pos or v not in pos:
+            continue
+        color = colors[edge_label[u, v]]
+        if u == v:
+            if len(pos) == 1:
+                # Keep autoscaling from stretching a lone loop over the axes.
+                ax.update_datalim([pos[u] - 0.5, pos[u] + 0.5])
+            loop = _self_loop_path(pos[u], loop_height)
+            ax.add_patch(
+                PathPatch(loop, fill=False, edgecolor=color, alpha=0.3, linewidth=1.5)
+            )
+        else:
+            ax.plot(
+                *zip(pos[u], pos[v]),
+                color=color,
+                linestyle="-",
+                alpha=0.3,
+                linewidth=1.5,
+                zorder=1,
+            )
     plt.show()
-    return
 
 
 def get_n_colors(n):
+    import matplotlib.pyplot as plt
     import numpy as np
 
-    from matplotlib import cm
-
-    viridis = cm.get_cmap("viridis", n)
+    viridis = plt.get_cmap("viridis", n)
     colors = viridis(np.linspace(0, 1, n))
     return colors
 
@@ -1584,12 +1530,9 @@ def community_pos(n, scale=10):
     Parameters
     ----------
     n : number of communities
-    scale : parameter for sprint_layout
+    scale : radius of the circle of community centers
     """
-    graph = eg.Graph()
-    graph.add_nodes(range(n))
-    pos = eg.spring_layout(graph, scale=scale)
-    return pos
+    return eg.circular_position(range(n), scale=scale)
 
 
 def node_pos(n, scale=2):
@@ -1599,12 +1542,9 @@ def node_pos(n, scale=2):
     Parameters
     ----------
     n : number of nodes
-    scale : parameter for sprint_layout
+    scale : radius of the circle within a community
     """
-    graph = eg.Graph()
-    graph.add_nodes(range(n))
-    pos = eg.spring_layout(graph, scale=scale)
-    return pos
+    return eg.circular_position(range(n), scale=scale)
 
 
 def edge_partition(G, community):
@@ -1616,16 +1556,17 @@ def edge_partition(G, community):
     G : the graph
     community : communities of the graph
     """
-    edge_label = {}
+    membership = {}
+    for i, group in enumerate(community):
+        for node in group:
+            membership.setdefault(node, i)
     n = len(community)
+    edge_label = {}
     for edge in G.edges:
-        for i in range(n):
-            if edge[0] in community[i] and edge[1] in community[i]:
-                edge_label[(edge[0], edge[1])] = i
-                break
-            elif edge[0] in community[i] or edge[1] in community[i]:
-                edge_label[(edge[0], edge[1])] = n
-                break
+        u, v = edge[:2]
+        if u in membership or v in membership:
+            a, b = membership.get(u), membership.get(v)
+            edge_label[u, v] = a if a == b else n
     return edge_label
 
 

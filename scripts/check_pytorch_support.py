@@ -130,14 +130,19 @@ def build_policy(metadata, python_versions, checked_at=None):
     """
     python_versions = sorted(set(python_versions), key=_python_pair)
     python_pairs = {value: _python_pair(value) for value in python_versions}
+    releases = metadata.get("releases") if isinstance(metadata, dict) else None
+    if not isinstance(releases, dict):
+        raise ValueError("Expected a PyPI releases mapping")
     candidates = []
-    for release, files in metadata.get("releases", {}).items():
+    for release, files in releases.items():
         try:
             version = Version(release)
         except InvalidVersion:
             continue
         if version < MINIMUM_TORCH or version.is_prerelease or version.is_devrelease:
             continue
+        if not isinstance(files, list) or not all(isinstance(f, dict) for f in files):
+            raise ValueError("Invalid PyPI file list for torch " + release)
         for file_info in files:
             if file_info.get("packagetype") != "bdist_wheel" or file_info.get("yanked"):
                 continue
@@ -221,8 +226,42 @@ def fetch_metadata():
         return json.load(response)
 
 
+def _supported_pairs(policy):
+    try:
+        return {
+            (row["python_version"], row["target_id"])
+            for row in policy["support"]
+            if row["torch_version"]
+        }
+    except (KeyError, TypeError) as error:
+        raise ValueError("Invalid PyTorch compatibility policy") from error
+
+
 def write_policy(policy, destination):
-    destination = Path(destination)
+    destination = Path(destination).resolve()
+    # --output can also name the packaged file, including through a link.
+    if destination == POLICY_PATH.resolve() or (
+        destination.exists()
+        and POLICY_PATH.exists()
+        and destination.samefile(POLICY_PATH)
+    ):
+        if not set(DEFAULT_PYTHONS).issubset(policy["python_versions"]):
+            raise ValueError(
+                "The packaged policy must cover all supported Python versions. "
+                "Use --output with a separate file for a partial report."
+            )
+        supported = _supported_pairs(policy)
+        if POLICY_PATH.exists():
+            previous = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
+            lost = _supported_pairs(previous) - supported
+            if lost:
+                raise ValueError(
+                    "The packaged policy would lose torch support for "
+                    + ", ".join(f"{v}/{target}" for v, target in sorted(lost))
+                    + ". Use --output with a separate file to review the changes."
+                )
+        if not any(version in DEFAULT_PYTHONS for version, _ in supported):
+            raise ValueError("PyPI releases contain no eligible torch wheels")
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(json.dumps(policy, indent=2) + "\n", encoding="utf-8")
 
@@ -267,7 +306,11 @@ def print_table(policy):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--python-versions", nargs="+", default=DEFAULT_PYTHONS, metavar="MAJOR.MINOR"
+        "--python-versions",
+        nargs="+",
+        default=DEFAULT_PYTHONS,
+        metavar="MAJOR.MINOR",
+        help="select Python versions for a report (default: all supported versions)",
     )
     parser.add_argument(
         "--output", type=Path, help="write the resulting JSON to this path"
@@ -275,7 +318,7 @@ def main(argv=None):
     parser.add_argument(
         "--write-policy",
         action="store_true",
-        help="explicitly refresh easygraph/_torch_compatibility.json",
+        help="refresh easygraph/_torch_compatibility.json for all supported versions",
     )
     parser.add_argument(
         "--pypi-json",

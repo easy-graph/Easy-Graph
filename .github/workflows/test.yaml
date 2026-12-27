@@ -2,12 +2,31 @@ name: Test the package with pytest
 
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      sdist_run_id:
+        required: true
+        type: string
   pull_request:
     branches:
       - pybind11
+      - test/release-1.7
   push:
     branches:
       - pybind11
+      - test/release-1.7
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CUDA_VISIBLE_DEVICES: ""
+  EASYGRAPH_ENABLE_GPU: "OFF"
+  MPLBACKEND: Agg
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  PIP_EXTRA_INDEX_URL: https://download.pytorch.org/whl/cpu
 
 jobs:
   pytest:
@@ -16,31 +35,112 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # ubuntu 22.04 has deprecated python 3.6
-        python-version: [ "3.8", "3.9", "3.10","3.11", "3.12"]
+        python-version: ${{ fromJSON(inputs.sdist_run_id && '["3.12"]' || '["3.8", "3.9", "3.10", "3.11", "3.12"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           submodules: recursive
+          persist-credentials: false
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Installing dependencies
-        uses: py-actions/py-dependency-install@v4
+      - name: Build the PR source distribution
+        if: matrix.python-version == '3.12' && !inputs.sdist_run_id
+        run: |
+          python -m pip install build
+          python -m build --sdist
+
+      - name: Fetch the selected source distribution
+        if: inputs.sdist_run_id != ''
+        uses: actions/download-artifact@v4
         with:
-          path: "requirements.txt"
+          name: cibw-sdist
+          path: dist
+          run-id: ${{ inputs.sdist_run_id }}
+          github-token: ${{ github.token }}
 
-      - name: Installing test dependencies
+      - name: Install the exact sdist and test outside the checkout
+        if: matrix.python-version == '3.12'
         run: |
-          pip install pytest
+          archives=("$GITHUB_WORKSPACE"/dist/*.tar.gz)
+          [[ ${#archives[@]} == 1 && -f "${archives[0]}" ]]
+          cd "$(mktemp -d)"
+          python -m venv env
+          source env/bin/activate
+          echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
+          python -m pip install --no-cache-dir packaging "${archives[0]}"
+          python -m pip check
+          python -I "$GITHUB_WORKSPACE/scripts/wheel_smoke.py"
 
-      - name: Build and install package
+      - name: Build and test older Python versions
+        if: matrix.python-version != '3.12'
         run: |
-          pip install .
+          python -m pip install ".[test]"
+          python -m pytest -m "not gpu" easygraph
 
-      - name: Test with pytest
+      - name: Install CPU test dependencies
+        if: matrix.python-version == '3.12'
         run: |
-          pytest easygraph --disable-warnings
+          sudo apt-get update
+          sudo apt-get install -y graphviz libgraphviz-dev
+          python -m pip install pytest networkx lxml pygraphviz pyyaml
+
+      - name: Run all four pytest.ini groups and require native and boundary tests
+        if: matrix.python-version == '3.12'
+        run: |
+          cd "$(mktemp -d)"
+          # Expose the scripts used by tests without adding the checkout to sys.path.
+          ln -s "$GITHUB_WORKSPACE/scripts" scripts
+          # A stdin script gives spawned workers a non-existent <stdin> file.
+          python -I -c '
+          import sys
+          from importlib.metadata import distribution
+          from pathlib import Path
+          import cpp_easygraph
+          import easygraph
+          import pytest
+
+          dist = distribution("Python-EasyGraph")
+          for module, name in (
+              (easygraph, "easygraph/__init__.py"),
+              (cpp_easygraph, Path(cpp_easygraph.__file__).name),
+          ):
+              path = Path(module.__file__).resolve()
+              assert path == dist.locate_file(name).resolve(), path
+              print(f"{module.__name__} loaded from {path}")
+          sys.path.append(str(Path.cwd()))
+          raise SystemExit(pytest.main())
+          ' -c "$GITHUB_WORKSPACE/pytest.ini" -m "not gpu" --junitxml=cpu.xml \
+            "$GITHUB_WORKSPACE"/{easygraph,tests/gpu,scripts/tests,cpp_easygraph/functions/community/tests}
+          python -I - <<'PY'
+          import xml.etree.ElementTree as ET
+          passed = {
+              case.get("classname", "")
+              for case in ET.parse("cpu.xml").iter("testcase")
+              if all(case.find(tag) is None for tag in ("skipped", "failure", "error"))
+          }
+          for group in (
+              "easygraph", "scripts.tests.test_releaseci", "scripts.tests.test_cuda_wheel",
+              "cpp_easygraph.functions.community.tests",
+              "tests.gpu.test_csr_archive",
+              "tests.gpu.test_query_labels", "tests.gpu.test_capability_dispatch",
+          ):
+              if not any(name == group or name.startswith(group + ".") for name in passed):
+                  raise SystemExit(f"No tests passed in {group}")
+          PY
+
+      - name: Compare CPU operators against independent references
+        if: matrix.python-version == '3.12'
+        run: python -I scripts/gpu/verify_operators.py --counts 0
+
+      - name: Check removal from the sdist test environment
+        if: matrix.python-version == '3.12'
+        run: |
+          cd "$(mktemp -d)"
+          python -I -c 'import sys; assert sys.prefix != sys.base_prefix'
+          python -m pip uninstall -y Python-EasyGraph
+          python -I -c 'from importlib.util import find_spec; assert not find_spec("easygraph") and not find_spec("cpp_easygraph")'

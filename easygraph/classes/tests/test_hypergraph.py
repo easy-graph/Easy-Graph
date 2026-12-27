@@ -2,8 +2,12 @@ import sys
 
 from copy import deepcopy
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
+
+
+pytest.importorskip("torch")
 
 
 @pytest.fixture()
@@ -31,33 +35,33 @@ def g3():
 
 def test_expansion(g3):
     star_expansion_graph = g3.get_star_expansion()
-    node_clique_expansion_graph = g3.get_clique_expansion()
-    edge_clique_expansion_graph = g3.get_clique_expansion()
-    print(star_expansion_graph.edges)
-    print(node_clique_expansion_graph.edges)
-    print(edge_clique_expansion_graph.edges)
+    assert len(star_expansion_graph) == g3.num_v + g3.num_e
+    assert star_expansion_graph.number_of_edges() == g3.incidence_matrix.nnz
+    assert len(g3.get_clique_expansion()) == g3.num_v
+    assert len(g3.get_linegraph()) == g3.num_e
 
 
 def test_property(g1, g2):
     assert g2.distance(1, 2) == 1
     assert g2.diameter() == 2
-    assert g1.adjacency_matrix != None
-    assert g1.edge_adjacency_matrix != None
-    assert g2.adjacency_matrix != None
-    assert g2.edge_adjacency_matrix != None
+    assert g1.adjacency_matrix().shape == (g1.num_v, g1.num_v)
+    assert g1.edge_adjacency_matrix().shape == (g1.num_e, g1.num_e)
+    assert g2.adjacency_matrix().shape == (g2.num_v, g2.num_v)
+    assert g2.edge_adjacency_matrix().shape == (g2.num_e, g2.num_e)
 
 
 def test_save(g1, tmp_path):
     from easygraph import load_structure
 
-    print("g1:", g1, g1.e)
-    g1.save(tmp_path / "g1")
-    g2 = load_structure(tmp_path / "g1")
+    g1.add_hyperedges([1, 5], e_weight=2.5, e_property={"label": "extra"})
+    expected = deepcopy(g1.e)
+    path = tmp_path / "g1"
+    g1.save(path)
+    restored = load_structure(path)
 
-    for e1, e2 in zip(g1.e[0], g2.e[0]):
-        assert e1 == e2
-    for w1, w2 in zip(g1.e[1], g2.e[1]):
-        assert w1 == w2
+    assert restored.num_v == g1.num_v == 6
+    assert restored.num_e == g1.num_e == 4
+    assert restored.e == expected
 
 
 # test construction
@@ -970,32 +974,25 @@ def test_v2v_message_passing(g1):
     assert pytest.approx(gt_mean, rel=1e-6) == res_mean.cpu()
 
 
-@pytest.mark.skipif(
-    sys.version_info.major <= 3 and sys.version_info.minor < 7,
-    reason="python requires >= 3.7",
-)
-# def test_graph_and_hypergraph():
-#     import torch
-#
-#     g = eg.Graph()
-#     g.add_nodes([0, 1, 2, 3])
-#     g.add_edges(
-#         [(0, 1), (0, 2), (1, 3)], [{"weight": 1.0}, {"weight": 1.0}, {"weight": 1.0}]
-#     )
-#     hg = eg.Hypergraph.from_graph(g)
-#     _mm = torch.sparse.mm
-#     est_A = _mm(_mm(g.D_v_neg_1_2, g.A), g.D_v_neg_1_2) + torch.eye(4).to_sparse()
-#     assert pytest.approx(est_A.to_dense() / 2) == hg.L_HGNN.to_dense()
-
-
-@pytest.mark.skip(reason="skip")
 def test_get_linegraph():
-    num_v = 5
-    e_list = [[0, 1], [1, 2, 3], [0, 3, 4]]
-    e_weight = [1.0, 0.5, 2.0]
-    v_weight = [0.2, 0.3, 0.4, 0.5, 0.6]
-
-    hg = eg.Hypergraph(num_v=num_v, e_list=e_list, e_weight=e_weight)
-    lg = hg.get_clique_expansion()
-    assert lg.edges == [[0, 1], [0, 2], [1, 2]]
-    assert lg.nodes == [0, 1, 2]
+    hg = eg.Hypergraph(
+        5, e_list=[[0, 1], [1, 2, 3], [0, 3, 4]], e_weight=[1.0, 0.5, 2.0]
+    )
+    line = hg.get_linegraph()
+    assert set(line.nodes) == {0, 1, 2}
+    assert {(min(u, v), max(u, v), d["weight"]) for u, v, d in line.edges} == {
+        (0, 1, 1),
+        (0, 2, 1),
+        (1, 2, 1),
+    }
+    clique = hg.get_clique_expansion()
+    assert set(clique.nodes) == set(range(5))
+    assert {(min(u, v), max(u, v)) for u, v, _ in clique.edges} == {
+        (0, 1),
+        (1, 2),
+        (2, 3),
+        (1, 3),
+        (0, 3),
+        (0, 4),
+        (3, 4),
+    }

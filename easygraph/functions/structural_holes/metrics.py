@@ -1,10 +1,16 @@
 import math
 import random
+import warnings
+
+from collections import Counter
+from collections import deque
 
 import easygraph as eg
-import numpy as np
 
-from easygraph.utils import *
+from easygraph.functions._node_checks import warn_missing
+from easygraph.utils import not_implemented_for
+
+from ._communities import known_communities
 
 
 __all__ = [
@@ -14,17 +20,51 @@ __all__ = [
 ]
 
 
+def _known_nodes(G, nodes):
+    labels = dict.fromkeys(nodes)
+    selected = [v for v in labels if v in G]
+    if len(selected) != len(labels):
+        warn_missing(
+            next(v for v in labels if v not in G), hint="Skipping missing nodes."
+        )
+    return selected
+
+
+def _distance_sum(G):
+    n = len(G)
+    penalty = (n**3 + 2) // 3
+    # Small native and dense weighted problems benefit from a contiguous
+    # matrix. Stream the rows on larger or sparse inputs.
+    native = getattr(G, "cflag", False)
+    dense = n <= 1024 and G.number_of_edges() * 8 >= n * n
+    if not G.is_directed() and native and (n <= 192 or dense):
+        rows = eg.Floyd(G).values()
+    else:
+        unit = all(d.get("weight", 1) == 1 for _, _, d in G.edges)
+        if dense and not unit and not G.is_directed():
+            rows = eg.Floyd(G).values()
+        else:
+            distance = eg.single_source_bfs if unit else eg.single_source_dijkstra
+            return sum(
+                sum(row.values()) + (n - len(row)) * penalty
+                for row in (distance(G, v) for v in G)
+            )
+    return sum(penalty if d == math.inf else d for row in rows for d in row.values())
+
+
 @not_implemented_for("multigraph")
 def sum_of_shortest_paths(G, S):
-    r"""Returns the difference between the sum of lengths of all pairs shortest paths in G and the one in G\S.
-    The experiment ml_metrics in [1]_
+    r"""Measure the change in total shortest-path distance after deleting S.
+
+    Each ordered pair with no path contributes ceil(n³ / 3), using the
+    vertex count of its own graph. Edge weights must be finite and nonnegative.
 
     Parameters
     ----------
     G: easygraph.Graph or easygraph.DiGraph
 
-    S: list of int
-        A list of nodes witch are structural hole spanners.
+    S: iterable of node labels
+        Nodes to remove once. Unknown labels issue a warning and are skipped.
 
     Returns
     -------
@@ -44,38 +84,27 @@ def sum_of_shortest_paths(G, S):
     .. [1] https://dl.acm.org/profile/81484650642
 
     """
-    mat_G = eg.Floyd(G)
-    sum_G = 0
-    inf_const_G = math.ceil((G.number_of_nodes() ** 3) / 3)
-    for i in mat_G.values():
-        for j in i.values():
-            if math.isinf(j):
-                j = inf_const_G
-            sum_G += j
-    G_S = G.copy()
-    G_S.remove_nodes(S)
-    mat_G_S = eg.Floyd(G_S)
-    sum_G_S = 0
-    inf_const_G_S = math.ceil((G_S.number_of_nodes() ** 3) / 3)
-    for i in mat_G_S.values():
-        for j in i.values():
-            if math.isinf(j):
-                j = inf_const_G_S
-            sum_G_S += j
-    return sum_G_S - sum_G
+    selected = _known_nodes(G, S)
+    if not selected:
+        return 0
+    before = _distance_sum(G)
+    remaining = G.copy()
+    remaining.remove_nodes(selected)
+    return _distance_sum(remaining) - before
 
 
 @not_implemented_for("multigraph")
 def nodes_of_max_cc_without_shs(G, S):
-    r"""Returns the number of nodes in the maximum connected component in graph G\S.
-    The experiment ml_metrics in [1]_
+    r"""Count nodes in the largest component after deletion of S.
+
+    Directed inputs use weak connectivity. An empty remainder gives zero.
 
     Parameters
     ----------
     G: easygraph.Graph or easygraph.DiGraph
 
-    S: list of int
-        A list of nodes witch are structural hole spanners.
+    S: iterable of node labels
+        Nodes to remove once. Unknown labels issue a warning and are skipped.
 
     Returns
     -------
@@ -94,21 +123,14 @@ def nodes_of_max_cc_without_shs(G, S):
     .. [1] https://dl.acm.org/profile/81484650642
 
     """
-    G_S = G.copy()
-    G_S.remove_nodes(S)
-    ccs = eg.connected_components(G_S)
-    max_num = 0
-    for cc in ccs:
-        if len(cc) > max_num:
-            max_num = len(cc)
-    return max_num
-
-
-class NodeParams:
-    def __init__(self, active, inWeight, threshold):
-        self.active = active
-        self.inWeight = inWeight
-        self.threshold = threshold
+    selected = _known_nodes(G, S)
+    if selected:
+        G = G.copy()
+        G.remove_nodes(selected)
+    components = (
+        eg.weakly_connected_components if G.is_directed() else eg.connected_components
+    )
+    return max(map(len, components(G)), default=0)
 
 
 @not_implemented_for("multigraph")
@@ -122,6 +144,8 @@ def structural_hole_influence_index(
     randSeedIter=10,
     countIterations=100,
     Directed=True,
+    *,
+    seed=None,
 ):
     """Returns the SHII metric of each seed.
 
@@ -129,7 +153,7 @@ def structural_hole_influence_index(
     ----------
     G_original: easygraph.Graph or easygraph.DiGraph
 
-    S: list of int
+    S: iterable of node labels
         A list of nodes which are structural hole spanners.
 
     C: list of list
@@ -153,7 +177,14 @@ def structural_hole_influence_index(
         Number of monte carlo simulations to be used.
 
     Directed: bool, default is True
-        Whether the graph is directed or not.
+        Follow outgoing edges by default. False uses the undirected projection.
+
+    seed : int, optional
+        Use an independent random generator to reproduce a run. The IC model
+        retains EasyGraph's activation rule with a fresh uniform threshold
+        and an independent uniform draw plus 0.1. The order of draws changed
+        when thresholds began to be generated on demand. Supply one community
+        for each node. An incomplete assignment warns and returns an empty dict.
 
     Returns
     -------
@@ -170,214 +201,114 @@ def structural_hole_influence_index(
     .. [2] https://github.com/LifangHe/KDD16_HAM/tree/master/SHII_metric
 
     """
-    if not Directed:
-        G = eg.DiGraph()
-        for edge in G_original.edges:
-            G.add_edge(edge[0], edge[1])
-            G.add_edge(edge[1], edge[0])
+    if model not in ("IC", "LT"):
+        raise ValueError("model must be 'IC' or 'LT'")
+    if not math.isfinite(seedRatio) or seedRatio < 0:
+        raise ValueError("seedRatio must be finite and nonnegative")
+    if randSeedIter < 1 or countIterations < 1:
+        raise ValueError("randSeedIter and countIterations must be positive")
+
+    G = G_original
+    seeds = _known_nodes(G, S)
+    if not seeds:
+        return {}
+    groups = known_communities(G, C)
+    community = {v: i for i, group in enumerate(groups) for v in group}
+    for v in G:
+        if v not in community:
+            warnings.warn(
+                f"Node {v!r} has no community. Assign every node before measuring"
+                " influence.",
+                stacklevel=2,
+            )
+            return {}
+
+    # The undirected projection includes both directions exactly once,
+    # including on inputs with reciprocal edges. Keep isolates in the domain.
+    project = not Directed and G.is_directed()
+    if project:
+        neighbors = {v: tuple(dict.fromkeys(G.all_neighbors(v))) for v in G}
     else:
-        G = G_original.copy()
-    # form pair like {node_1:community_label_1,node_2:community_label_2}
-    node_label_pair = {}
-    for community_label in range(len(C)):
-        for node_i in range(len(C[community_label])):
-            node_label_pair[C[community_label][node_i]] = community_label
-    # print(node_label_pair)
-    seed_shii_pair = {}
-    for community_label in range(len(C)):
-        nodesInCommunity = []
-        seedSetInCommunity = []
-        for node in node_label_pair.keys():
-            if node_label_pair[node] == community_label:
-                nodesInCommunity.append(node)
-                if node in S:
-                    seedSetInCommunity.append(node)
-
-        seedSetSize = int(math.ceil(len(nodesInCommunity) * seedRatio))
-
-        if len(seedSetInCommunity) == 0:
-            continue
-
-        for seed in seedSetInCommunity:
-            print(">>>>>> processing seed ", seed, " now.")
-            oneSeedSet = []
-            if node not in oneSeedSet:
-                oneSeedSet.append(seed)
-            seedNeighborSet = []
-            # using BFS to add neighbors of the SH spanner to the seedNeighborSet as seed candidates
-            queue = []
-            queue.append(seed)
-            while len(queue) > 0:
-                cur_node = queue[0]
-                count_neighbor = 0
-                for neighbor in G.neighbors(node=cur_node):
-                    if neighbor not in seedNeighborSet:
-                        seedNeighborSet.append(neighbor)
-                    count_neighbor = count_neighbor + 1
-                if count_neighbor > 0:
-                    if (
-                        len(queue) == 1
-                        and len(oneSeedSet) + len(seedNeighborSet) < seedSetSize
-                    ):
-                        for node in seedNeighborSet:
-                            if node not in oneSeedSet:
-                                oneSeedSet.append(node)
-                            queue.append(node)
-                        seedNeighborSet.clear()
-                queue.pop(0)
-
-            avg_censor_score_1 = 0.0
-            avg_censor_score_2 = 0.0
-
-            for randIter in range(randSeedIter):
-                if randIter % 5 == 0:
-                    print("seed ", seed, ": ", randIter, " in ", randSeedIter)
-                randSeedSet = []
-                for node in oneSeedSet:
-                    randSeedSet.append(node)
-                seedNeighbors = []
-                for node in seedNeighborSet:
-                    seedNeighbors.append(node)
-                while len(seedNeighbors) > 0 and len(randSeedSet) < seedSetSize:
-                    r = random.randint(0, len(seedNeighbors) - 1)
-                    if seedNeighbors[r] not in randSeedSet:
-                        randSeedSet.append(seedNeighbors[r])
-                    seedNeighbors.pop(r)
-
+        neighbors = {v: tuple(G.neighbors(v)) for v in G}
+    counts = Counter(community.values())
+    if model == "LT":
+        if G.is_directed() and Directed:
+            degree = G.in_degree()
+        else:
+            degree = {v: len(row) for v, row in neighbors.items()}
+    rng = random if seed is None else random.Random(seed)
+    scores = {}
+    for source in seeds:
+        group = community[source]
+        size = max(1, math.ceil(counts[group] * seedRatio))
+        chosen, candidates = _seed_frontier(neighbors, source, size)
+        sample = min(size - len(chosen), len(candidates))
+        total = 0.0
+        for _ in range(randSeedIter):
+            initial = chosen + rng.sample(candidates, sample)
+            for _ in range(countIterations):
                 if model == "IC":
-                    censor_score_1, censor_score_2 = _independent_cascade(
-                        G,
-                        randSeedSet,
-                        community_label,
-                        countIterations,
-                        node_label_pair,
-                    )
-                elif model == "LT":
-                    censor_score_1, censor_score_2 = _linear_threshold(
-                        G,
-                        randSeedSet,
-                        community_label,
-                        countIterations,
-                        node_label_pair,
-                    )
-                avg_censor_score_1 += censor_score_1 / randSeedIter
-                avg_censor_score_2 += censor_score_2 / randSeedIter
-                # print("seed ", seed, " avg_censor_score in ", randIter, "is ", censor_score_1 / randSeedIter)
-            if variant:
-                seed_shii_pair[seed] = avg_censor_score_2
-            else:
-                seed_shii_pair[seed] = avg_censor_score_1
-    return seed_shii_pair
+                    active = _cascade(neighbors, initial, rng)
+                else:
+                    active = _threshold(neighbors, initial, degree, rng)
+                insiders = sum(community[v] == group for v in active)
+                outsiders = len(active) - insiders
+                total += outsiders / (insiders if variant else len(active))
+        scores[source] = total / (countIterations * randSeedIter)
+    return scores
 
 
-def _independent_cascade(G, S, community_label, countIterations, node_label_pair):
-    avg_result_1 = 0
-    avg_result_2 = 0
-    N = G.number_of_nodes()
-    for b in range(countIterations):
-        # print(b, " in ", countIterations)
-        p_vw = np.zeros((N, N))  # 节点被激活时，激活其它节点的概率,a对b的影响等于b对a的影响
-        for random_i in range(N):
-            for random_j in range(random_i + 1, N):
-                num = random.random()
-                p_vw[random_i][random_j] = num
-                p_vw[random_j][random_i] = num
-        Q = []
-        activeNodes = []
-        for v in S:
-            Q.append(v)
-            activeNodes.append(v)
-        while len(Q) > 0:
-            v = Q[0]
-            for neighbor in G.neighbors(node=v):
-                if neighbor not in activeNodes:
-                    toss = random.random() + 0.1
-                    if v <= 0 or neighbor <= 0:
-                        print(v, neighbor)
-                    # if toss>0.5:
-                    #     activeNodes.append(neighbor)
-                    #     Q.append(neighbor)
-                    if toss >= p_vw[v - 1][neighbor - 1]:
-                        activeNodes.append(neighbor)
-                        Q.append(neighbor)
-            Q.pop(0)
-        self_cov = 0
-        total_cov = 0
-        uniqueActiveNodes = []
-        for i in activeNodes:
-            if i not in uniqueActiveNodes:
-                uniqueActiveNodes.append(i)
-        for v in uniqueActiveNodes:
-            total_cov += 1
-            if node_label_pair[v] == community_label:
-                self_cov += 1
-        censor_score_1 = (total_cov - self_cov) / total_cov
-        censor_score_2 = (total_cov - self_cov) / self_cov
-        avg_result_1 += censor_score_1 / countIterations
-        avg_result_2 += censor_score_2 / countIterations
-    return avg_result_1, avg_result_2
+def _seed_frontier(neighbors, source, size):
+    """Take complete BFS levels, then sample the final level without replacement."""
+    chosen = [source]
+    seen = {source}
+    frontier = [source]
+    while frontier and len(chosen) < size:
+        following = []
+        for v in frontier:
+            for w in neighbors[v]:
+                if w not in seen:
+                    seen.add(w)
+                    following.append(w)
+        if len(chosen) + len(following) >= size:
+            return chosen, following
+        chosen.extend(following)
+        frontier = following
+    return chosen, []
 
 
-def _linear_threshold(G, S, community_label, countIterations, node_label_pair):
-    tol = 0.00001
-    avg_result_1 = 0
-    avg_result_2 = 0
-    for b in range(countIterations):
-        activeNodes = []
-        # T is the set of nodes that are to be processed
-        T = []
-        Q = {}
-        for v in S:
-            activeNodes.append(v)
-            for neighbor in G.neighbors(node=v):
-                if neighbor not in S:
-                    weight_degree = 1.0 / float(G.in_degree()[neighbor])
-                    if neighbor not in Q.keys():
-                        np = NodeParams(False, weight_degree, random.random())
-                        Q[neighbor] = np
-                        T.append(neighbor)
-                    else:
-                        Q[neighbor].inWeight += weight_degree
+def _cascade(neighbors, initial, rng):
+    active = set(initial)
+    queue = deque(initial)
+    while queue:
+        v = queue.popleft()
+        for w in neighbors[v]:
+            # Each pair gets at most one trial. Generate its threshold here
+            # instead of indexing an n-by-n array with user-supplied labels.
+            if w not in active and rng.random() + 0.1 >= rng.random():
+                active.add(w)
+                queue.append(w)
+    return active
 
-        while len(T) > 0:
-            u = T[0]
-            if Q[u].inWeight >= Q[u].threshold + tol and not Q[u].active:
-                activeNodes.append(u)
-                Q[u].active = True
-                for neighbor in G.neighbors(node=u):
-                    if neighbor in S:
-                        continue
-                    weight_degree = 1.0 / float(G.in_degree()[neighbor])
-                    if neighbor not in Q.keys():
-                        np = NodeParams(False, weight_degree, random.random())
-                        Q[neighbor] = np
-                        T.append(neighbor)
-                    else:
-                        if not Q[neighbor].active:
-                            T.append(neighbor)
-                            Q[neighbor].inWeight += weight_degree
-                            if Q[neighbor].inWeight - 1 > tol:
-                                print("Error: the inweight for a node is > 1.")
-            T.pop(0)
 
-        T.clear()
-        Q.clear()
-
-        self_cov = 0
-        total_cov = 0
-        uniqueActiveNodes = []
-        for i in activeNodes:
-            if i not in uniqueActiveNodes:
-                uniqueActiveNodes.append(i)
-        for v in uniqueActiveNodes:
-            total_cov += 1
-            if node_label_pair[v] == community_label:
-                self_cov += 1
-        censor_score_1 = (total_cov - self_cov) / total_cov  # ==> SHII
-        censor_score_2 = (total_cov - self_cov) / self_cov
-        avg_result_1 += censor_score_1 / countIterations
-        avg_result_2 += censor_score_2 / countIterations
-    return avg_result_1, avg_result_2
+def _threshold(neighbors, initial, degree, rng):
+    active = set(initial)
+    queue = deque(initial)
+    remaining = {}
+    while queue:
+        v = queue.popleft()
+        for w in neighbors[v]:
+            if w in active:
+                continue
+            if w not in remaining:
+                remaining[w] = rng.random() + 1.0e-5
+            if not math.isfinite(degree[w]) or degree[w] <= 0:
+                raise ValueError("The LT model needs positive finite incoming strength")
+            remaining[w] -= 1.0 / degree[w]
+            if remaining[w] <= 0:
+                active.add(w)
+                queue.append(w)
+    return active
 
 
 if __name__ == "__main__":

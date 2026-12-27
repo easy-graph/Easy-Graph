@@ -1,3 +1,5 @@
+from warnings import warn
+
 import easygraph as eg
 
 from easygraph.utils.exception import EasyGraphError
@@ -78,7 +80,7 @@ def circular_position(G, center=None, scale=1):
     if len(G) == 0:
         pos = {}
     elif len(G) == 1:
-        pos = {G.nodes[0]: center}
+        pos = {next(iter(G)): center}
     else:
         theta = np.linspace(0, 1, len(G), endpoint=False) * 2 * np.pi
         theta = theta.astype(np.float32)
@@ -124,12 +126,14 @@ def shell_position(G, nlist=None, scale=1, center=None):
 
     if len(G) == 0:
         return {}
-    if len(G) == 1:
-        return {G.nodes[0]: center}
-
     if nlist is None:
-        # draw the whole graph in one shell
         nlist = [list(G)]
+    else:
+        nlist = [nodes for nodes in nlist if len(nodes)]
+        if not nlist:
+            return {}
+    if len(G) == 1:
+        return {next(iter(G)): center}
 
     if len(nlist[0]) == 1:
         # single node at center
@@ -144,10 +148,11 @@ def shell_position(G, nlist=None, scale=1, center=None):
         theta = np.linspace(0, 1, len(nodes), endpoint=False) * 2 * np.pi
         theta = theta.astype(np.float32)
         pos = np.column_stack([np.cos(theta), np.sin(theta)])
+        shell_radius = scale * radius / len(nlist)
         if len(pos) > 1:
-            pos = rescale_position(pos, scale=scale * radius / len(nlist)) + center
+            pos = rescale_position(pos, scale=shell_radius) + center
         else:
-            pos = np.array([(scale * radius + center[0], center[1])])
+            pos = np.array([(shell_radius + center[0], center[1])])
         npos.update(zip(nodes, pos))
         radius += 1.0
 
@@ -189,10 +194,10 @@ def rescale_position(pos, scale=1):
     pos : numpy array
         scaled positions. Each row is a position.
     """
-    # Find max length over all dimensions
-    assert (
-        len(pos.shape) != 1
-    ), "One-dimensional ndarray is not available for rescaling."
+    if pos.size == 0:
+        return pos
+    if pos.ndim != 2:
+        raise ValueError("Use one row per node and one column per dimension.")
     lim = 0  # max coordinate for all axes
     for i in range(pos.shape[1]):
         pos[:, i] -= pos[:, i].mean()
@@ -221,8 +226,8 @@ def kamada_kawai_layout(
 
     pos : dict or None  optional (default=None)
         Initial positions for nodes as a dictionary with node as keys
-        and values as a coordinate list or tuple.  If None, then use
-        circular_layout() for dim >= 2 and a linear layout for dim == 1.
+        and values as a coordinate list or tuple. Missing coordinates use
+        the default initialization and issue one warning.
 
     weight : string or None   optional (default='weight')
         The edge attribute that holds the numerical value used for
@@ -252,8 +257,15 @@ def kamada_kawai_layout(
     if nNodes == 0:
         return {}
 
+    if dim < 1:
+        raise ValueError("Choose at least one dimension.")
+    center = np.zeros(dim) if center is None else np.asarray(center)
+    if center.shape != (dim,):
+        raise ValueError("Use one center coordinate per dimension.")
+    if nNodes == 1:
+        return {next(iter(G)): center.copy()}
     if dist is None:
-        dist = dict(eg.Floyd(G))
+        dist = eg.Floyd(G, weight=weight)
     dist_mtx = 1e6 * np.ones((nNodes, nNodes))
     for row, nr in enumerate(G):
         if nr not in dist:
@@ -264,26 +276,24 @@ def kamada_kawai_layout(
                 continue
             dist_mtx[row][col] = rdist[nc]
 
-    if pos is None:
+    if pos is None or any(node not in pos for node in G):
         if dim >= 3:
-            pos = eg.random_position(G, dim=dim)
+            initial = eg.random_position(G, dim=dim)
         elif dim == 2:
-            pos = eg.circular_position(G)
+            initial = eg.circular_position(G)
         else:
-            pos = {n: pt for n, pt in zip(G, np.linspace(0, 1, len(G)))}
-
-    pos_arr = np.array([pos[n] for n in G])
-
+            initial = dict(zip(G, np.linspace(0, 1, nNodes)[:, None]))
+        if pos is not None:
+            warn(
+                "Using default starting positions for nodes without coordinates.",
+                stacklevel=2,
+            )
+            initial.update(pos)
+        pos = initial
+    pos_arr = np.asarray([pos[n] for n in G], dtype=float)
+    if pos_arr.shape != (nNodes, dim):
+        raise ValueError("Supply one coordinate per dimension for each node.")
     pos = _kamada_kawai_solve(dist_mtx, pos_arr, dim)
-
-    if center is None:
-        center = np.zeros(dim)
-    else:
-        center = np.asarray(center)
-
-    if len(center) != dim:
-        msg = "length of center coordinates must match dimension of layout"
-        raise ValueError(msg)
 
     pos = eg.rescale_position(pos, scale=scale) + center
     return dict(zip(G, pos))
@@ -299,7 +309,9 @@ def _kamada_kawai_solve(dist_mtx, pos_arr, dim):
     from scipy.optimize import minimize
 
     meanwt = 1e-3
-    costargs = (np, 1 / (dist_mtx + np.eye(dist_mtx.shape[0]) * 1e-3), meanwt, dim)
+    # Zero-weight paths can give distinct nodes the same distance as the diagonal.
+    invdist = 1 / np.where(dist_mtx == 0, 1e-3, dist_mtx)
+    costargs = (np, invdist, meanwt, dim)
 
     optresult = minimize(
         _kamada_kawai_costfn,
@@ -319,7 +331,13 @@ def _kamada_kawai_costfn(pos_vec, np, invdist, meanweight, dim):
 
     delta = pos_arr[:, np.newaxis, :] - pos_arr[np.newaxis, :, :]
     nodesep = np.linalg.norm(delta, axis=-1)
-    direction = np.einsum("ijk,ij->ijk", delta, 1 / (nodesep + np.eye(nNodes) * 1e-3))
+    # Coincident starting positions have no preferred direction.
+    direction = np.divide(
+        delta,
+        nodesep[..., None],
+        out=np.zeros_like(delta),
+        where=nodesep[..., None] > 0,
+    )
 
     offset = nodesep * invdist - 1.0
     offset[np.diag_indices(nNodes)] = 0

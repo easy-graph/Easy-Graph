@@ -1,9 +1,11 @@
 import random
+import warnings
 
 import numpy as np
 
-from easygraph.utils import *
 from tqdm import tqdm
+
+from easygraph.utils import *
 
 
 __all__ = ["node2vec"]
@@ -43,13 +45,19 @@ def node2vec(
         The input parameter, optional(default: 1.0)
 
     weight_key : string or None (default: None)
-        On weighted graphs, this is the key for the weight attribute
+        Key for nonnegative edge weights. Walks stop at nodes with no
+        positive outgoing weight.
 
     workers : int or None, optional(default : None)
-        The number of workers generating random walks (default: None). None if not using only one worker.
+        Number of workers generating random walks. None runs in the caller.
 
     skip_gram_params : dict
-        Parameters for gensim.models.Word2Vec - do not supply 'size', it is taken from the 'dimensions' parameter
+        Pass Word2Vec options as keyword arguments. Defaults are sg=1,
+        min_count=1 and vector_size=dimensions. A seed also controls the
+        walks and selects single-worker training for reproducibility.
+        Nodes filtered by an explicit min_count are omitted with a warning.
+        If this removes every node, both result dictionaries are empty.
+        An empty graph or zero walks still raises RuntimeError.
 
     Returns
     -------
@@ -69,11 +77,7 @@ def node2vec(
     ...          p=1.0, # The `p` possibility in random walk in [1]_
     ...          q=1.0, # The `q` possibility in random walk in [1]_
     ...          weight_key='weight',
-    ...          skip_gram_params=dict( # The skip_gram parameters in Python package gensim.
-    ...          window=10,
-    ...             min_count=1,
-    ...             batch_words=4
-    ...          ))
+    ...          window=10, min_count=1, batch_words=4)
 
     References
     ----------
@@ -81,29 +85,16 @@ def node2vec(
 
     """
     G_index, index_of_node, node_of_index = G.to_index_node_graph()
-
-    if workers is None:
-        walks = simulate_walks(
-            G_index,
-            walk_length=walk_length,
-            num_walks=num_walks,
-            p=p,
-            q=q,
-            weight_key=weight_key,
-        )
-    else:
-        from joblib import Parallel
-        from joblib import delayed
-
-        num_walks_lists = np.array_split(range(num_walks), workers)
-        walks = Parallel(n_jobs=workers)(
-            delayed(simulate_walks)(
-                G_index, walk_length, len(num_walks), p, q, weight_key
-            )
-            for num_walks in num_walks_lists
-        )
-        # Change multidimensional array to one dimensional array
-        walks = [walk for walk_group in walks for walk in walk_group]
+    walks = simulate_walks(
+        G_index,
+        walk_length=walk_length,
+        num_walks=num_walks,
+        p=p,
+        q=q,
+        weight_key=weight_key,
+        seed=skip_gram_params.get("seed"),
+        workers=workers,
+    )
 
     model = learn_embeddings(walks=walks, dimensions=dimensions, **skip_gram_params)
 
@@ -134,32 +125,76 @@ def _get_embedding_result_from_gensim_skipgram_model(
             result.append((node, value))
         return result
 
+    missing = 0
     for node in G.nodes:
         # Output node names are always strings in gensim
-        embedding_vector[node] = model.wv[str(index_of_node[node])]
+        key = str(index_of_node[node])
+        try:
+            embedding_vector[node] = model.wv[key]
+        except KeyError:
+            missing += 1
+            continue
 
-        most_similar_nodes = model.wv.most_similar(str(index_of_node[node]))
+        most_similar_nodes = model.wv.most_similar(key)
         most_similar_nodes_of_node[
             node
         ] = change_string_to_node_from_gensim_return_value(most_similar_nodes)
 
+    if missing:
+        warnings.warn(
+            f"Word2Vec omitted {missing} node(s) from its vocabulary. Check min_count.",
+            stacklevel=3,
+        )
     return embedding_vector, most_similar_nodes_of_node
 
 
-def simulate_walks(G, walk_length, num_walks, p, q, weight_key=None):
-    alias_nodes, alias_edges = _preprocess_transition_probs(G, p, q, weight_key)
+def simulate_walks(
+    G, walk_length, num_walks, p, q, weight_key=None, seed=None, workers=None
+):
+    # Prepare once so workers never need the graph or its unrelated attributes.
+    tables = _preprocess_transition_probs(G, p, q, weight_key)
+    if workers is None or workers == 1:
+        return _walk_rounds(tables, walk_length, num_walks, seed)
+
+    from joblib import Parallel
+    from joblib import delayed
+
+    groups = np.array_split(range(num_walks), workers)
+    batches = Parallel(n_jobs=workers)(
+        delayed(_walk_rounds)(
+            tables,
+            walk_length,
+            len(group),
+            None if seed is None else int(seed) + int(group[0]),
+        )
+        for group in groups
+        if len(group)
+    )
+    return [walk for batch in batches for walk in batch]
+
+
+def _walk_rounds(tables, walk_length, num_walks, seed):
+    neighbors, alias_nodes, alias_edges = tables
     walks = []
-    nodes = list(G.nodes)
+    nodes = list(neighbors)
     for walk_iter in tqdm(range(num_walks)):
-        random.shuffle(nodes)
+        # A seeded round is independent of how workers split the rounds.
+        if seed is None:
+            rng = None
+            random.shuffle(nodes)
+        else:
+            rng = random.Random(int(seed) + walk_iter)
+            nodes = list(neighbors)
+            rng.shuffle(nodes)
         for node in nodes:
             walks.append(
                 _node2vec_walk(
-                    G,
+                    neighbors,
                     walk_length=walk_length,
                     start_node=node,
                     alias_nodes=alias_nodes,
                     alias_edges=alias_edges,
+                    rng=rng,
                 )
             )
 
@@ -167,95 +202,52 @@ def simulate_walks(G, walk_length, num_walks, p, q, weight_key=None):
 
 
 def _preprocess_transition_probs(G, p, q, weight_key=None):
-    is_directed = G.is_directed()
+    if not (p > 0 and q > 0):
+        raise ValueError("p and q must be positive")
+    neighbors = {}
+    weights = {}
     alias_nodes = {}
 
     for node in G.nodes:
+        row = sorted(G.neighbors(node))
+        neighbors[node] = row
         if weight_key is None:
-            unnormalized_probs = [1.0 for nbr in sorted(G.neighbors(node))]
+            weights[node] = [1.0] * len(row)
         else:
-            unnormalized_probs = [
-                G[node][nbr][weight_key] for nbr in sorted(G.neighbors(node))
-            ]
-        norm_const = sum(unnormalized_probs)
-        normalized_probs = [float(u_prob) / norm_const for u_prob in unnormalized_probs]
-        alias_nodes[node] = _alias_setup(normalized_probs)
+            weights[node] = [G[node][nbr][weight_key] for nbr in row]
+        alias_nodes[node] = _alias_setup(weights[node])
 
+    # With no return or outward bias every step uses the first-step table.
+    if p == q == 1:
+        return neighbors, alias_nodes, None
+
+    # Outgoing rows cover both orientations of each undirected edge.
     alias_edges = {}
-    triads = {}
-
-    if is_directed:
-        for edge in G.edges:
-            alias_edges[(edge[0], edge[1])] = _get_alias_edge(
-                G, edge[0], edge[1], p, q, weight_key
-            )
-    else:
-        for edge in G.edges:
-            alias_edges[(edge[0], edge[1])] = _get_alias_edge(
-                G, edge[0], edge[1], p, q, weight_key
-            )
-            alias_edges[(edge[1], edge[0])] = _get_alias_edge(
-                G, edge[1], edge[0], p, q, weight_key
-            )
-
-    return alias_nodes, alias_edges
-
-
-def _get_alias_edge(G, src, dst, p, q, weight_key=None):
-    unnormalized_probs = []
-
-    if weight_key is None:
-        for dst_nbr in sorted(G.neighbors(dst)):
-            if dst_nbr == src:
-                unnormalized_probs.append(1.0 / p)
-            elif G.has_edge(dst_nbr, src):
-                unnormalized_probs.append(1.0)
-            else:
-                unnormalized_probs.append(1.0 / q)
-    else:
-        for dst_nbr in sorted(G.neighbors(dst)):
-            if dst_nbr == src:
-                unnormalized_probs.append(G[dst][dst_nbr][weight_key] / p)
-            elif G.has_edge(dst_nbr, src):
-                unnormalized_probs.append(G[dst][dst_nbr][weight_key])
-            else:
-                unnormalized_probs.append(G[dst][dst_nbr][weight_key] / q)
-
-    norm_const = sum(unnormalized_probs)
-    normalized_probs = [float(u_prob) / norm_const for u_prob in unnormalized_probs]
-
-    return _alias_setup(normalized_probs)
+    for src, row in neighbors.items():
+        for dst in row:
+            probs = []
+            for nbr, weight in zip(neighbors[dst], weights[dst]):
+                if nbr == src:
+                    weight = weight / p
+                elif not G.has_edge(nbr, src):
+                    weight = weight / q
+                probs.append(weight)
+            alias_edges[src, dst] = _alias_setup(probs)
+    return neighbors, alias_nodes, alias_edges
 
 
 def _alias_setup(probs):
-    K = len(probs)
-    q = np.zeros(K)
-    J = np.zeros(K, dtype=int)
-
-    smaller = []
-    larger = []
-    for kk, prob in enumerate(probs):
-        q[kk] = K * prob
-        if q[kk] < 1.0:
-            smaller.append(kk)
-        else:
-            larger.append(kk)
-
-    while len(smaller) > 0 and len(larger) > 0:
-        small = smaller.pop()
-        large = larger.pop()
-
-        J[small] = large
-        q[large] = q[large] + q[small] - 1.0
-        if q[large] < 1.0:
-            smaller.append(large)
-        else:
-            larger.append(large)
-
-    return J, q
+    total = sum(map(float, probs))
+    if not np.isfinite(total) or any(prob < 0 for prob in probs):
+        raise ValueError("Node2Vec needs finite, nonnegative transition weights")
+    if total == 0:
+        return alias_setup([])
+    return alias_setup([float(prob) / total for prob in probs])
 
 
-def _node2vec_walk(G, walk_length, start_node, alias_nodes, alias_edges):
+def _node2vec_walk(
+    neighbors, walk_length, start_node, alias_nodes, alias_edges, rng=None
+):
     """
     Simulate a random walk starting from start node.
     """
@@ -263,30 +255,22 @@ def _node2vec_walk(G, walk_length, start_node, alias_nodes, alias_edges):
 
     while len(walk) < walk_length:
         cur = walk[-1]
-        cur_nbrs = sorted(G.neighbors(cur))
-        if len(cur_nbrs) > 0:
-            if len(walk) == 1:
-                walk.append(
-                    cur_nbrs[_alias_draw(alias_nodes[cur][0], alias_nodes[cur][1])]
-                )
-            else:
-                prev = walk[-2]
-                next_node = cur_nbrs[
-                    _alias_draw(
-                        alias_edges[(prev, cur)][0], alias_edges[(prev, cur)][1]
-                    )
-                ]
-                walk.append(next_node)
+        if len(walk) == 1 or alias_edges is None:
+            table = alias_nodes[cur]
         else:
+            table = alias_edges[walk[-2], cur]
+        if not len(table[0]):
             break
+        walk.append(neighbors[cur][_alias_draw(*table, rng=rng)])
 
     return walk
 
 
-def _alias_draw(J, q):
+def _alias_draw(J, q, rng=None):
+    draw = np.random.rand if rng is None else rng.random
     K = len(J)
-    kk = int(np.floor(np.random.rand() * K))
-    if np.random.rand() < q[kk]:
+    kk = int(draw() * K)
+    if draw() < q[kk]:
         return kk
     else:
         return J[kk]
@@ -300,9 +284,28 @@ def learn_embeddings(walks, dimensions, **skip_gram_params):
 
     walks = [list(map(str, walk)) for walk in walks]
 
-    if "vector_size" not in skip_gram_params:
-        skip_gram_params["vector_size"] = dimensions
+    skip_gram_params.setdefault("vector_size", dimensions)
+    skip_gram_params.setdefault("sg", 1)
+    skip_gram_params.setdefault("min_count", 1)
+    if skip_gram_params.get("seed") is not None:
+        skip_gram_params.setdefault("workers", 1)
 
-    model = Word2Vec(walks, **skip_gram_params)
+    if not walks or skip_gram_params["min_count"] <= 1:
+        return Word2Vec(walks, **skip_gram_params)
 
+    # Let Gensim apply its vocabulary rules before starting training. An empty
+    # vocabulary uses the same missing-node warning as a partially filtered one.
+    trim_rule = skip_gram_params.pop("trim_rule", None)
+    callbacks = skip_gram_params.pop("callbacks", ())
+    model = Word2Vec(**skip_gram_params)
+    model.build_vocab(walks, trim_rule=trim_rule)
+    if len(model.wv):
+        model.train(
+            walks,
+            total_examples=model.corpus_count,
+            total_words=model.corpus_total_words,
+            epochs=model.epochs,
+            compute_loss=model.compute_loss,
+            callbacks=callbacks,
+        )
     return model

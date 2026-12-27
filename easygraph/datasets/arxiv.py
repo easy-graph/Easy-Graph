@@ -17,16 +17,13 @@ J. Leskovec, J. Kleinberg and C. Faloutsos, "Graphs over Time: Densification Law
 in KDD 2005. Dataset: https://snap.stanford.edu/data/cit-HepTh.html
 """
 
-import gzip
 import os
-import shutil
 
 import easygraph as eg
 
-from easygraph.classes.graph import Graph
-
 from .graph_dataset_base import EasyGraphBuiltinDataset
 from .utils import download
+from .utils import extract_archive
 
 
 class ArxivHEPTHDataset(EasyGraphBuiltinDataset):
@@ -52,6 +49,8 @@ class ArxivHEPTHDataset(EasyGraphBuiltinDataset):
     >>> print("Edges:", g.number_of_edges())
     """
 
+    _archive_suffix = ".txt.gz"
+
     def __init__(self, raw_dir=None, force_reload=False, verbose=True, transform=None):
         name = "cit-HepTh"
         url = "https://snap.stanford.edu/data/cit-HepTh.txt.gz"
@@ -64,19 +63,17 @@ class ArxivHEPTHDataset(EasyGraphBuiltinDataset):
             transform=transform,
         )
 
-    def download(self):
-        r"""Download and decompress the .txt.gz file."""
-        compressed_path = os.path.join(self.raw_dir, self.name + ".txt.gz")
-        extracted_path = os.path.join(self.raw_path, self.name + ".txt")
+    def _has_raw_data(self, path):
+        filename = os.path.join(path, self.name + ".txt")
+        if not os.path.isfile(filename):
+            return False
+        with open(filename, "rb") as f:
+            return any(line.strip() and not line.startswith(b"#") for line in f)
 
-        download(self.url, path=compressed_path)
-
-        if not os.path.exists(self.raw_path):
-            os.makedirs(self.raw_path)
-
-        with gzip.open(compressed_path, "rb") as f_in:
-            with open(extracted_path, "wb") as f_out:
-                shutil.copyfileobj(f_in, f_out)
+    def _fetch_archive(self, archive, extracted):
+        download(self.url, path=archive)
+        os.mkdir(extracted)
+        extract_archive(archive, extracted, overwrite=True)
 
     def process(self):
         graph = eg.DiGraph()  # Citation network is directed
@@ -99,7 +96,8 @@ class ArxivHEPTHDataset(EasyGraphBuiltinDataset):
             print(f"  NumEdges: {self._num_edges}")
 
     def __getitem__(self, idx):
-        assert idx == 0, "ArxivHEPTHDataset only contains one graph"
+        if idx != 0:
+            raise IndexError("ArxivHEPTHDataset only contains one graph")
         return self._g if self._transform is None else self._transform(self._g)
 
     def __len__(self):

@@ -3,7 +3,11 @@ import math
 from itertools import combinations
 from typing import List
 
-from easygraph.utils import *
+import numpy as np
+
+from easygraph.utils.decorators import not_implemented_for
+
+from ._communities import known_communities
 
 
 __all__ = ["get_structural_holes_HIS"]
@@ -27,7 +31,8 @@ def get_structural_holes_HIS(G, C: List[frozenset], epsilon=1e-4, weight="weight
         Each frozenset denotes a community of nodes.
 
     epsilon : float
-        The threshold value.
+        Stop after the maximum change in influence falls below this
+        positive, finite threshold. Isolates keep their initial influence.
 
     weight : string, optional (default : 'weight')
         The key for edge weight.
@@ -37,10 +42,10 @@ def get_structural_holes_HIS(G, C: List[frozenset], epsilon=1e-4, weight="weight
     S : list of tuple
         The `S` value in [1]_.
 
-    I : float
+    I : dict
         The `I` value in [1]_.
 
-    H : float
+    H : dict
         The `H` value in [1]_.
 
     See Also
@@ -62,36 +67,73 @@ def get_structural_holes_HIS(G, C: List[frozenset], epsilon=1e-4, weight="weight
     .. [1] https://www.aminer.cn/structural-hole
 
     """
-    # S: List[subset_index]
-    S = []
-    for community_subset_size in range(2, len(C) + 1):
-        S.extend(list(combinations(range(len(C)), community_subset_size)))
-    # I: dict[node][cmnt_index]
-    # H: dict[node][subset_index]
-
-    if not G.nodes or not C:
+    if not G.nodes or C is None:
         return [], {}, {}
+    C = known_communities(G, C)
+    if not C:
+        return [], {}, {}
+    if not math.isfinite(epsilon) or epsilon <= 0:
+        raise ValueError("epsilon must be finite and positive")
+    subsets = [
+        group for n in range(2, len(C) + 1) for group in combinations(range(len(C)), n)
+    ]
+    if not subsets:
+        influence, scores = initialize(G, C, subsets, weight=weight)
+        return subsets, influence, scores
 
-    I, H = initialize(G, C, S, weight=weight)
+    # The adjacency is fixed over all iterations. Index it once so a
+    # segmented maximum can gather all neighbors without a dense n x n array.
+    nodes = list(G.nodes)
+    index = {node: i for i, node in enumerate(nodes)}
+    neighbors = G.adj
+    counts = np.fromiter((len(neighbors[u]) for u in nodes), dtype=np.intp)
+    active = np.flatnonzero(counts)
+    offsets = (counts.cumsum() - counts)[active]
+    destinations = np.fromiter(
+        (index[v] for u in nodes for v in neighbors[u]), dtype=np.intp
+    )
+    degree = G.degree(weight=weight)
+    influence = np.asarray(
+        [[degree[v] if v in community else 0.0 for v in nodes] for community in C],
+        dtype=float,
+    )
+    if not np.isfinite(influence).all():
+        raise ValueError("HIS requires finite initial degrees")
+    beta = [0.5 - 0.5 ** len(group) for group in subsets]
+    groups = [
+        [j for j, group in enumerate(subsets) if i in group] for i in range(len(C))
+    ]
 
-    if not S:
-        return S, I, H
+    def scores(values):
+        return [np.minimum.reduce([values[i] for i in group]) for group in subsets]
 
-    alphas = [0.3 for i in range(len(C))]  # list[cmnt_index]
-    betas = [(0.5 - math.pow(0.5, len(subset))) for subset in S]  # list[subset_index]
-
-    while True:
-        P = update_P(G, C, alphas, betas, S, I, H)  # dict[node][cmnt_index]
-        I_new, H_new = update_I_H(G, C, S, P, I)
-        if is_convergence(G, C, I, I_new, epsilon):
+    holes = scores(influence)
+    while active.size:
+        weighted = [b * h for b, h in zip(beta, holes)]
+        updated = influence.copy()
+        for i, relevant in enumerate(groups):
+            bonus = np.maximum.reduce([weighted[s] for s in relevant])
+            spread = 0.3 * influence[i] + bonus
+            best = np.maximum.reduceat(spread[destinations], offsets)
+            updated[i, active] = np.maximum(influence[i, active], best)
+        change = np.max(updated - influence)
+        influence = updated
+        holes = scores(influence)
+        if change < epsilon:
             break
-        else:
-            I, H = I_new, H_new
-    return S, I, H
+
+    def as_mapping(rows):
+        return {
+            node: {j: float(col[i]) for j, col in enumerate(rows)}
+            for i, node in enumerate(nodes)
+        }
+
+    return subsets, as_mapping(influence), as_mapping(holes)
 
 
 def initialize(G, C: List[frozenset], S: [tuple], weight="weight"):
     I, H = dict(), dict()
+    degree = G.degree(weight=weight)
     for node in G.nodes:
         I[node] = dict()
         H[node] = dict()
@@ -99,8 +141,7 @@ def initialize(G, C: List[frozenset], S: [tuple], weight="weight"):
     for node in G.nodes:
         for index, community in enumerate(C):
             if node in community:
-                # TODO: add PageRank or HITS to initialize I
-                I[node][index] = G.degree(weight=weight)[node]
+                I[node][index] = degree[node]
             else:
                 I[node][index] = 0
 
@@ -137,7 +178,10 @@ def update_I_H(G, C, S, P, I):
 
     for node in G.nodes:
         for cmnt_index in range(len(C)):
-            P_max = max(P[neighbour][cmnt_index] for neighbour in G.adj[node])
+            P_max = max(
+                (P[neighbour][cmnt_index] for neighbour in G.adj[node]),
+                default=I[node][cmnt_index],
+            )
             I_new[node][cmnt_index] = (
                 P_max if (P_max > I[node][cmnt_index]) else I[node][cmnt_index]
             )

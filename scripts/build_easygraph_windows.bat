@@ -1,29 +1,12 @@
-REM @echo off
-REM requirements:
-REM     conda
-REM
-REM create envs:
-    REM conda create -n py36 python=3.6.8
-    REM conda create -n py37 python=3.7.9
-    REM conda create -n py38 python=3.8.5
-    REM conda create -n py39 python=3.9.6
-
-cd ../
-
-REM compile Python 3.6.8
-call conda activate py36
-call python setup.py bdist_wheel
-
-REM compile Python 3.7.9
-call conda activate py37
-call python setup.py bdist_wheel
-
-REM compile Python 3.8.5
-call conda activate py38
-call python setup.py bdist_wheel
-
-REM compile Python 3.9.6
-call conda activate py39
-call python setup.py bdist_wheel
-
-pause
+@echo off
+setlocal
+pushd "%~dp0.." || exit /b 1
+mkdir build || (
+    echo Cannot create build. Move any previous build directory outside the checkout and retry. >&2
+    popd
+    exit /b 1
+)
+python -m build --wheel --no-isolation
+set "result=%errorlevel%"
+popd
+exit /b %result%

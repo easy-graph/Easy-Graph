@@ -58,22 +58,15 @@ class UniGCNConv(nn.Module):
         """
         X = self.theta(X)
         Y = hg.v2e(X, aggr="mean")
-        # compute the special degree of hyperedges
-        # _De = torch.zeros(hg.num_e, device=hg.device)
-        _De = torch.zeros(hg.num_e)
-        _Dv = hg.D_v._values()[hg.v2e_src]
-        _De = (
-            _De.scatter_reduce(0, index=hg.v2e_dst, src=_Dv, reduce="mean")
-            / _De.scatter_reduce(
-                0, index=hg.v2e_dst, src=(_Dv != 0).float(), reduce="sum"
-            )
-        ).pow(-0.5)
-
-        _De[_De.isinf()] = 1
-        Y = _De.view(-1, 1) * Y
-        # ===============================================
+        # Each nonempty hyperedge has a mean vertex degree of at least one.
+        degrees = hg.D_v.values()[hg.v2e_src]
+        edge_degrees = degrees.new_zeros(hg.num_e)
+        edge_degrees.scatter_reduce_(
+            0, hg.v2e_dst, degrees, reduce="mean", include_self=False
+        )
+        Y = edge_degrees.clamp_min_(1).rsqrt_().to(Y.dtype).view(-1, 1) * Y
         X = hg.e2v(Y, aggr="sum")
-        X = torch.sparse.mm(hg.D_v_neg_1_2, X)
+        X = hg.D_v_neg_1_2.values().to(X.dtype).view(-1, 1) * X
 
         if not self.is_last:
             X = self.act(X)
@@ -263,7 +256,7 @@ class UniGINConv(nn.Module):
         super().__init__()
         self.is_last = is_last
         if train_eps:
-            self.eps = nn.Parameter(torch.tensor([eps]))
+            self.eps = nn.Parameter(torch.tensor([float(eps)]))
         else:
             self.eps = eps
         self.bn = nn.BatchNorm1d(out_channels) if use_bn else None
@@ -278,9 +271,12 @@ class UniGINConv(nn.Module):
             X (``torch.Tensor``): Input vertex feature matrix. Size :math:`(|\mathcal{V}|, C_{in})`.
             hg (``eg.Hypergraph``): The hypergraph structure that contains :math:`|\mathcal{V}|` vertices.
         """
-        X = self.theta(X)
+        # Project before aggregation to keep messages narrow, but add the bias once.
+        X = nn.functional.linear(X, self.theta.weight)
         Y = hg.v2e(X, aggr="mean")
-        X = (1 + self.eps) * hg.e2v(Y, aggr="sum") + X
+        X = (1 + self.eps) * X + hg.e2v(Y, aggr="sum")
+        if self.theta.bias is not None:
+            X.add_(self.theta.bias)
         if not self.is_last:
             X = self.act(X)
             if self.bn is not None:

@@ -3,8 +3,10 @@ from heapq import heappush
 from itertools import count
 from math import isnan
 from operator import itemgetter
+from sys import modules as _modules
 
 from easygraph.utils.decorators import *
+from easygraph.utils.gpu_runtime import *
 
 
 __all__ = [
@@ -13,6 +15,7 @@ __all__ = [
     "minimum_spanning_tree",
     "maximum_spanning_tree",
 ]
+
 
 @hybrid("cpp_boruvka_mst_edges")
 def boruvka_mst_edges(G, minimum=True, weight="weight", data=True, ignore_nan=False):
@@ -40,68 +43,60 @@ def boruvka_mst_edges(G, minimum=True, weight="weight", data=True, ignore_nan=Fa
         If `ignore_nan is True` then that edge is ignored instead.
 
     """
-    # Initialize a forest, assuming initially that it is the discrete
-    # partition of the nodes of the graph.
     forest = UnionFind(G)
+    edges = _weighted_edges(G, weight, minimum, ignore_nan)
+    remaining = len(G) - 1
+    while True:
+        best = {}
+        crossing = []
+        for edge in edges:
+            cost, u, v, attrs = edge
+            left, right = forest[u], forest[v]
+            if left is right:
+                continue
+            # Only edges crossing this cut can still be useful next round.
+            crossing.append(edge)
+            for root in (left, right):
+                if root not in best or cost < best[root][0]:
+                    best[root] = edge
+        if not best:
+            return
+        edges = crossing
+        for _, u, v, attrs in best.values():
+            if forest._merge(u, v):
+                remaining -= 1
+                yield (u, v, attrs) if data else (u, v)
+                if remaining == 0:
+                    return
 
-    def best_edge(component):
-        """Returns the optimum (minimum or maximum) edge on the edge
-        boundary of the given set of nodes.
 
-        A return value of ``None`` indicates an empty boundary.
+def _mst_cost(u, v, attrs, weight, sign, ignore_nan):
+    cost = 1 if weight is None else attrs.get(weight, 1)
+    if type(cost) not in (int, float):
+        # Negating a fixed-width minimum can wrap. Keep the original edge data.
+        numpy = _modules.get("numpy")
+        if numpy is not None and (
+            isinstance(cost, numpy.integer)
+            or (
+                isinstance(cost, numpy.ndarray)
+                and cost.ndim == 0
+                and cost.dtype.kind in "iu"
+            )
+        ):
+            cost = int(cost)
+    if type(cost) is not int and isnan(cost):
+        if ignore_nan:
+            return None
+        raise ValueError(f"NaN found as an edge weight. Edge {(u, v, attrs)}")
+    return cost * sign
 
-        """
-        sign = 1 if minimum else -1
-        minwt = float("inf")
-        boundary = None
-        for e in edge_boundary(G, component, data=True):
-            wt = e[-1].get(weight, 1) * sign
-            if isnan(wt):
-                if ignore_nan:
-                    continue
-                msg = f"NaN found as an edge weight. Edge {e}"
-                raise ValueError(msg)
-            if wt < minwt:
-                minwt = wt
-                boundary = e
-        return boundary
 
-    # Determine the optimum edge in the edge boundary of each component
-    # in the forest.
-    best_edges = (best_edge(component) for component in forest.to_sets())
-    best_edges = [edge for edge in best_edges if edge is not None]
-    # If each entry was ``None``, that means the graph was disconnected,
-    # so we are done generating the forest.
-    while best_edges:
-        # Determine the optimum edge in the edge boundary of each
-        # component in the forest.
-        #
-        # This must be a sequence, not an iterator. In this list, the
-        # same edge may appear twice, in different orientations (but
-        # that's okay, since a union operation will be called on the
-        # endpoints the first time it is seen, but not the second time).
-        #
-        # Any ``None`` indicates that the edge boundary for that
-        # component was empty, so that part of the forest has been
-        # completed.
-        #
-        # TODO This can be parallelized, both in the outer loop over
-        # each component in the forest and in the computation of the
-        # minimum. (Same goes for the identical lines outside the loop.)
-        best_edges = (best_edge(component) for component in forest.to_sets())
-        best_edges = [edge for edge in best_edges if edge is not None]
-        # Join trees in the forest using the best edges, and yield that
-        # edge, since it is part of the spanning tree.
-        #
-        # TODO This loop can be parallelized, to an extent (the union
-        # operation must be atomic).
-        for u, v, d in best_edges:
-            if forest[u] != forest[v]:
-                if data:
-                    yield u, v, d
-                else:
-                    yield u, v
-                forest.union(u, v)
+def _weighted_edges(G, weight, minimum, ignore_nan):
+    sign = 1 if minimum else -1
+    for u, v, attrs in G.edges:
+        cost = _mst_cost(u, v, attrs, weight, sign, ignore_nan)
+        if u != v and cost is not None:
+            yield cost, u, v, attrs
 
 
 @hybrid("cpp_kruskal_mst_edges")
@@ -129,30 +124,15 @@ def kruskal_mst_edges(G, minimum=True, weight="weight", data=True, ignore_nan=Fa
         If `ignore_nan is True` then that edge is ignored instead.
 
     """
-    subtrees = UnionFind()
-    edges = []
-    for u, v, t in G.edges:
-        edges.append((u, v, t))
-
-    def filter_nan_edges(edges=edges, weight=weight):
-        sign = 1 if minimum else -1
-        for u, v, d in edges:
-            wt = d.get(weight, 1) * sign
-            if isnan(wt):
-                if ignore_nan:
-                    continue
-                msg = f"NaN found as an edge weight. Edge {(u, v, d)}"
-                raise ValueError(msg)
-            yield wt, u, v, d
-
-    edges = sorted(filter_nan_edges(), key=itemgetter(0))
-    for wt, u, v, d in edges:
-        if subtrees[u] != subtrees[v]:
-            if data:
-                yield (u, v, d)
-            else:
-                yield (u, v)
-            subtrees.union(u, v)
+    forest = UnionFind(G)
+    remaining = len(G) - 1
+    edges = _weighted_edges(G, weight, minimum, ignore_nan)
+    for _, u, v, attrs in sorted(edges, key=itemgetter(0)):
+        if forest._merge(u, v):
+            yield (u, v, attrs) if data else (u, v)
+            remaining -= 1
+            if remaining == 0:
+                break
 
 
 @hybrid("cpp_prim_mst_edges")
@@ -185,37 +165,27 @@ def prim_mst_edges(G, minimum=True, weight="weight", data=True, ignore_nan=False
 
     nodes = set(G)
     c = count()
-
     sign = 1 if minimum else -1
+    adjacency = G.adj
+    frontier = []
+
+    def extend(u):
+        for v, attrs in adjacency[u].items():
+            if u != v and v not in nodes:
+                continue
+            cost = _mst_cost(u, v, attrs, weight, sign, ignore_nan)
+            if u != v and cost is not None:
+                push(frontier, (cost, next(c), u, v, attrs))
 
     while nodes:
-        u = nodes.pop()
-        frontier = []
-        visited = {u}
-        for v, d in G.adj[u].items():
-            wt = d.get(weight, 1) * sign
-            if isnan(wt):
-                if ignore_nan:
-                    continue
-                msg = f"NaN found as an edge weight. Edge {(u, v, d)}"
-                raise ValueError(msg)
-            push(frontier, (wt, next(c), u, v, d))
-        while frontier:
-            W, _, u, v, d = pop(frontier)
-            if v in visited or v not in nodes:
+        extend(nodes.pop())
+        while frontier and nodes:
+            _, _, u, v, attrs = pop(frontier)
+            if v not in nodes:
                 continue
-            if data:
-                yield u, v, d
-            else:
-                yield u, v
-            # update frontier
-            visited.add(v)
-            nodes.discard(v)
-            for w, d2 in G.adj[v].items():
-                if w in visited:
-                    continue
-                new_weight = d2.get(weight, 1) * sign
-                push(frontier, (new_weight, next(c), v, w, d2))
+            nodes.remove(v)
+            yield (u, v, attrs) if data else (u, v)
+            extend(v)
 
 
 ALGORITHMS = {
@@ -431,16 +401,15 @@ def minimum_spanning_tree(G, weight="weight", algorithm="kruskal", ignore_nan=Fa
     Isolated nodes with self-loops are in the tree as edgeless isolated nodes.
 
     """
-    edges = list(
-        minimum_spanning_edges(G, algorithm, weight, data=True, ignore_nan=ignore_nan)
+    if algorithm == "kruskal" and not ignore_nan and not G.is_directed():
+        gpu_tree = _minimum_spanning_tree_gpu_runtime_dispatch(G, weight=weight)
+        if gpu_tree is not None:
+            return gpu_tree
+
+    edges = minimum_spanning_edges(
+        G, algorithm, weight, data=True, ignore_nan=ignore_nan
     )
-    T = G.__class__()  # Same graph class as G
-    for i in G.nodes:
-        T.add_node(i)
-    for i in edges:
-        (u, v, t) = i
-        T.add_edge(u, v, **t)
-    return T
+    return _spanning_tree(G, edges)
 
 
 @not_implemented_for("multigraph")
@@ -494,16 +463,35 @@ def maximum_spanning_tree(G, weight="weight", algorithm="kruskal", ignore_nan=Fa
     Isolated nodes with self-loops are in the tree as edgeless isolated nodes.
 
     """
-    edges = list(
-        maximum_spanning_edges(G, algorithm, weight, data=True, ignore_nan=ignore_nan)
+    edges = maximum_spanning_edges(
+        G, algorithm, weight, data=True, ignore_nan=ignore_nan
     )
-    T = G.__class__()  # Same graph class as G
-    for i in G.nodes:
-        T.add_node(i)
-    for i in edges:
-        (u, v, t) = i
-        T.add_edge(u, v, **t)
-    return T
+    return _spanning_tree(G, edges)
+
+
+def _spanning_tree(G, edges):
+    tree = G.__class__()
+    if hasattr(G, "_copy_edge_attr_factory_to"):
+        G._copy_edge_attr_factory_to(tree)
+    tree.add_nodes_from(G.nodes)
+    _copy_tree_attributes(tree, G)
+    tree.add_edges_from(edges)
+    return tree
+
+
+def _copy_tree_attributes(tree, G, *, empty_attrs=None):
+    tree.graph.update(G.graph)
+    # Graph mapping hooks may edit nodes. Check the live mappings afterwards,
+    # and preserve truth testing and dict.update for every nontrivial case.
+    source = G.nodes
+    if empty_attrs is not None and empty_attrs(source):
+        return
+    nodes = None
+    for node, attrs in source.items():
+        if attrs:
+            if nodes is None:
+                nodes = tree.nodes
+            nodes[node].update(attrs)
 
 
 def edge_boundary(G, nbunch1, nbunch2=None, data=False, default=None):
@@ -554,25 +542,23 @@ def edge_boundary(G, nbunch1, nbunch2=None, data=False, default=None):
     the interest of speed and generality, that is not required here.
 
     """
-    nset1 = {v for v in G if v in nbunch1}
-    # Here we create an iterator over edges incident to nodes in the set
-    # `nset1`. The `Graph.edges()` method does not provide a guarantee
-    # on the orientation of the edges, so our algorithm below must
-    # handle the case in which exactly one orientation, either (u, v) or
-    # (v, u), appears in this iterable.
-    edges = G.edges(nset1, data=data, default=default)
-    # If `nbunch2` is not provided, then it is assumed to be the set
-    # complement of `nbunch1`. For the sake of efficiency, this is
-    # implemented by using the `not in` operator, instead of by creating
-    # an additional set and using the `in` operator.
-    if nbunch2 is None:
-        return (e for e in edges if (e[0] in nset1) ^ (e[1] in nset1))
-    nset2 = set(nbunch2)
-    return (
-        e
-        for e in edges
-        if (e[0] in nset1 and e[1] in nset2) or (e[1] in nset1 and e[0] in nset2)
-    )
+    source = set(nbunch1)
+    target = None if nbunch2 is None else set(nbunch2)
+    for u, v, attrs in G.edges:
+        if u in source and (v not in source if target is None else v in target):
+            a, b = u, v
+        elif (
+            not G.is_directed()
+            and v in source
+            and (u not in source if target is None else u in target)
+        ):
+            a, b = v, u
+        else:
+            continue
+        if data is False:
+            yield a, b
+        else:
+            yield a, b, attrs if data is True else attrs.get(data, default)
 
 
 """
@@ -627,17 +613,26 @@ class UnionFind:
             self.weights[object] = 1
             return object
 
-        # find basic of objects leading to the root
-        path = [object]
-        root = self.parents[object]
-        while root != path[-1]:
-            path.append(root)
-            root = self.parents[root]
-
-        # compress the basic and return
-        for ancestor in path:
-            self.parents[ancestor] = root
+        parents = self.parents
+        root = object
+        while parents[root] is not root:
+            root = parents[root]
+        while parents[object] is not root:
+            parent = parents[object]
+            parents[object] = root
+            object = parent
         return root
+
+    def _merge(self, u, v):
+        """Join two components by size and report whether they were disjoint."""
+        left, right = self[u], self[v]
+        if left is right:
+            return False
+        if self.weights[left] < self.weights[right]:
+            left, right = right, left
+        self.parents[right] = left
+        self.weights[left] += self.weights[right]
+        return True
 
     def __iter__(self):
         """Iterate through all items ever found or unioned by this structure."""
@@ -674,7 +669,11 @@ class UnionFind:
     def union(self, *objects):
         """Find the sets containing the objects and merge them all."""
         # Find the heaviest root according to its weight.
-        roots = iter(sorted({self[x] for x in objects}, key=lambda r: self.weights[r]))
+        roots = iter(
+            sorted(
+                {self[x] for x in objects}, key=self.weights.__getitem__, reverse=True
+            )
+        )
         try:
             root = next(roots)
         except StopIteration:
@@ -683,3 +682,118 @@ class UnionFind:
         for r in roots:
             self.weights[root] += self.weights[r]
             self.parents[r] = root
+
+
+def _populate_mst_tree_fast(T, G, edges, weight="weight", *, edge_data=False):
+    """Populate an EasyGraph MST result without per-edge public API overhead."""
+    try:
+        # The undirected bulk layout does not maintain DiGraph._pred. Its
+        # existing public-add fallback maintains both directed indices.
+        if T.is_directed():
+            return False
+        node_index = getattr(T, "_node_index", None)
+        inner_factory = T.adjlist_inner_dict_factory
+        node_factory = T.node_attr_dict_factory
+        new_edge_attrs = T._new_edge_attr_dict
+        clear_cache = T._clear_cache
+    except Exception:
+        return False
+
+    try:
+        # MST results generally keep the original vertex set. Building the
+        # node/adjacency dictionaries in bulk avoids two membership tests per
+        # returned tree edge, which dominates large-graph E2E time after the
+        # CUDA kernel has finished.
+        nodes = list(G.nodes)
+        T._adj = {n: inner_factory() for n in nodes}
+        T._node = {n: node_factory() for n in nodes}
+        if node_index is not None:
+            T._node_index = {n: i for i, n in enumerate(nodes)}
+        T._id = len(nodes)
+        adj = T._adj
+        if not getattr(G, "_eggpu_bulk_csr", False):
+            _copy_tree_attributes(T, G)
+
+        for u, v, value in edges:
+            datadict = new_edge_attrs(value if edge_data else {weight: value})
+            adj[u][v] = datadict
+            adj[v][u] = datadict
+
+        clear_cache()
+        return True
+    except Exception:
+        # Retrying a selected forest would replay user mapping callbacks.
+        if edge_data:
+            raise
+        return False
+
+
+def _minimum_spanning_tree_gpu_runtime_dispatch(G, weight="weight"):
+    if not gpu_runtime_enabled():
+        return None
+
+    try:
+        from easygraph.classes.graph import Graph
+        from easygraph.utils import gpu_eggpu_backend as eggpu_backend
+
+        if not eggpu_backend.eggpu_backend_enabled():
+            return None
+        if (
+            isinstance(G, Graph)
+            and not G.is_directed()
+            and (type(G).edges is not Graph.edges or type(G).adj is not Graph.adj)
+        ):
+            return None
+        tree = eggpu_backend.minimum_spanning_tree(G, weight=weight)
+        if tree is None:
+            edges = eggpu_backend.minimum_spanning_tree_edges(G, weight=weight)
+    except Exception:
+        if gpu_strict_errors():
+            raise
+        return None
+
+    # GPU selection supplies endpoints and numeric costs. On a regular
+    # graph, take the complete attributes from the original edges.
+    original = isinstance(G, Graph) and not getattr(G, "_eggpu_bulk_csr", False)
+    labels = None
+    if tree is not None:
+        if not original or not isinstance(tree, Graph):
+            return tree
+        # Native row IDs follow the backend's node order. Reading tree.edges
+        # would build another adjacency and an attribute mapping per edge.
+        edges = tree.cache.get("_lazy_edges")
+        arrays = tree.cache.get("_lazy_edge_arrays")
+        if edges is None and arrays is not None:
+            src, dst, costs, _ = arrays
+            if not len(src) == len(dst) == len(costs):
+                raise ValueError("Inconsistent forest array lengths")
+            labels = tree.index2node
+        elif edges is None:
+            edges = tree.edges
+        del tree
+    T = G.__class__()
+    if hasattr(G, "_copy_edge_attr_factory_to"):
+        G._copy_edge_attr_factory_to(T)
+    if original:
+        adj = G.adj
+
+        def selected():
+            if labels is None:
+                for u, v, _ in edges:
+                    yield u, v, adj[u][v]
+                return
+            for i, j in zip(src, dst):
+                try:
+                    u, v = labels[int(i)], labels[int(j)]
+                except (KeyError, IndexError):
+                    raise ValueError("Invalid forest endpoint") from None
+                yield u, v, adj[u][v]
+
+        if not _populate_mst_tree_fast(T, G, selected(), edge_data=True):
+            return _spanning_tree(G, selected())
+    elif not _populate_mst_tree_fast(T, G, edges, weight=weight):
+        if edges:
+            T.add_weighted_edges_from(edges, weight=weight)
+        if len(T) < len(G):
+            T.add_nodes_from(node for node in G.nodes if node not in T)
+    return T

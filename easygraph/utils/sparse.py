@@ -1,7 +1,5 @@
-__all__ = ["sparse_dropout"]
+"""Utilities for optional PyTorch sparse tensors."""
 
-
-# if not type checking
 from typing import TYPE_CHECKING
 
 from easygraph._optional import require_torch
@@ -11,31 +9,43 @@ if TYPE_CHECKING:
     import torch
 
 
+__all__ = ["sparse_dropout"]
+
+
+def _sorted_coo(torch, indices, values, size):
+    """Build COO from an existing sorted, duplicate-free index tensor."""
+    try:
+        return torch.sparse_coo_tensor(indices, values, size, is_coalesced=True)
+    except TypeError as exc:
+        # PyTorch 2.0 has no is_coalesced keyword.
+        if "is_coalesced" not in str(exc):
+            raise
+        return torch.sparse_coo_tensor(indices, values, size).coalesce()
+
+
 def sparse_dropout(
     sp_mat: "torch.Tensor", p: float, fill_value: float = 0.0
 ) -> "torch.Tensor":
+    """Replace each stored entry of a sparse COO tensor with probability p.
+
+    The coalesced indices, tensor shape, dtype and device are preserved. For
+    hybrid COO tensors the entire dense block at a coordinate shares a mask.
+    Retained entries keep their original magnitude and gradient.
+    """
     torch = require_torch("Sparse tensor dropout")
 
-    r"""Dropout function for sparse matrix. This function will return a new sparse matrix with the same shape as the input sparse matrix, but with some elements dropped out.
-
-    Args:
-        ``sp_mat`` (``torch.Tensor``): The sparse matrix with format ``torch.sparse_coo_tensor``.
-        ``p`` (``float``): Probability of an element to be dropped.
-        ``fill_value`` (``float``): The fill value for dropped elements. Defaults to ``0.0``.
-    """
-    device = sp_mat.device
-    sp_mat = sp_mat.coalesce()
-    assert 0 <= p <= 1
+    if not 0 <= p <= 1:
+        raise ValueError("dropout probability must be in [0, 1]")
+    coo = sp_mat.coalesce()
     if p == 0:
-        return sp_mat
-    p = torch.ones(sp_mat._nnz(), device=device) * p
-    keep_mask = torch.bernoulli(1 - p).to(device)
-    fill_values = torch.logical_not(keep_mask) * fill_value
-    new_sp_mat = torch.sparse_coo_tensor(
-        sp_mat._indices(),
-        sp_mat._values() * keep_mask + fill_values,
-        size=sp_mat.size(),
-        device=sp_mat.device,
-        dtype=sp_mat.dtype,
+        return coo
+    values = coo.values()
+    if p == 1:
+        mask = torch.ones((), device=coo.device, dtype=torch.bool)
+    else:
+        mask = torch.rand(coo._nnz(), device=coo.device, dtype=torch.float32) < p
+        if values.ndim > 1:
+            mask = mask.view((coo._nnz(),) + (1,) * (values.ndim - 1))
+    return _sorted_coo(
+        torch, coo.indices().clone(), values.masked_fill(mask, fill_value), coo.size()
     )
-    return new_sp_mat

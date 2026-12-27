@@ -1,10 +1,12 @@
 import abc
 import logging
-import shutil
+import math
 import time
 
 from copy import deepcopy
+from numbers import Number
 from pathlib import Path
+from tempfile import mkdtemp
 from typing import Callable
 from typing import Optional
 from typing import Union
@@ -13,10 +15,28 @@ import optuna
 import torch
 import torch.nn as nn
 
+from optuna.samplers import TPESampler
+
 from easygraph.classes.base import load_structure
 from easygraph.ml_metrics import BaseEvaluator
 from easygraph.utils import default_log_formatter
-from optuna.samplers import TPESampler
+
+
+def _study_path(parent, name):
+    """Only use direct children, including when reusing an existing study."""
+    if isinstance(name, Path):
+        name = str(name)
+    if (
+        not isinstance(name, str)
+        or not name.strip()
+        or name.endswith((".", " "))
+        or any(c in name for c in "/\\:\0")
+    ):
+        raise ValueError("Expected a single study directory or file name.")
+    path = parent / name
+    if path.parent != parent or path.is_symlink() or path.resolve() != path:
+        raise ValueError(f"Unsafe study path: {path}")
+    return path
 
 
 class BaseTask:
@@ -30,8 +50,8 @@ class BaseTask:
         ``evaluator`` (``eg.ml_metrics.BaseEvaluator``): The EasyGraph evaluator object to evaluate performance of the model in the experiment.
         ``device`` (``torch.device``): The target device to run the experiment.
         ``structure_builder`` (``Optional[Callable]``): The function to build a structure with a fixed parameter ``trial``. The structure can be ``eg.Graph``, ``eg.DiGraph``, ``eg.BiGraph``, and ``eg.Hypergraph``.
-        ``study_name`` (``Optional[str]``): The name of this study. If set to ``None``, the study name will be generated automatically according to current time. Defaults to ``None``.
-        ``overwrite`` (``bool``): The flag that whether to overwrite the existing study. Different studies are identified by the ``study_name``. Defaults to ``True``.
+        ``study_name`` (``Optional[str]``): A single directory name under ``work_root``. Defaults to a unique timestamped directory.
+        ``overwrite`` (``bool``): Reset the existing study log. Each run keeps its own checkpoints. Defaults to ``True``.
     """
 
     def __init__(
@@ -53,33 +73,42 @@ class BaseTask:
         self.evaluator = evaluator
         self.device = device
         self.study = None
-        if study_name is None:
-            self.study_name = time.strftime("%Y-%m-%d--%H-%M-%S", time.localtime())
-        else:
-            self.study_name = study_name
         work_root = Path(work_root)
-        self.study_root = work_root / self.study_name
-        if overwrite and self.study_root.exists():
-            shutil.rmtree(self.study_root)
-        self.log_file = self.study_root / "log.txt"
-        self.cache_root = self.study_root / "cache"
-        if not work_root.exists():
-            if work_root.parent.exists():
-                work_root.mkdir(exist_ok=True)
-            else:
-                raise ValueError(f"The work_root {work_root} does not exist.")
-        self.study_root.mkdir(exist_ok=True)
-        self.cache_root.mkdir(exist_ok=True)
+        if not work_root.parent.is_dir():
+            raise ValueError(f"The work_root {work_root} does not exist.")
+        work_root.mkdir(exist_ok=True)
+        work_root = work_root.resolve(strict=True)
+        if study_name is None:
+            prefix = time.strftime("%Y-%m-%d--%H-%M-%S-")
+            self.study_root = Path(mkdtemp(prefix=prefix, dir=work_root))
+        else:
+            self.study_root = _study_path(work_root, study_name)
+            self.study_root.mkdir(exist_ok=True)
+        self.study_name = self.study_root.name
+        self.log_file = _study_path(self.study_root, "log.txt")
+        if self.log_file.exists():
+            if not self.log_file.is_file() or self.log_file.stat().st_nlink != 1:
+                raise ValueError(f"Unsafe study log: {self.log_file}")
+            with self.log_file.open("rb") as log:
+                if b"-> Logs will be saved to " not in log.readline(128):
+                    raise ValueError(f"Unrecognized study log: {self.log_file}")
+        elif overwrite and any(self.study_root.iterdir()):
+            raise ValueError(f"Unrecognized study directory: {self.study_root}")
+        self.cache_root = self._new_run_cache()
         # configure logging
-        self.logger = optuna.logging.get_logger("optuna")
-        self.logger.setLevel(logging.INFO)
-        out_file_handler = logging.FileHandler(self.log_file, mode="a", encoding="utf8")
+        self.logger = logging.Logger("optuna", level=logging.INFO)
+        self.logger.parent = optuna.logging.get_logger("optuna")
+        out_file_handler = logging.FileHandler(
+            self.log_file, mode="w" if overwrite else "a", encoding="utf8"
+        )
         out_file_handler.setFormatter(default_log_formatter())
         self.logger.addHandler(out_file_handler)
         self.logger.info(f"Logs will be saved to {self.log_file.absolute()}")
-        self.logger.info(
-            f"Files in training will be saved in {self.study_root.absolute()}"
-        )
+
+    def _new_run_cache(self):
+        cache = _study_path(self.study_root, "cache")
+        cache.mkdir(exist_ok=True)
+        return Path(mkdtemp(prefix="run-", dir=cache))
 
     def experiment(self, trial: optuna.Trial):
         r"""Run the experiment for a given trial.
@@ -97,34 +126,44 @@ class BaseTask:
         criterion = train_configs["criterion"]
         scheduler = train_configs.get("scheduler", None)
 
-        best_model = None
-        if self.direction == "maximize":
-            best_score = -float("inf")
-        else:
-            best_score = float("inf")
+        maximize = self.direction == "maximize"
+        best_score = None
         for epoch in range(self.max_epoch):
             self.train(self.data, model, optimizer, criterion)
-            val_res = self.validate(self.data, model)
+            val_res = float(self.validate(self.data, model))
             trial.report(val_res, epoch)
             if trial.should_prune():
                 raise optuna.exceptions.TrialPruned()
             if scheduler is not None:
                 scheduler.step()
-            if self.direction == "maximize":
-                if val_res > best_score:
-                    best_score = val_res
-                    best_model = deepcopy(model)
-        with open(self.cache_root / f"{trial.number}_model.pth", "wb") as f:
+            if math.isnan(val_res):
+                continue
+            if best_score is None or (
+                val_res > best_score if maximize else val_res < best_score
+            ):
+                best_score = val_res
+                best_model = deepcopy(model)
+        if best_score is None:
+            raise ValueError("This trial produced no validation score.")
+        model_path = _study_path(self.cache_root, f"{trial.number}_model.pth")
+        structure_path = _study_path(self.cache_root, f"{trial.number}_structure.dhg")
+        with open(model_path, "wb") as f:
             torch.save(best_model.cpu().state_dict(), f)
-        self.data["structure"].save(self.cache_root / f"{trial.number}_structure.dhg")
+        self.data["structure"].save(structure_path)
         return best_score
 
     def _remove_cached_data(self):
         r"""Remove cached models and structures."""
         if self.study is not None:
-            for filename in self.cache_root.glob("*"):
-                if filename.stem.split("_")[0] != str(self.study.best_trial.number):
-                    filename.unlink()
+            best = self.study.best_trial.number
+            trials = self.study.get_trials(
+                deepcopy=False, states=(optuna.trial.TrialState.COMPLETE,)
+            )
+            for trial in trials:
+                if trial.number != best:
+                    for suffix in ("model.pth", "structure.dhg"):
+                        path = _study_path(self.cache_root, f"{trial.number}_{suffix}")
+                        path.unlink(missing_ok=True)
 
     def run(self, max_epoch: int, num_trials: int = 1, direction: str = "maximize"):
         r"""Run experiments with automatically hyper-parameter tuning.
@@ -134,25 +173,30 @@ class BaseTask:
             ``num_trials`` (``int``): The number of trials to run. Defaults to ``1``.
             ``direction`` (``str``): The direction to optimize. Defaults to ``"maximize"``.
         """
-        self.logger.info(f"Random seed is {dhg.random.seed()}")
-        sampler = TPESampler(seed=dhg.random.seed())
+        # Each new Optuna study starts numbering trials at zero.
+        if self.study is not None:
+            self.cache_root = self._new_run_cache()
+        self.logger.info(f"Files in training will be saved in {self.cache_root}")
+        seed = torch.initial_seed() % (2**32)
+        self.logger.info(f"Random seed is {seed}")
+        sampler = TPESampler(seed=seed)
         self.max_epoch, self.direction = max_epoch, direction
         self.study = optuna.create_study(direction=direction, sampler=sampler)
         self.study.optimize(self.experiment, n_trials=num_trials, timeout=600)
 
         self._remove_cached_data()
-        self.best_model = self.model_builder(self.study.best_trial)
-        self.best_model.load_state_dict(
-            torch.load(f"{self.cache_root}/{self.study.best_trial.number}_model.pth")
-        )
+        self.best_trial = self.study.best_trial
+        number = self.best_trial.number
+        self.best_model = self.model_builder(self.best_trial)
+        model_path = _study_path(self.cache_root, f"{number}_model.pth")
+        self.best_model.load_state_dict(torch.load(model_path))
         self.best_structure = load_structure(
-            f"{self.cache_root}/{self.study.best_trial.number}_structure.dhg"
+            _study_path(self.cache_root, f"{number}_structure.dhg")
         )
         self.best_model = self.best_model.to(self.device)
         self.best_structure = self.best_structure.to(self.device)
 
         self.logger.info("Best trial:")
-        self.best_trial = self.study.best_trial
         self.logger.info(f"\tValue: {self.best_trial.value:.3f}")
         self.logger.info(f"\tParams:")
         for key, value in self.best_trial.params.items():
@@ -160,7 +204,8 @@ class BaseTask:
         test_res = self.test()
         self.logger.info(f"Final test results:")
         for key, value in test_res.items():
-            self.logger.info(f"\t{key} |-> {value:.3f}")
+            score = f"{value:.3f}" if isinstance(value, Number) else str(value)
+            self.logger.info(f"\t{key} |-> {score}")
 
     @abc.abstractmethod
     def train(

@@ -1,20 +1,17 @@
-import time
-import warnings
+from numbers import Integral as _Integral
 
-import easygraph as eg
 import numpy as np
 import torch
 import torch.nn as nn
 
-from easygraph.utils import alias_draw
-from easygraph.utils import alias_setup
+from scipy.special import expit as _expit
 from sklearn import preprocessing
-
-# from easygraph.functions.graph_embedding import *
 from tqdm import tqdm
 
+import easygraph as eg
 
-warnings.filterwarnings("ignore")
+from easygraph.utils import alias_draw
+from easygraph.utils import alias_setup
 
 
 class LINE(nn.Module):
@@ -24,10 +21,12 @@ class LINE(nn.Module):
     G : easygraph.Graph or easygraph.DiGraph
     dimension: int
     walk_length: int
-
+        Positive integer. Each order samples
+        ``walk_length * walk_num * len(G.nodes)`` positive edges.
     walk_num: int
-
+        Positive integer used in the edge sampling budget.
     negative: int
+        Number of negative samples per edge. Zero disables negative sampling.
     batch_size: int
 
     init_alpha: float
@@ -131,113 +130,119 @@ class LINE(nn.Module):
         self.order = order
 
     def forward(self, g, return_dict=True):
-        # run LINE algorithm, 1-order, 2-order or 3(1-order + 2-order)
+        """Return embeddings by node, or as a matrix in self.node_order.
+
+        Matrix rows use node IDs for a complete 0..n-1 integer range.
+        Other labels follow g.nodes order. For order 3, the second-order
+        embedding takes the extra column when the dimension is odd.
+        """
+        if self.order not in (1, 2, 3):
+            raise ValueError("order must be 1, 2 or 3")
+        if self.dimension < 1 or (self.order == 3 and self.dimension < 2):
+            raise ValueError("LINE needs at least one dimension per order")
+        if self.batch_size <= 0:
+            raise ValueError("batch_size must be positive")
+        for name, minimum in (("walk_length", 1), ("walk_num", 1), ("negative", 0)):
+            value = getattr(self, name)
+            if (
+                not isinstance(value, _Integral)
+                or isinstance(value, bool)
+                or value < minimum
+            ):
+                raise ValueError(f"{name} must be an integer >= {minimum}")
 
         self.G = g
         self.is_directed = g.is_directed()
         self.num_node = len(g.nodes)
-        self.num_edge = g.number_of_edges()
-        self.num_sampling_edge = self.walk_length * self.walk_num * self.num_node
+        self.num_sampling_edge = (
+            int(self.walk_length) * int(self.walk_num) * self.num_node
+        )
 
-        node2id = dict([(node, vid) for vid, node in enumerate(g.nodes)])
-        self.edges = [[node2id[e[0]], node2id[e[1]]] for e in self.G.edges]
+        node2id = {node: vid for vid, node in enumerate(g.nodes)}
+        self.edges = [[node2id[e[0]], node2id[e[1]]] for e in g.edges]
+        self.num_edge = len(self.edges)
+        if not self.num_edge:
+            raise ValueError("LINE needs at least one edge")
 
-        self.edges_prob = np.asarray([1.0 for e in g.edges])
-        self.edges_prob /= np.sum(self.edges_prob)
-        self.edges_table, self.edges_prob = alias_setup(self.edges_prob)
+        self.edges_table, self.edges_prob = alias_setup(
+            np.full(self.num_edge, 1.0 / self.num_edge)
+        )
 
-        degree_weight = np.asarray([0] * self.num_node)
-        degree_weight = np.array(list(g.degree(node2id[u] for u in g.nodes).values()))
-        # for u,v in g.edges:
-
-        #     degree_weight[node2id[u]] += 1.0
-        #     if not self.is_directed:
-        #         degree_weight[node2id[v]] += 1.0
-        self.node_prob = np.power(degree_weight, 0.75)
+        degree = g.degree(weight=None)
+        self.node_prob = np.power([degree[u] for u in node2id], 0.75)
         self.node_prob /= np.sum(self.node_prob)
         self.node_table, self.node_prob = alias_setup(self.node_prob)
 
+        orders = [(self.order, self.dimension)]
         if self.order == 3:
-            self.dimension = int(self.dimension / 2)
-        if self.order == 1 or self.order == 3:
-            print("train line with 1-order")
-            print(type(self.dimension))
-            self.emb_vertex = (
-                np.random.random((self.num_node, self.dimension)) - 0.5
-            ) / self.dimension
-            self._train_line(order=1)
-            embedding1 = preprocessing.normalize(self.emb_vertex, "l2")
+            half = self.dimension // 2
+            orders = [(1, half), (2, self.dimension - half)]
+        parts = []
+        for order, dim in orders:
+            self.emb_vertex = (np.random.random((self.num_node, dim)) - 0.5) / dim
+            if order == 2:
+                self.emb_context = self.emb_vertex.copy()
+            self._train_line(order=order)
+            parts.append(preprocessing.normalize(self.emb_vertex, "l2"))
+        embeddings = np.hstack(parts) if self.order == 3 else parts[0]
 
-        if self.order == 2 or self.order == 3:
-            print("train line with 2-order")
-            self.emb_vertex = (
-                np.random.random((self.num_node, self.dimension)) - 0.5
-            ) / self.dimension
-            self.emb_context = self.emb_vertex
-            self._train_line(order=2)
-            embedding2 = preprocessing.normalize(self.emb_vertex, "l2")
-
-        if self.order == 1:
-            embeddings = embedding1
-        elif self.order == 2:
-            embeddings = embedding2
-        else:
-            print("concatenate two embedding...")
-            embeddings = np.hstack((embedding1, embedding2))
-
+        self.node_order = tuple(node2id)
         if return_dict:
-            features_matrix = dict()
-            for vid, node in enumerate(g.nodes):
-                features_matrix[node] = embeddings[vid]
-        else:
-            features_matrix = np.zeros((len(g.nodes), embeddings.shape[1]))
-            nx_nodes = list(g.nodes)
-            features_matrix[nx_nodes] = embeddings[np.arange(len(g.nodes))]
-        return features_matrix
+            return dict(zip(self.node_order, embeddings))
+        if all(isinstance(u, _Integral) and 0 <= u < self.num_node for u in node2id):
+            self.node_order = tuple(range(self.num_node))
+            return embeddings[[node2id[u] for u in self.node_order]]
+        return embeddings
 
     def _update(self, vec_u, vec_v, vec_error, label):
-        # update vetex embedding and vec_error
-        f = 1 / (1 + np.exp(-np.sum(vec_u * vec_v, axis=1)))
+        f = _expit(np.sum(vec_u * vec_v, axis=1))
         g = (self.alpha * (label - f)).reshape((len(label), 1))
         vec_error += g * vec_v
-        vec_v += g * vec_u
+        return g * vec_u
 
     def _train_line(self, order):
-        # train Line model with order
-        self.alpha = self.init_alpha
-        batch_size = self.batch_size
-        t0 = time.time()
-        num_batch = int(self.num_sampling_edge / batch_size)
-        epoch_iter = tqdm(range(num_batch))
-        for b in epoch_iter:
+        num_targets = 1 + int(self.negative)
+        targets = self.emb_vertex if order == 1 else self.emb_context
+        edge_table, edge_prob = self.edges_table, self.edges_prob
+        node_table, node_prob = self.node_table, self.node_prob
+        starts = range(0, self.num_sampling_edge, self.batch_size)
+        for b, start in enumerate(tqdm(starts)):
+            batch_size = min(self.batch_size, self.num_sampling_edge - start)
             if b % 100 == 0:
-                epoch_iter.set_description(
-                    #    f"Progress: {b * 1.0 / num_batch * 100:.4f}, alpha: {self.alpha:.6f}, time: {time.time() - t0:.4f}"
-                )
-                self.alpha = self.init_alpha * max((1 - b * 1.0 / num_batch), 0.0001)
-            u, v = [0] * batch_size, [0] * batch_size
+                decay = max(1 - start / self.num_sampling_edge, 0.0001)
+            samples = np.empty((num_targets, batch_size), dtype=np.intp)
+            u = np.empty(batch_size, dtype=np.intp)
+            v = samples[0]
             for i in range(batch_size):
-                edge_id = alias_draw(self.edges_table, self.edges_prob)
+                edge_id = alias_draw(edge_table, edge_prob)
                 u[i], v[i] = self.edges[edge_id]
                 if not self.is_directed and np.random.rand() > 0.5:
                     v[i], u[i] = self.edges[edge_id]
+            for target in samples[1:]:
+                for i in range(batch_size):
+                    target[i] = alias_draw(node_table, node_prob)
 
-            vec_error = np.zeros((batch_size, self.dimension))
-            label, target = np.asarray([1 for i in range(batch_size)]), np.asarray(v)
-            for j in range(1 + self.negative):
-                if j != 0:
-                    label = np.asarray([0 for i in range(batch_size)])
-                    for i in range(batch_size):
-                        target[i] = alias_draw(self.node_table, self.node_prob)
-                if order == 1:
-                    self._update(
-                        self.emb_vertex[u], self.emb_vertex[target], vec_error, label
-                    )
-                else:
-                    self._update(
-                        self.emb_vertex[u], self.emb_context[target], vec_error, label
-                    )
-            self.emb_vertex[u] += vec_error
+            # Count both ends of every pair, including both hits of a self-loop.
+            # Cap the base rate before decay so positives and negatives keep
+            # their relative weights and the learning rate still tapers off.
+            alpha = self.init_alpha
+            max_hits = 2 * samples.size if order == 1 else samples.size
+            if max_hits * alpha > 1:
+                # Second-order training uses separate source and context rows.
+                rows = u if order == 1 else u + self.num_node
+                sources = np.broadcast_to(rows, samples.shape)
+                _, hits = np.unique((sources, samples), return_counts=True)
+                alpha = min(alpha, 1.0 / int(hits.max()))
+            self.alpha = alpha * decay
+
+            vec_u = self.emb_vertex[u]
+            vec_error = np.zeros_like(vec_u)
+            for j, target in enumerate(samples):
+                label = np.ones(batch_size) if j == 0 else np.zeros(batch_size)
+                delta = self._update(vec_u, targets[target], vec_error, label)
+                # Repeated indices must contribute once for every sampled edge.
+                np.add.at(targets, target, delta)
+            np.add.at(self.emb_vertex, u, vec_error)
 
 
 if __name__ == "__main__":

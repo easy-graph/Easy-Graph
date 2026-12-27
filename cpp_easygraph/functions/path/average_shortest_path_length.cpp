@@ -1,148 +1,151 @@
 #include "path.h"
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
-
 #include "../../classes/graph.h"
+#include "../../common/csr_results.h"
 #include "../../common/utils.h"
-#include "../../classes/linkgraph.h"
+#include "../components/connected.h"
 
-#include <vector>
-#include <queue>
+#include <algorithm>
+#include <cmath>
 #include <limits>
+#include <numeric>
 #include <string>
+#include <vector>
 
-double _bfs_sum(const Graph_L& G_l, int source) {
-    int N = G_l.n;
-    std::vector<int> dis(N + 1, -1);
-    std::queue<int> q;
-
-    dis[source] = 0;
-    q.push(source);
-
+namespace {
+double bfs_sum(const Graph_L& graph, int source) {
+    std::vector<int> distance(graph.n + 1, -1);
+    std::vector<int> queue;
+    queue.reserve(graph.n);
+    queue.push_back(source);
+    distance[source] = 0;
     double sum = 0.0;
-    int visited_count = 0;
-
-    const std::vector<int>& head = G_l.head;
-    const std::vector<LinkEdge>& E = G_l.edges;
-
-    while (!q.empty()) {
-        int u = q.front();
-        q.pop();
-        sum += dis[u];
-        visited_count++;
-
-        for (int p = head[u]; p != -1; p = E[p].next) {
-            int v = E[p].to;
-            if (dis[v] == -1) {
-                dis[v] = dis[u] + 1;
-                q.push(v);
-            }
+    for (size_t i = 0; i < queue.size(); ++i) {
+        const int u = queue[i];
+        sum += distance[u];
+        for (int p = graph.head[u]; p != -1; p = graph.edges[p].next) {
+            const int v = graph.edges[p].to;
+            if (distance[v] >= 0) continue;
+            distance[v] = distance[u] + 1;
+            queue.push_back(v);
         }
     }
-    return (visited_count == N) ? sum : -1.0;
+    return queue.size() == static_cast<size_t>(graph.n)
+        ? sum : std::numeric_limits<double>::infinity();
 }
 
-double _dijkstra_sum(const Graph_L& G_l, int source) {
-    int N = G_l.n;
-    const double INF = std::numeric_limits<double>::infinity();
-    std::vector<double> dis(N + 1, INF);
-    std::priority_queue<std::pair<double, int>, 
-                        std::vector<std::pair<double, int>>, 
-                        std::greater<std::pair<double, int>>> pq;
+double dijkstra_sum(const Graph_L& graph, int source) {
+    const auto distances = _dijkstra(graph, source, -1);
+    return std::accumulate(distances.begin() + 1, distances.end(), 0.);
+}
 
-    dis[source] = 0.0;
-    pq.push({0.0, source});
+[[noreturn]] void graph_error(const char* name, const char* message) {
+    const py::object type = py::module_::import("easygraph.exception").attr(name);
+    PyErr_SetString(type.ptr(), message);
+    throw py::error_already_set();
+}
 
-    double sum = 0.0;
-    int visited_count = 0;
-
-    const std::vector<int>& head = G_l.head;
-    const std::vector<LinkEdge>& E = G_l.edges;
-
-    while (!pq.empty()) {
-        auto top_node = pq.top();
-        double d = top_node.first;
-        int u = top_node.second;
-        pq.pop();
-
-        if (d > dis[u]) continue;
-        sum += d;
-        visited_count++;
-
-        for (int p = head[u]; p != -1; p = E[p].next) {
-            int v = E[p].to;
-            double w = static_cast<double>(E[p].w); 
-            if (dis[u] + w < dis[v]) {
-                dis[v] = dis[u] + w;
-                pq.push({dis[v], v});
-            }
+// A callable may assign different costs in the two directions. Traverse
+// immutable endpoints and never retain a live adjacency iterator across it.
+std::shared_ptr<const Graph_L> callback_links(Graph& graph, bool directed, py::object weight) {
+    const auto csr = graph.gen_CSR();
+    const auto generation = graph.mutation_generation;
+    const int n = eg_result::rows(*csr);
+    if (csr->contiguous_zero_based || n != graph.id)
+        throw py::value_error("Callable weights require native node labels");
+    auto result = std::make_shared<Graph_L>(n, directed);
+    result->edges.reserve(csr->E.size() + 1);
+    for (int i = 0; i < n; ++i) {
+        const auto u = csr->nodes[i];
+        const py::object a = graph.id_to_node[py::int_(u)];
+        for (int p = csr->V[i]; p < csr->V[i + 1]; ++p) {
+            const auto v = csr->nodes[csr->E[p]];
+            const py::object b = graph.id_to_node[py::int_(v)];
+            const auto cost = weight(a, b, attr_to_dict(graph.adj.at(u).at(v))).cast<double>();
+            if (graph.mutation_generation != generation || graph.csr_graph != csr)
+                throw std::runtime_error("Graph changed while evaluating edge weights");
+            result->add_weighted_edge(u, v, cost);
         }
     }
-    return (visited_count == N) ? sum : -1.0;
+    return result;
 }
-
+}  // namespace
 
 py::object average_shortest_path_length(py::object G, py::object weight, py::object method) {
-    Graph& G_ = G.cast<Graph&>();
-    bool is_directed = G.attr("is_directed")().cast<bool>();
-    
-    std::string weight_key = "";
-    if (!weight.is_none()) {
-        weight_key = weight.cast<std::string>();
-    }
+    auto& graph = G.cast<Graph&>();
+    const std::string name = method.is_none() ? (weight.is_none() ? "unweighted" : "dijkstra")
+        : py::isinstance<py::str>(method) ? method.cast<std::string>() : "";
+    const bool bfs = name == "unweighted" || name == "single_source_bfs";
+    const bool bellman = name == "bellman-ford";
+    const bool floyd = name == "Floyed" || name == "Floyd" ||
+                       name == "floyd-warshall" || name == "floyd-warshall-numpy";
+    if (!bfs && !bellman && !floyd && name != "dijkstra")
+        throw py::value_error("method not supported: " + py::str(method).cast<std::string>());
 
-    std::string method_str;
-    if (method.is_none()) {
-        method_str = weight.is_none() ? "single_source_bfs" : "dijkstra";
+    const bool is_directed = G.attr("is_directed")().cast<bool>();
+    if (graph.node.empty())
+        graph_error("EasyGraphPointlessConcept",
+                    "the null graph has no paths, thus there is no average shortest path length");
+    if (graph.node.size() == 1) return py::float_(0.);
+    if (!connected_for_paths(graph))
+        graph_error("EasyGraphError", is_directed ? "Graph is not strongly connected."
+                                                  : "Graph is not connected.");
+    const bool weighted = !bfs && !weight.is_none();
+    const auto layout = weighted && PyCallable_Check(weight.ptr())
+        ? callback_links(graph, is_directed, weight)
+        : eg_path::links(graph, is_directed, weighted ? weight.cast<std::string>() : "", weighted);
+    const auto& G_l = *layout;
+    const int N = G_l.n;
+
+    eg_path::DistanceSum total;
+    if (floyd) {
+        if (!G_l.finite) throw py::value_error("Distances must be finite");
+        const size_t n = N;
+        if (n > std::vector<double>().max_size() / n)
+            throw py::value_error("Distance matrix is too large");
+        std::vector<double> matrix;
+        const double limit = std::numeric_limits<double>::max() / n;
+        bool checked = !G_l.nonnegative;
+        {
+            py::gil_scoped_release release;
+            matrix.assign(n * n, std::numeric_limits<double>::infinity());
+            for (int u = 1; u <= N; ++u) {
+                auto* row = matrix.data() + (u - 1) * n;
+                row[u - 1] = 0.;
+                for (int p = G_l.head[u]; p != -1; p = G_l.edges[p].next) {
+                    const auto& edge = G_l.edges[p];
+                    checked |= edge.w > limit;
+                    row[edge.to - 1] = std::min(row[edge.to - 1], edge.w);
+                }
+            }
+        }
+        eg_path::floyd(matrix.data(), n, checked, &total);
+    } else if (bellman) {
+        // SPFA is the queue-based Bellman-Ford implementation.
+        for (int i = 1; i <= N && total.connected; ++i)
+            eg_path::spfa(G_l, i, &total);
     } else {
-        method_str = method.cast<std::string>();
-    }
-
-    if(G_.linkgraph_dirty){
-        G_.linkgraph_structure = graph_to_linkgraph(G_, is_directed, weight_key, true, false);
-        G_.linkgraph_dirty = false;
-    }
-    const Graph_L& G_l = G_.linkgraph_structure;
-
-    int N = G_l.n;
-    if (N <= 1) return py::float_(0.0);
-
-    double total_sum = 0.0;
-    bool is_connected = true;
-
-    {
-        py::gil_scoped_release release;
-
-        #pragma omp parallel for reduction(+:total_sum) schedule(dynamic)
-        for (int i = 1; i <= N; i++) {
-            if (!is_connected) continue; 
-
-            double local_sum = 0.0;
-            if (method_str == "single_source_bfs" || method_str == "unweighted") {
-                local_sum = _bfs_sum(G_l, i);
-            } else {
-                local_sum = _dijkstra_sum(G_l, i);
-            }
-
-            if (local_sum < 0) {
-                #pragma omp critical
-                is_connected = false;
-            } else {
-                total_sum += local_sum;
-            }
+        G_l.check_distances();
+        std::vector<double> sums(N);
+        {
+            py::gil_scoped_release release;
+            #pragma omp parallel for schedule(dynamic)
+            for (int i = 0; i < N; ++i)
+                sums[i] = G_l.unit ? bfs_sum(G_l, i + 1) : dijkstra_sum(G_l, i + 1);
+        }
+        // The exact accumulator owns Python integers. Only use it after the
+        // workers finish. Replay just the rows whose paths or sums overflowed.
+        for (int i = 0; i < N && total.connected; ++i) {
+            if (!G_l.unit && !std::isfinite(sums[i]))
+                eg_path::spfa(G_l, i + 1, &total);
+            else
+                total.add(&sums[i], 1);
         }
     }
 
-    if (!is_connected) {  
-        if (is_directed) {
-            throw py::value_error("Graph is not strongly connected.");
-        } 
-        else {
-            throw py::value_error("Graph is not connected.");
-        }
-    }
+    if (!total.connected)
+        graph_error("EasyGraphError", is_directed ? "Graph is not strongly connected."
+                                                  : "Graph is not connected.");
 
-    return py::float_(total_sum / (static_cast<double>(N) * (N - 1)));
+    return py::float_(total.mean(N));
 }

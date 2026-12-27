@@ -1,11 +1,11 @@
-import gzip
-import os
-
 import easygraph as eg
 
+from easygraph.datasets._snap import download_gzip
 from easygraph.datasets.graph_dataset_base import EasyGraphBuiltinDataset
 from easygraph.datasets.utils import download
-from easygraph.datasets.utils import extract_archive
+
+
+_EDGES = "twitter_combined.txt.gz"
 
 
 class TwitterEgoDataset(EasyGraphBuiltinDataset):
@@ -13,53 +13,58 @@ class TwitterEgoDataset(EasyGraphBuiltinDataset):
     Twitter Ego Network Dataset
 
     The Twitter dataset was collected from public sources and contains a large ego-network of Twitter users.
-    The combined network includes 81K edges among 81K users.
+    By default the graph is undirected. Set ``directed=True`` to preserve the
+    direction of each follow link, including both links for mutual follows.
 
     Source: J. McAuley and J. Leskovec, Stanford SNAP, 2012
     URL: https://snap.stanford.edu/data/egonets-Twitter.html
     File used: https://snap.stanford.edu/data/twitter_combined.txt.gz
     """
 
-    def __init__(self):
+    def __init__(
+        self,
+        raw_dir=None,
+        force_reload=False,
+        verbose=True,
+        transform=None,
+        *,
+        directed=False,
+    ):
+        self.directed = directed
         super(TwitterEgoDataset, self).__init__(
             name="twitter_ego",
             url="https://snap.stanford.edu/data/twitter_combined.txt.gz",
-            force_reload=False,
+            raw_dir=raw_dir,
+            force_reload=force_reload,
+            verbose=verbose,
+            transform=transform,
         )
 
+    def _download(self):
+        # Defer downloading until process() can validate and build in one pass.
+        self._refresh = self._force_reload
+
     def download(self):
-        gz_path = os.path.join(self.raw_path, "twitter_combined.txt.gz")
-        download(self.url, path=gz_path)
-        extract_archive(gz_path, self.raw_path)
+        download_gzip(download, self.raw_path, {_EDGES: self.url})
 
     def process(self):
-        import gzip
-
-        import easygraph as eg
-
-        gz_path = os.path.join(self.raw_path, "twitter_combined.txt.gz")
-        txt_path = os.path.join(self.raw_path, "twitter_combined.txt")
-
-        if not os.path.exists(txt_path):
-            with gzip.open(gz_path, "rt") as f_in, open(txt_path, "w") as f_out:
-                f_out.writelines(f_in)
-
-        G = eg.Graph()
-        edge_count = 0
-        with open(txt_path, "r") as f:
-            for line in f:
-                u, v = map(int, line.strip().split())
-                G.add_edge(u, v)
-                edge_count += 1
+        G = download_gzip(
+            download,
+            self.raw_path,
+            {_EDGES: self.url},
+            graph_type=eg.DiGraph if self.directed else eg.Graph,
+            force=self._refresh,
+        )
+        self._refresh = False
 
         self._graphs = [G]
         self._graph = G
         self._processed = True
 
     def __getitem__(self, idx):
-        if self._graph is not None:
-            return self._graph
-        elif self._graphs:
-            return self._graphs[idx]
-        else:
-            return None
+        if idx != 0:
+            raise IndexError("TwitterEgoDataset only contains one graph")
+        return self._graph if self._transform is None else self._transform(self._graph)
+
+    def __len__(self):
+        return 1

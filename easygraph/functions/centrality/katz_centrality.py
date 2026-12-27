@@ -1,8 +1,11 @@
-from easygraph.utils import *
-import numpy as np
-from easygraph.utils.decorators import *
+from easygraph.utils.decorators import hybrid
+from easygraph.utils.decorators import not_implemented_for
+
+from ._spectral import incoming_matrix
+
 
 __all__ = ["katz_centrality"]
+
 
 @not_implemented_for("multigraph")
 @hybrid("cpp_katz_centrality")
@@ -10,9 +13,8 @@ def katz_centrality(G, alpha=0.1, beta=1.0, max_iter=1000, tol=1e-6, normalized=
     r"""
     Compute the Katz centrality for nodes in a graph.
 
-    Katz centrality computes the influence of a node based on the total number 
-    of walks between nodes, attenuated by a factor of their length. It is 
-    defined as the solution to the linear system:
+    Count unweighted walks starting at each node, attenuated by their length.
+    With adjacency rows indexed by source, the scores solve
 
     .. math::
 
@@ -37,7 +39,7 @@ def katz_centrality(G, alpha=0.1, beta=1.0, max_iter=1000, tol=1e-6, normalized=
 
     beta : float or dict, optional (default=1.0)
         Bias term. Can be a constant scalar applied to all nodes, or a dictionary
-        mapping node IDs to values.
+        mapping node IDs to values. Unspecified nodes receive 1.
 
     max_iter : int, optional (default=1000)
         Maximum number of iterations before the algorithm terminates.
@@ -66,40 +68,42 @@ def katz_centrality(G, alpha=0.1, beta=1.0, max_iter=1000, tol=1e-6, normalized=
     >>> G = eg.Graph()
     >>> G.add_edges_from([(0, 1), (1, 2), (2, 3)])
     >>> katz_centrality(G, alpha=0.05)
-    {0: 0.370..., 1: 0.447..., 2: 0.447..., 3: 0.370...}
+    {0: 0.487..., 1: 0.512..., 2: 0.512..., 3: 0.487...}
     """
-    # Create node ordering
+    import numpy as np
+
     nodes = list(G.nodes)
     n = len(nodes)
-    node_to_index = {node: i for i, node in enumerate(nodes)}
-    index_to_node = {i: node for i, node in enumerate(nodes)}
-
-    # Build adjacency matrix
-    A = np.zeros((n, n), dtype=np.float64)
-    for u in G.nodes:
-        for v in G.adj[u]:
-            A[node_to_index[u], node_to_index[v]] = 1.0
-
-    # Initialize x and beta
-    x = np.ones(n, dtype=np.float64)
+    if not n:
+        return {}
+    A = incoming_matrix(nodes, G.adj).T
+    # Attenuate before summing, but let opposite scores cancel before amplification.
+    amplify = abs(alpha) > 1
+    if not amplify:
+        A.data *= alpha
+    x = np.ones(n)
     if isinstance(beta, dict):
-        b = np.array([beta.get(index_to_node[i], 1.0) for i in range(n)])
+        b = np.array([beta.get(node, 1.0) for node in nodes], dtype=float)
     else:
-        b = np.ones(n, dtype=np.float64) * beta
+        b = beta
 
-    # Iterative update using vectorized ops
     for _ in range(max_iter):
-        x_new = alpha * A @ x + b
-        if np.linalg.norm(x_new - x, ord=1) < tol:
-            break
-        x = x_new
+        previous = x
+        x = A @ previous
+        x = (alpha * x if amplify else x) + b
+        # A step larger than float64 range exceeds any finite tolerance.
+        with np.errstate(over="ignore"):
+            if np.abs(x - previous).sum() < tol:
+                break
     else:
-        raise RuntimeError(f"Katz centrality failed to converge in {max_iter} iterations")
+        raise RuntimeError(
+            f"Katz centrality failed to converge in {max_iter} iterations"
+        )
 
     if normalized:
-        norm = np.linalg.norm(x)
-        if norm > 0:
-            x /= norm
+        scale = np.max(np.abs(x))
+        if scale > 0:
+            x /= scale
+            x /= np.linalg.norm(x)
 
-    result = {index_to_node[i]: float(x[i]) for i in range(n)}
-    return result
+    return dict(zip(nodes, x.tolist()))

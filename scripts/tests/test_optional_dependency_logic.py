@@ -17,8 +17,12 @@ INSTALL_URL = "https://pytorch.org/get-started/locally/"
 
 def load_optional(torch_module=None, torch_error=None):
     """Load only the helper, with the Torch import fully controlled by the test."""
+    # The helper shares its installation notice with the lazy package root.
+    # Provide a real relative-import path without initializing EasyGraph.
+    package = types.ModuleType("optional_dependency_under_test")
+    package.__path__ = [str(OPTIONAL_PATH.parent)]
     spec = importlib.util.spec_from_file_location(
-        "optional_dependency_under_test", OPTIONAL_PATH
+        package.__name__ + "._optional", OPTIONAL_PATH
     )
     module = importlib.util.module_from_spec(spec)
     original_import = builtins.__import__
@@ -36,8 +40,15 @@ def load_optional(torch_module=None, torch_error=None):
             return torch_module
         return original_import(name, globals, locals, fromlist, level)
 
-    with patch("builtins.__import__", side_effect=controlled_import):
-        spec.loader.exec_module(module)
+    with patch.dict(sys.modules, {package.__name__: package}):
+        with patch("builtins.__import__", side_effect=controlled_import):
+            spec.loader.exec_module(module)
+            if torch_imports:
+                raise AssertionError("Importing graph helpers must not load Torch")
+            if module.HAS_TORCH != (module._torch is not None):
+                raise AssertionError("Inconsistent Torch availability")
+            if module._load_torch() is not module._torch:
+                raise AssertionError("Torch imports must be shared across features")
     if torch_imports != ["torch"]:
         raise AssertionError("Expected exactly one controlled Torch import")
     return module

@@ -1,11 +1,15 @@
 import unittest
 
-import easygraph as eg
+from importlib.util import find_spec
+
 import numpy as np
+
+import easygraph as eg
 
 from easygraph.exception import EasyGraphError
 
 
+@unittest.skipIf(find_spec("torch") is None, "Hypergraph requires PyTorch")
 class TestVectorCentrality(unittest.TestCase):
     def test_single_edge(self):
         hg = eg.Hypergraph(num_v=3, e_list=[(0, 1, 2)])

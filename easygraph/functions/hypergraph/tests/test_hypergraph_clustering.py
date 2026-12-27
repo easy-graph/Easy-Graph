@@ -1,13 +1,15 @@
 import unittest
 
+from importlib.util import find_spec
+
 import easygraph as eg
 
 from easygraph.utils.exception import EasyGraphError
 
 
+@unittest.skipIf(find_spec("torch") is None, "Hypergraph requires PyTorch")
 class test_hypergraph_operation(unittest.TestCase):
     def setUp(self):
-        self.g = eg.get_graph_karateclub()
         self.edges = [(1, 2), (8, 4)]
         self.hg = [
             eg.Hypergraph(num_v=10, e_list=self.edges, e_property=None),
@@ -16,17 +18,22 @@ class test_hypergraph_operation(unittest.TestCase):
 
     def test_hypergraph_clustering_coefficient(self):
         for i in self.hg:
-            print(eg.hypergraph_clustering_coefficient(i))
+            self.assertEqual(
+                eg.hypergraph_clustering_coefficient(i), dict.fromkeys(i.v, 0)
+            )
 
     def test_hypergraph_local_clustering_coefficient(self):
         for i in self.hg:
-            print(eg.hypergraph_local_clustering_coefficient(i))
+            scores = eg.hypergraph_local_clustering_coefficient(i)
+            self.assertEqual(scores, dict.fromkeys(i.v, 0))
 
     def test_hypergraph_two_node_clustering_coefficient(self):
         for i in self.hg:
-            print(eg.hypergraph_two_node_clustering_coefficient(i))
+            scores = eg.hypergraph_two_node_clustering_coefficient(i)
+            self.assertEqual(scores, {v: float(i.deg_v[v] > 0) for v in i.v})
 
 
+@unittest.skipIf(find_spec("torch") is None, "Hypergraph requires PyTorch")
 class TestHypergraphClustering(unittest.TestCase):
     def setUp(self):
         self.edges = [(0, 1), (1, 2), (2, 3), (3, 0)]

@@ -1,6 +1,11 @@
 import math
 import random
 
+from itertools import chain
+from itertools import combinations
+from itertools import permutations
+from operator import index
+
 import easygraph as eg
 
 from easygraph.classes.graph import Graph
@@ -15,19 +20,48 @@ __all__ = [
 ]
 
 
+def _edge_at(n, slot, directed):
+    """Map a zero-based slot to a distinct loop-free edge."""
+    if directed:
+        u, v = divmod(slot, n - 1)
+        return u, v + (v >= u)
+    # Row u of the strict lower triangle starts at u * (u - 1) // 2.
+    u = (1 + math.isqrt(1 + 8 * slot)) // 2
+    return u, slot - u * (u - 1) // 2
+
+
+def _gnm_edges(n, count, directed):
+    """Sample without replacement, sampling omissions for dense graphs."""
+    limit = n * (n - 1) // (1 if directed else 2)
+    if count <= 0:
+        return
+    # The original loop added edges until it reached the requested count.
+    count = math.ceil(min(count, limit))
+    if count <= limit // 2:
+        for slot in random.sample(range(limit), count):
+            yield _edge_at(n, slot, directed)
+    else:
+        omitted = set(random.sample(range(limit), limit - count))
+        pairs = permutations if directed else combinations
+        for slot, edge in enumerate(pairs(range(n), 2)):
+            if slot not in omitted:
+                yield edge
+
+
 def erdos_renyi_M(n, edge, directed=False, FilePath=None):
-    """Given the number of nodes and the number of edges, return an Erdős-Rényi random graph, and store the graph in a document.
+    """Return an Erdős-Rényi graph with a fixed number of edges.
 
     Parameters
     ----------
     n : int
         The number of nodes.
     edge : int
-        The number of edges.
+        The number of edges, capped at the size of the complete graph.
     directed : bool, optional (default=False)
         If True, this function returns a directed graph.
-    FilePath : string
-        The file for storing the output graph G.
+    FilePath : path-like, optional
+        Write the sorted adjacency pairs only when a path is supplied.
+        Pass "RandomNetwork.txt" to request the former default file.
 
     Returns
     -------
@@ -38,88 +72,22 @@ def erdos_renyi_M(n, edge, directed=False, FilePath=None):
     --------
     Returns an Erdős-Rényi random graph G.
 
-    >>> erdos_renyi_M(100,180,directed=False,FilePath="/users/fudanmsn/downloads/RandomNetwork.txt")
+    >>> G = erdos_renyi_M(100, 180)
 
     References
     ----------
     .. [1] P. Erdős and A. Rényi, On Random Graphs, Publ. Math. 6, 290 (1959).
     .. [2] E. N. Gilbert, Random Graphs, Ann. Math. Stat., 30, 1141 (1959).
     """
-    if directed:
-        G = eg.DiGraph()
-        adjacent = {}
-        mmax = n * (n - 1)
-        if edge >= mmax:
-            for i in range(n):
-                for j in range(n):
-                    if i != j:
-                        G.add_edge(i, j)
-                        if i not in adjacent:
-                            adjacent[i] = []
-                            adjacent[i].append(j)
-                        else:
-                            adjacent[i].append(j)
-            return G
-        count = 0
-        while count < edge:
-            i = random.randint(0, n - 1)
-            j = random.randint(0, n - 1)
-            if i == j or G.has_edge(i, j):
-                continue
-            else:
-                count = count + 1
-                if i not in adjacent:
-                    adjacent[i] = []
-                    adjacent[i].append(j)
-                else:
-                    adjacent[i].append(j)
-                G.add_edge(i, j)
-    else:
-        G = eg.Graph()
-        adjacent = {}
-        mmax = n * (n - 1) / 2
-        if edge >= mmax:
-            for i in range(n):
-                for j in range(n):
-                    if i != j:
-                        G.add_edge(i, j)
-                        if i not in adjacent:
-                            adjacent[i] = []
-                            adjacent[i].append(j)
-                        else:
-                            adjacent[i].append(j)
-                        if j not in adjacent:
-                            adjacent[j] = []
-                            adjacent[j].append(i)
-                        else:
-                            adjacent[j].append(i)
-            return G
-        count = 0
-        while count < edge:
-            i = random.randint(0, n - 1)
-            j = random.randint(0, n - 1)
-            if i == j or G.has_edge(i, j):
-                continue
-            else:
-                count = count + 1
-                if i not in adjacent:
-                    adjacent[i] = []
-                    adjacent[i].append(j)
-                else:
-                    adjacent[i].append(j)
-                if j not in adjacent:
-                    adjacent[j] = []
-                    adjacent[j].append(i)
-                else:
-                    adjacent[j].append(i)
-                G.add_edge(i, j)
-
-    writeRandomNetworkToFile(n, adjacent, FilePath)
+    G = eg.DiGraph() if directed else eg.Graph()
+    G.add_nodes_from(range(n))
+    G.add_edges_from(_gnm_edges(len(G), edge, directed))
+    writeRandomNetworkToFile(n, G.adj, FilePath)
     return G
 
 
 def erdos_renyi_P(n, p, directed=False, FilePath=None):
-    """Given the number of nodes and the probability of edge creation, return an Erdős-Rényi random graph, and store the graph in a document.
+    """Return an Erdős-Rényi graph with independent edge probability p.
 
     Parameters
     ----------
@@ -128,9 +96,10 @@ def erdos_renyi_P(n, p, directed=False, FilePath=None):
     p : float
         Probability for edge creation.
     directed : bool, optional (default=False)
-        If True, this function returns a directed graph.
-    FilePath : string
-        The file for storing the output graph G.
+        If True, sample both directions independently.
+    FilePath : path-like, optional
+        Write the sorted adjacency pairs only when a path is supplied.
+        Pass "RandomNetwork.txt" to request the former default file.
 
     Returns
     -------
@@ -141,53 +110,27 @@ def erdos_renyi_P(n, p, directed=False, FilePath=None):
     --------
     Returns an Erdős-Rényi random graph G
 
-    >>> erdos_renyi_P(100,0.5,directed=False,FilePath="/users/fudanmsn/downloads/RandomNetwork.txt")
+    >>> G = erdos_renyi_P(100, 0.5)
 
     References
     ----------
     .. [1] P. Erdős and A. Rényi, On Random Graphs, Publ. Math. 6, 290 (1959).
     .. [2] E. N. Gilbert, Random Graphs, Ann. Math. Stat., 30, 1141 (1959).
     """
-    if directed:
-        G = eg.DiGraph()
-        adjacent = {}
-        probability = 0.0
-        for i in range(n):
-            for j in range(i + 1, n):
-                probability = random.random()
-                if probability < p:
-                    if i not in adjacent:
-                        adjacent[i] = []
-                        adjacent[i].append(j)
-                    else:
-                        adjacent[i].append(j)
-                    G.add_edge(i, j)
-    else:
-        G = eg.Graph()
-        adjacent = {}
-        probability = 0.0
-        for i in range(n):
-            for j in range(i + 1, n):
-                probability = random.random()
-                if probability < p:
-                    if i not in adjacent:
-                        adjacent[i] = []
-                        adjacent[i].append(j)
-                    else:
-                        adjacent[i].append(j)
-                    if j not in adjacent:
-                        adjacent[j] = []
-                        adjacent[j].append(i)
-                    else:
-                        adjacent[j].append(i)
-                    G.add_edge(i, j)
-
-    writeRandomNetworkToFile(n, adjacent, FilePath)
+    G = eg.DiGraph() if directed else eg.Graph()
+    G.add_nodes_from(range(n))
+    if p > 0:
+        pairs = permutations if directed else combinations
+        edges = pairs(range(n), 2)
+        if p < 1:
+            edges = (edge for edge in edges if random.random() < p)
+        G.add_edges_from(edges)
+    writeRandomNetworkToFile(n, G.adj, FilePath)
     return G
 
 
 def fast_erdos_renyi_P(n, p, directed=False, FilePath=None):
-    """Given the number of nodes and the probability of edge creation, return an Erdős-Rényi random graph, and store the graph in a document. Use this function for generating a huge scale graph.
+    """Return an Erdős-Rényi graph by skipping absent edges in sparse graphs.
 
     Parameters
     ----------
@@ -196,9 +139,10 @@ def fast_erdos_renyi_P(n, p, directed=False, FilePath=None):
     p : float
         Probability for edge creation.
     directed : bool, optional (default=False)
-        If True, this function returns a directed graph.
-    FilePath : string
-        The file for storing the output graph G.
+        If True, sample both directions independently.
+    FilePath : path-like, optional
+        Write the sorted adjacency pairs only when a path is supplied.
+        Pass "RandomNetwork.txt" to request the former default file.
 
     Returns
     -------
@@ -209,62 +153,32 @@ def fast_erdos_renyi_P(n, p, directed=False, FilePath=None):
     --------
     Returns an Erdős-Rényi random graph G
 
-    >>> erdos_renyi_P(100,0.5,directed=False,FilePath="/users/fudanmsn/downloads/RandomNetwork.txt")
+    >>> G = fast_erdos_renyi_P(100, 0.5)
 
     References
     ----------
     .. [1] P. Erdős and A. Rényi, On Random Graphs, Publ. Math. 6, 290 (1959).
     .. [2] E. N. Gilbert, Random Graphs, Ann. Math. Stat., 30, 1141 (1959).
     """
-    if directed:
-        G = eg.DiGraph()
-        w = -1
-        lp = math.log(1.0 - p)
-        v = 0
-        adjacent = {}
-        while v < n:
-            lr = math.log(1.0 - random.random())
-            w = w + 1 + int(lr / lp)
-            if v == w:  # avoid self loops
-                w = w + 1
-            while v < n <= w:
-                w = w - n
-                v = v + 1
-                if v == w:  # avoid self loops
-                    w = w + 1
-            if v < n:
-                G.add_edge(v, w)
-                if v not in adjacent:
-                    adjacent[v] = []
-                    adjacent[v].append(w)
-                else:
-                    adjacent[v].append(w)
-    else:
-        G = eg.Graph()
-        w = -1
-        lp = math.log(1.0 - p)
-        v = 1
-        adjacent = {}
-        while v < n:
-            lr = math.log(1.0 - random.random())
-            w = w + 1 + int(lr / lp)
-            while w >= v and v < n:
-                w = w - v
-                v = v + 1
-            if v < n:
-                G.add_edge(v, w)
-                if v not in adjacent:
-                    adjacent[v] = []
-                    adjacent[v].append(w)
-                else:
-                    adjacent[v].append(w)
-                if w not in adjacent:
-                    adjacent[w] = []
-                    adjacent[w].append(v)
-                else:
-                    adjacent[w].append(v)
+    if not 0 < p < 1:
+        return erdos_renyi_P(n, p, directed, FilePath)
 
-    writeRandomNetworkToFile(n, adjacent, FilePath)
+    G = eg.DiGraph() if directed else eg.Graph()
+    G.add_nodes_from(range(n))
+    n = len(G)
+    limit = n * (n - 1) // (1 if directed else 2)
+    log_q = math.log1p(-p)
+    slot = 0
+    while slot < limit:
+        # Count only valid edges in a geometric gap, never diagonal entries.
+        gap = math.log1p(-random.random()) / log_q
+        if gap >= limit - slot:
+            break
+        slot += int(gap)
+        G.add_edge(*_edge_at(n, slot, directed))
+        slot += 1
+
+    writeRandomNetworkToFile(n, G.adj, FilePath)
     return G
 
 
@@ -276,12 +190,12 @@ def WS_Random(n, k, p, FilePath=None):
     n : int
         The number of nodes
     k : int
-        Each node is joined with its `k` nearest neighbors in a ring
-        topology.
+        Each node is joined to the next `k` nodes around the ring.
     p : float
         The probability of rewiring each edge
-    FilePath : string
-        The file for storing the output graph G
+    FilePath : path-like, optional
+        Write the sorted adjacency pairs only when a path is supplied.
+        Pass "RandomNetwork.txt" to request the former default file.
 
     Returns
     -------
@@ -292,120 +206,72 @@ def WS_Random(n, k, p, FilePath=None):
     --------
     Returns a small-world graph G
 
-    >>> WS_Random(100,10,0.3,"/users/fudanmsn/downloads/RandomNetwork.txt")
+    >>> G = WS_Random(100, 10, 0.3)
 
     """
+    n, k = index(n), index(k)
     if k >= n:
         print("k>=n, choose smaller k or larger n")
         return
-    adjacent = {}
-    G = eg.Graph()
-    NUM1 = n
-    NUM2 = NUM1 - 1
-    K = k
-    K1 = K + 1
-    N = list(range(NUM1))
-    G.add_nodes(N)
-
-    for i in range(NUM1):
-        for j in range(1, K1):
-            K_add = NUM1 - K
-            i_add_j = i + j + 1
-            if i >= K_add and i_add_j > NUM1:
-                i_add = i + j - NUM1
-                G.add_edge(i, i_add)
-            else:
-                i_add = i + j
-                G.add_edge(i, i_add)
-            if i not in adjacent:
-                adjacent[i] = []
-                adjacent[i].append(i_add)
-            else:
-                adjacent[i].append(i_add)
-            if i_add not in adjacent:
-                adjacent[i_add] = []
-                adjacent[i_add].append(i)
-            else:
-                adjacent[i_add].append(i)
-    for i in range(NUM1):
-        for e_del in range(i + 1, i + K1):
-            if e_del >= NUM1:
-                e_del = e_del - NUM1
-            P_random = random.random()
-            if P_random < p:
-                G.remove_edge(i, e_del)
-                adjacent[i].remove(e_del)
-                if adjacent[i] == []:
-                    adjacent.pop(i)
-                adjacent[e_del].remove(i)
-                if adjacent[e_del] == []:
-                    adjacent.pop(e_del)
-                e_add = random.randint(0, NUM2)
-                while e_add == i or G.has_edge(i, e_add) == True:
-                    e_add = random.randint(0, NUM2)
-                G.add_edge(i, e_add)
-                if i not in adjacent:
-                    adjacent[i] = []
-                    adjacent[i].append(e_add)
-                else:
-                    adjacent[i].append(e_add)
-                if e_add not in adjacent:
-                    adjacent[e_add] = []
-                    adjacent[e_add].append(i)
-                else:
-                    adjacent[e_add].append(i)
-    writeRandomNetworkToFile(n, adjacent, FilePath)
+    if 2 * k >= n - 1:
+        # Every pair is already joined. No rewiring can change this graph.
+        G = eg.complete_graph(n)
+    else:
+        G = eg.Graph()
+        G.add_nodes_from(range(n))
+        steps = range(1, k + 1)
+        G.add_edges_from((u, (u + d) % n) for u in range(n) for d in steps)
+        for u in range(n):
+            row = G[u]
+            free = n - 1 - len(row)
+            if not free or not p:
+                continue
+            # Give non-neighbors slots 0..free-1 without scanning all n nodes.
+            # Replace blocked low IDs by the same number of available high IDs.
+            high = (v for v in range(free, n) if v != u and v not in row)
+            slots = {v: next(high) for v in chain(row, (u,)) if v < free}
+            for d in steps:
+                if random.random() < p:
+                    slot = random.randrange(free + 1)
+                    if slot == free:  # The old endpoint is also eligible.
+                        continue
+                    old = (u + d) % n
+                    new = slots.get(slot, slot)
+                    slots[slot] = old
+                    G.remove_edge(u, old)
+                    G.add_edge(u, new)
+    writeRandomNetworkToFile(n, G.adj, FilePath)
     return G
 
 
 def writeRandomNetworkToFile(n, adjacent, FilePath):
-    if FilePath != None:
-        f = open(FilePath, "w+")
-    else:
-        f = open("RandomNetwork.txt", "w+")
-    adjacent = sorted(adjacent.items(), key=lambda d: d[0])
-    for i in adjacent:
-        i[1].sort()
-        for j in i[1]:
-            f.write(str(i[0]))
-            f.write(" ")
-            f.write(str(j))
-            f.write("\n")
-    f.close()
+    """Write one sorted pair per adjacency entry, including both undirected arcs."""
+    if FilePath is None:
+        return
+    with open(FilePath, "w") as f:
+        for u in sorted(adjacent):
+            for v in sorted(adjacent[u]):
+                f.write(f"{u} {v}\n")
 
 
 def graph_Gnm(num_v: int, num_e: int):
     r"""Return a random graph with ``num_v`` vertices and ``num_e`` edges. Edges are drawn uniformly from the set of possible edges.
 
     Args:
-        ``num_v`` (``int``): The Number of vertices.
-        ``num_e`` (``int``): The Number of edges.
+        ``num_v`` (``int``): The nonnegative number of vertices.
+        ``num_e`` (``int``): The number of edges, from 0 through num_v * (num_v - 1) // 2.
 
     Examples:
-        >>> import easygraph.randomhypergraph as rh
-        >>> g = rh.graph_Gnm(4, 5)
-        >>> g.e
-        ([(1, 2), (0, 3), (2, 3), (0, 2), (1, 3)], [1.0, 1.0, 1.0, 1.0, 1.0])
+        >>> g = eg.graph_Gnm(4, 5)
+        >>> g.number_of_edges()
+        5
     """
-    assert num_v > 1, "num_v must be greater than 1"
-    assert (
-        num_e < num_v * (num_v - 1) // 2
-    ), "the specified num_e is larger than the possible number of edges"
-
-    v_list = list(range(num_v))
-    cur_num_e, e_set = 0, set()
-    while cur_num_e < num_e:
-        v = random.choice(v_list)
-        w = random.choice(v_list)
-        if v > w:
-            v, w = w, v
-        if v == w or (v, w) in e_set:
-            continue
-        e_set.add((v, w))
-        cur_num_e += 1
+    num_v = index(num_v)
+    if num_v < 0:
+        raise AssertionError("num_v must be nonnegative")
+    if not 0 <= num_e <= num_v * (num_v - 1) // 2:
+        raise AssertionError("num_e is outside the possible range of edge counts")
     g = Graph()
-    g.add_nodes(list(range(0, num_v)))
-    for ee in list(e_set):
-        g.add_edge(ee[0], ee[1], weight=1.0)
-
+    g.add_nodes_from(range(num_v))
+    g.add_edges_from(_gnm_edges(len(g), num_e, False), weight=1.0)
     return g

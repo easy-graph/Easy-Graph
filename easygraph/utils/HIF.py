@@ -11,9 +11,6 @@ from typing import List
 from typing import Optional
 from typing import Union
 
-import fastjsonschema
-import requests
-
 from easygraph._optional import require_torch
 
 
@@ -35,6 +32,9 @@ _hif_validator = None
 def _get_hif_validator():
     global _hif_validator
     if _hif_validator is None:
+        import fastjsonschema
+        import requests
+
         try:
             resp = requests.get(schema_url, timeout=5)
             if resp.status_code == 200:

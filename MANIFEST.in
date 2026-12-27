@@ -1,8 +1,20 @@
-include README.md
-include CMakeLists.txt
-include scripts/wheel_smoke.py
-include scripts/check_pytorch_support.py
-include scripts/PYTHON_RELEASE.md
+include README.md LICENSE NOTICE CMakeLists.txt pytest.ini
+include scripts/wheel_smoke.py scripts/_release.py scripts/check_pytorch_support.py scripts/PYTHON_RELEASE.md
+include scripts/build_cuda_wheel.py
 recursive-include scripts/tests *.py
-include easygraph/_torch_compatibility.json
-recursive-include cpp_easygraph *
+recursive-include scripts/gpu *.py *.cpp *.cu
+recursive-include docs/gpu *.md
+include examples/README.md examples/eggpu_quickstart.py examples/eggpu_continuous.py examples/eggpu_functions.py
+recursive-include tests/gpu *.py
+recursive-include easygraph *.py *.cuh
+include easygraph/_torch_compatibility.json easygraph/datasets/samples/blogcatalog.mat
+recursive-include easygraph/gpu/_arena/native *.cu
+include cpp_easygraph/CMakeLists.txt cpp_easygraph/cpp_easygraph.cpp
+recursive-include cpp_easygraph/classes *.cpp *.h
+recursive-include cpp_easygraph/common *.cpp *.h
+recursive-include cpp_easygraph/functions *.cpp *.h *.py
+recursive-include cpp_easygraph/runtime *.cpp *.h *.inc
+include cpp_easygraph/pybind11/CMakeLists.txt cpp_easygraph/pybind11/LICENSE
+recursive-include cpp_easygraph/pybind11/include *.h
+recursive-include cpp_easygraph/pybind11/tools *.cmake *.in
+recursive-include gpu_easygraph *.h *.cuh *.cu *.cpp *.inc CMakeLists.txt

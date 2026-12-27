@@ -1,10 +1,23 @@
-from easygraph.utils import *
-from easygraph.utils.decorators import *
+from easygraph.functions._node_checks import check_sources as _check_sources
+from easygraph.utils.decorators import not_implemented_for
+from easygraph.utils.gpu_runtime import gpu_runtime_enabled
+from easygraph.utils.gpu_runtime import gpu_strict_errors
+from easygraph.utils.misc import split
+from easygraph.utils.misc import split_len
 
 
 __all__ = [
     "betweenness_centrality",
 ]
+
+
+def _parallel_sources(G, sources):
+    # Pickling a NaN can turn one label into several distinct dictionary keys.
+    if any(node != node for node in G):
+        G, index, _ = G.to_index_node_graph()
+        if sources is not None:
+            sources = [index[node] for node in sources]
+    return G, sources
 
 
 def betweenness_centrality_parallel(nodes, G, path_length, accumulate):
@@ -15,8 +28,8 @@ def betweenness_centrality_parallel(nodes, G, path_length, accumulate):
     return betweenness
 
 
+@_check_sources
 @not_implemented_for("multigraph")
-@hybrid("cpp_betweenness_centrality")
 def betweenness_centrality(
     G, weight=None, sources=None, normalized=True, endpoints=False, n_workers=None
 ):
@@ -50,11 +63,14 @@ def betweenness_centrality(
 
     weight : None or string, optional (default=None)
       If None, all edge weights are considered equal.
-      Otherwise holds the name of the edge attribute used as weight.
+      Otherwise use this attribute as a finite nonnegative distance, default 1.
+      Zero-cost ties are supported. A reachable zero-cost cycle raises
+      ValueError because it admits infinitely many shortest walks.
 
     sources : None or nodes list, optional (default=None)
       If None, all nodes are considered.
-      Otherwise,the set of source vertices to consider when calculating shortest paths.
+      Otherwise, source vertices for shortest paths. Missing sources warn once
+      and contribute no paths.
 
     normalized : bool, optional
       If True the betweenness values are normalized by `2/((n-1)(n-2))`
@@ -67,11 +83,65 @@ def betweenness_centrality(
     Returns
     -------
 
-    nodes : dictionary
-       Dictionary of nodes with betweenness centrality as the value.
+    scores : list of float or numpy.ndarray
+       Betweenness score for every node, ordered by the graph's internal node
+       order. Native ``GraphC`` and ``DiGraphC`` return a one-dimensional
+       float64 array in ``G.node_index`` order. Ordinary graphs return a list
+       in ``G.index2node`` order.
 
     >>> betweenness_centrality(G,weight="weight")
     """
+
+    from ._host import scores
+    from ._host import worker_limit
+
+    n_workers = worker_limit(n_workers)
+    if getattr(G, "cflag", False):
+        if n_workers is not None:
+            import cpp_easygraph
+
+            native = getattr(cpp_easygraph, "_graph_native_centrality", None)
+            if native is not None:
+                return native(
+                    G, weight, None, sources, True, normalized, endpoints, n_workers
+                )
+            return betweenness_centrality(
+                G.py(),
+                weight=weight,
+                sources=sources,
+                normalized=normalized,
+                endpoints=endpoints,
+                n_workers=n_workers,
+            )
+        import cpp_easygraph
+
+        # The public signature has no cutoff argument. Bind by name so
+        # positional sources and the unit-weight default match Graph.
+        result = cpp_easygraph.cpp_betweenness_centrality(
+            G,
+            weight=weight,
+            sources=sources,
+            normalized=normalized,
+            endpoints=endpoints,
+        )
+        return result["values_dense"] if isinstance(result, dict) else result
+    gpu_result = (
+        None
+        if n_workers is not None
+        else _betweenness_centrality_gpu_runtime_dispatch(
+            G,
+            weight=weight,
+            sources=sources,
+            normalized=normalized,
+            endpoints=endpoints,
+        )
+    )
+    if gpu_result is not None:
+        return gpu_result
+
+    result = scores(G, weight, sources, True, normalized, endpoints, n_workers)
+    if result is not None:
+        return result
 
     import functools
 
@@ -85,6 +155,8 @@ def betweenness_centrality(
     else:
         accumulate = functools.partial(_accumulate_basic)
 
+    if n_workers is not None:
+        G, sources = _parallel_sources(G, sources)
     if sources is not None:
         nodes = sources
     else:
@@ -129,10 +201,39 @@ def betweenness_centrality(
         directed=G.is_directed(),
         endpoints=endpoints,
     )
-    ret = [0.0 for i in range(len(G))]
-    for i in range(len(ret)):
-        ret[i] = betweenness[G.index2node[i]]
-    return ret
+    order = G.index2node
+    return [betweenness[order[i]] for i in range(len(G))]
+
+
+def _betweenness_centrality_gpu_runtime_dispatch(
+    G,
+    weight=None,
+    sources=None,
+    normalized=True,
+    endpoints=False,
+):
+    if not gpu_runtime_enabled():
+        return None
+    try:
+        from easygraph.utils import gpu_eggpu_backend as eggpu_backend
+
+        if eggpu_backend.eggpu_backend_enabled():
+            values = eggpu_backend.betweenness_centrality(
+                G,
+                weight=weight,
+                sources=sources,
+                normalized=normalized,
+                endpoints=endpoints,
+            )
+            if hasattr(values, "tolist"):
+                values = values.tolist()
+            if isinstance(values, dict):
+                return [float(values[G.index2node[i]]) for i in range(len(G))]
+            return [float(value) for value in values]
+    except Exception:
+        if gpu_strict_errors():
+            raise
+    return None
 
 
 def _rescale(betweenness, n, normalized, directed=False, endpoints=False):
@@ -161,14 +262,16 @@ def _rescale(betweenness, n, normalized, directed=False, endpoints=False):
 def _single_source_bfs_path(G, source):
     S = []
     P = {v: [] for v in G}
-    sigma = dict.fromkeys(G, 0.0)
+    sigma = dict.fromkeys(G, 0)
     D = {}
-    sigma[source] = 1.0
+    sigma[source] = 1
     D[source] = 0
-    Q = [source]
+    from collections import deque
+
+    Q = deque([source])
     adj = G.adj
     while Q:
-        v = Q.pop(0)
+        v = Q.popleft()
         S.append(v)
         Dv = D[v]
         sigmav = sigma[v]
@@ -182,41 +285,164 @@ def _single_source_bfs_path(G, source):
     return S, P, sigma
 
 
-def _single_source_dijkstra_path(G, source, weight="weight"):
+def _weighted_search(G, source, weight, *, exact=False, predecessors=True, replay=()):
+    """Replay only the affected destinations and their downstream distances."""
+    from fractions import Fraction
     from heapq import heappop
     from heapq import heappush
-
-    push = heappush
-    pop = heappop
-    S = []
-    P = {v: [] for v in G}
-    sigma = dict.fromkeys(G, 0.0)
-    D = {}
-    sigma[source] = 1.0
-    seen = {source: 0}
-    Q = []
     from itertools import count
 
+    from numpy import floating
+    from numpy import generic
+    from numpy import ndarray
+
+    def rational(value):
+        # longdouble.item() can return another NumPy scalar.
+        if isinstance(value, floating):
+            return Fraction(*value.as_integer_ratio())
+        return Fraction(value)
+
+    # Keep a guard bit before losing the 2^-16 ticks of the native traversal.
+    tick_limit = 2.0**36
+
+    def scalar(cost):
+        if isinstance(cost, generic) or (type(cost) is ndarray and cost.ndim == 0):
+            return cost.item()
+        return cost
+
+    def lost_tick(dist, cost, total):
+        return (type(total) is float or isinstance(total, floating)) and (
+            total - dist != cost or total - cost != dist
+        )
+
+    P = {source: []}
+    D = {}
+    seen = {source: 0}
+    check_mixed = predecessors and not (exact or replay)
+    has_integer = False
+    rounded, before_integer, affected = set(), set(), set()
     c = count()
     adj = G.adj
-    push(Q, (0, next(c), source, source))
+    Q = [(0, next(c), source)]
+    reorder = False
+    inf = float("inf")
     while Q:
-        (dist, _, pred, v) = pop(Q)
+        dist, _, v = heappop(Q)
         if v in D:
             continue
-        sigma[v] += sigma[pred]
-        S.append(v)
         D[v] = dist
-        for w in adj[v]:
-            vw_dist = dist + adj[v][w].get(weight, 1)
-            if w not in D and (w not in seen or vw_dist < seen[w]):
+        for w, data in adj[v].items():
+            cost = data.get(weight, 1)
+            kind = type(cost)
+            if kind is not float and kind is not int:
+                cost = scalar(cost)
+                kind = type(cost)
+            if not 0 <= cost < inf:
+                raise ValueError("Shortest paths require finite nonnegative distances")
+            if check_mixed and kind is int and cost:
+                has_integer = True
+                # Rounding can settle a tied destination before its last hop.
+                if dist >= tick_limit and v != w and (w not in D or D[w] == dist):
+                    before_integer.add(v)
+            if not cost:
+                # Even adding 0.0 can round a large integer distance.
+                vw_dist = dist
+            elif w in D:
+                continue
+            elif exact or w in replay:
+                vw_dist = rational(dist) + rational(cost)
+            else:
+                vw_dist = dist + cost
+                # A vanished positive increment can create a false tie or cycle.
+                if type(vw_dist) is not int:
+                    if vw_dist == inf or vw_dist <= dist or (dist and vw_dist <= cost):
+                        vw_dist = rational(dist) + rational(cost)
+                        if check_mixed:
+                            affected.add(w)
+                    elif (
+                        check_mixed
+                        and vw_dist >= tick_limit
+                        and lost_tick(dist, cost, vw_dist)
+                    ):
+                        # Keep even rejected candidates. Their exact prefix may win.
+                        rounded.add(w)
+                        if kind is int or type(dist) is int:
+                            affected.add(w)
+            previous = seen.get(w)
+            if previous is None or vw_dist < previous:
+                if previous is not None and w in D:
+                    raise OverflowError("A settled path distance decreased")
                 seen[w] = vw_dist
-                push(Q, (vw_dist, next(c), v, w))
-                sigma[w] = 0.0
-                P[w] = [v]
-            elif vw_dist == seen[w]:  # handle equal paths
-                sigma[w] += sigma[v]
+                heappush(Q, (vw_dist, next(c), w))
+                if predecessors:
+                    P[w] = [v]
+            elif predecessors and vw_dist == previous:
                 P[w].append(v)
+                if w in D:
+                    reorder = True
+    if reorder:
+        # A zero-cost edge can add a predecessor after its target was popped.
+        # Peel sinks using the predecessor lists, without copying the edges.
+        children = dict.fromkeys(D, 0)
+        for parents in P.values():
+            for v in parents:
+                children[v] += 1
+        S = [w for w in D if children[w] == 0]
+        for w in S:
+            for v in P[w]:
+                children[v] -= 1
+                if children[v] == 0:
+                    S.append(v)
+        if len(S) != len(D):
+            raise ValueError(
+                "Betweenness is undefined on a zero-cost shortest-path cycle"
+            )
+        S.reverse()
+    elif predecessors:
+        S = list(D)
+    else:
+        S = None
+
+    if rounded and has_integer:
+        # A late zero-cost predecessor can carry an integer prefix.
+        after_integer = set()
+        for w in S:
+            for v in P[w]:
+                cost = scalar(adj[v][w].get(weight, 1))
+                if v in after_integer or (type(cost) is int and cost):
+                    after_integer.add(w)
+                    break
+        affected.update(before_integer)
+        affected.update(w for w in after_integer if D[w] >= tick_limit)
+    if affected and rounded:
+        # Compare competing wide prefixes at the same precision, including
+        # rejected alternatives. Stop at ordinary floating-point distances.
+        directions = (adj, getattr(G, "pred", P)) if G.is_directed() else (adj,)
+        pending = list(affected)
+        for v in pending:
+            for neighbors in directions:
+                for w in neighbors[v]:
+                    if w not in affected and D.get(w, 0) >= tick_limit:
+                        affected.add(w)
+                        pending.append(w)
+        if not affected.isdisjoint(rounded):
+            return _weighted_search(G, source, weight, replay=affected)
+    return D, P, S
+
+
+def _single_source_dijkstra_path(G, source, weight="weight"):
+    try:
+        _, P, S = _weighted_search(G, source, weight)
+    except OverflowError:
+        _, P, S = _weighted_search(G, source, weight, exact=True)
+
+    sigma = {source: 1}
+    for w in S:
+        parents = P[w]
+        if len(parents) == 1:
+            sigma[w] = sigma[parents[0]]
+        elif parents:
+            sigma[w] = sum(sigma[v] for v in parents)
     return S, P, sigma
 
 
@@ -225,10 +451,11 @@ def _accumulate_endpoints(betweenness, S, P, sigma, s):
     delta = dict.fromkeys(S, 0)
     while S:
         w = S.pop()
-        coeff = (1 + delta[w]) / sigma[w]
+        # Divide the integer counts before conversion to a floating score.
+        factor = 1 + delta[w]
         for v in P[w]:
-            delta[v] += sigma[v] * coeff
-        if w != s:
+            delta[v] += (sigma[v] / sigma[w]) * factor
+        if w is not s:
             betweenness[w] += delta[w] + 1
     return betweenness
 
@@ -237,9 +464,10 @@ def _accumulate_basic(betweenness, S, P, sigma, s):
     delta = dict.fromkeys(S, 0)
     while S:
         w = S.pop()
-        coeff = (1 + delta[w]) / sigma[w]
+        # Divide the integer counts before conversion to a floating score.
+        factor = 1 + delta[w]
         for v in P[w]:
-            delta[v] += sigma[v] * coeff
-        if w != s:
+            delta[v] += (sigma[v] / sigma[w]) * factor
+        if w is not s:
             betweenness[w] += delta[w]
     return betweenness

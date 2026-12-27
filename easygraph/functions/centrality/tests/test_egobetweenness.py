@@ -1,3 +1,4 @@
+import math
 import unittest
 
 import easygraph as eg
@@ -7,19 +8,6 @@ from easygraph.utils.exception import EasyGraphNotImplemented
 
 class Test_egobetweenness(unittest.TestCase):
     def setUp(self):
-        self.edges = [
-            (1, 4),
-            (2, 4),
-            ("String", "Bool"),
-            (4, 1),
-            (0, 4),
-            (4, 256),
-            ((None, None), (None, None)),
-        ]
-        self.test_graphs = [eg.Graph(), eg.DiGraph()]
-        self.test_graphs.append(eg.classes.DiGraph(self.edges))
-        print(self.test_graphs[-1].edges)
-
         self.graph = eg.Graph()
         self.graph.add_edges_from([(0, 1), (1, 2), (2, 3)])
 
@@ -39,16 +27,18 @@ class Test_egobetweenness(unittest.TestCase):
         self.multigraph.add_edges_from([(0, 1), (0, 1)])  # parallel edges
 
     def test_egobetweenness(self):
-        print(eg.functions.ego_betweenness(self.test_graphs[-1], 4))
+        graph = eg.Graph()
+        graph.add_edges_from([(0, 1), (0, 2), (0, 3), (0, 4)])
+        self.assertEqual(eg.ego_betweenness(graph, 0), 6.0)
 
     def test_small_undirected_graph(self):
         result = eg.functions.ego_betweenness(self.graph, 1)
         self.assertIsInstance(result, float)
-        self.assertGreaterEqual(result, 0)
+        self.assertEqual(result, 1.0)
 
     def test_directed_graph(self):
         result = eg.functions.ego_betweenness(self.directed_graph, 0)
-        self.assertIsInstance(result, int)
+        self.assertEqual(result, 1.0)
 
     def test_mixed_node_types(self):
         result = eg.functions.ego_betweenness(self.mixed_nodes_graph, "A")
@@ -67,6 +57,25 @@ class Test_egobetweenness(unittest.TestCase):
     def test_raises_on_multigraph(self):
         with self.assertRaises(EasyGraphNotImplemented):
             eg.functions.ego_betweenness(self.multigraph, 0)
+
+    def test_two_step_paths_only_in_ego_network(self):
+        # Between 1 and 2 only the shared neighbor 3 is inside the ego.
+        graph = eg.Graph()
+        graph.add_edges_from([(0, 1), (0, 2), (0, 3), (1, 3), (3, 2), (1, 4), (4, 2)])
+        self.assertEqual(eg.ego_betweenness(graph, 0), 0.5)
+        graph.add_edge(2, 2)
+        graph.add_edge(0, 0)
+        self.assertEqual(eg.ego_betweenness(graph, 0), 0.5)
+        graph.add_edge(1, 2)
+        self.assertEqual(eg.ego_betweenness(graph, 0), 0.0)
+
+    def test_directed_fraction_and_missing_ego(self):
+        graph = eg.DiGraph()
+        graph.add_edges_from([(1, 0), (0, 2), (0, 3), (1, 3), (3, 2)])
+        self.assertEqual(eg.ego_betweenness(graph, 0), 0.5)
+        with self.assertWarnsRegex(UserWarning, "Node 4"):
+            self.assertTrue(math.isnan(eg.ego_betweenness(graph, 4)))
+        self.assertNotIn(4, graph)
 
 
 if __name__ == "__main__":

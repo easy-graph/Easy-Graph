@@ -63,7 +63,7 @@ def avg_entropy(predicted_labels, actual_labels):
 
 def load_adj_matrix(G):
     """
-    Transfer the graph into sparse matrix.
+    Build a sparse adjacency matrix in graph node order.
     Parameters
     ----------
     G : graph
@@ -75,17 +75,15 @@ def load_adj_matrix(G):
     """
     import scipy.sparse as sps
 
+    index = {node: i for i, node in enumerate(G.nodes)}
     listE = []
-    for edge in G.edges:
-        listE.append(edge[0] - 1)
-        listE.append(edge[1] - 1)
-    adj_tuples = np.array(listE).reshape(-1, 2)
-    n = len(np.unique(adj_tuples))
-    vals = np.array([1] * len(G.edges))
-    max_id = max(max(adj_tuples[:, 0]), max(adj_tuples[:, 1])) + 1
-    A = sps.csr_matrix(
-        (vals, (adj_tuples[:, 0], adj_tuples[:, 1])), shape=(max_id, max_id)
-    )
+    for u, v, _ in G.edges:
+        listE.append(index[u])
+        listE.append(index[v])
+    adj_tuples = np.asarray(listE, dtype=np.intp).reshape(-1, 2)
+    n = len(G)
+    vals = np.ones(len(adj_tuples), dtype=int)
+    A = sps.csr_matrix((vals, (adj_tuples[:, 0], adj_tuples[:, 1])), shape=(n, n))
     A = A + A.T
     return sps.csr_matrix(A)
 
@@ -116,7 +114,7 @@ def majority_voting(votes):
 
 def label_by_neighbors(AdjMat, labels):
     """
-    classifify SHS using majority voting.
+    Classify SHS using majority voting.
 
     Parameters
     ----------
@@ -128,22 +126,26 @@ def label_by_neighbors(AdjMat, labels):
     labels : a Ndarray of labeled communities of the nodes.
     """
     assert AdjMat.shape[0] == len(labels), "dimensions are not equal"
-    unlabeled_idx = labels == 0
-    num_unlabeled = sum(unlabeled_idx)
-    count = 0
-    while num_unlabeled > 0:
-        idxs = np.array(np.nonzero(unlabeled_idx)[0])
-        next_labels = np.zeros(len(labels))
-        for idx in idxs:
+    idxs = np.flatnonzero(labels == 0)
+    if len(idxs) and not np.any(labels > 0):
+        raise ValueError("At least one positive community label is required.")
+    isolate_label = None
+    while len(idxs):
+        next_labels = np.zeros(len(idxs), dtype=labels.dtype)
+        for i, idx in enumerate(idxs):
             neighbors = np.nonzero(AdjMat[idx, :] > 0)[1]
             if len(neighbors) == 0:
-                next_labels[idx] = majority_voting(labels)
+                if isolate_label is None:
+                    isolate_label = majority_voting(labels)
+                next_labels[i] = isolate_label
             else:
-                neighbor_labels = labels[neighbors]
-                next_labels[idx] = majority_voting(neighbor_labels)
-        labels[idxs] = next_labels[idxs]
-        unlabeled_idx = labels == 0
-        num_unlabeled = sum(unlabeled_idx)
+                next_labels[i] = majority_voting(labels[neighbors])
+        if not next_labels.any():
+            # The remaining components have no labeled neighbor to vote.
+            labels[idxs] = majority_voting(labels)
+            break
+        labels[idxs] = next_labels
+        idxs = idxs[next_labels == 0]
     return labels
 
 
@@ -162,7 +164,8 @@ def get_structural_holes_HAM(G, k, c, ground_truth_labels):
         top - k structural hole spanners
 
     c : int
-        the number of communities
+        The number of communities, at most the number of nodes left after
+        excluding the top k spanners.
 
     ground_truth_labels : list of lists
         The label of each node's community.
@@ -173,7 +176,7 @@ def get_structural_holes_HAM(G, k, c, ground_truth_labels):
         The top-k structural hole spanners.
 
     SH_score : dict
-        The structural hole spanners score for each node, given by HAM.
+        Integer scores from 0 to n - 1. The highest score ranks first.
 
     cmnt_labels : dict
         The communities label of each node.
@@ -197,6 +200,8 @@ def get_structural_holes_HAM(G, k, c, ground_truth_labels):
         raise ValueError("`k` must be between 1 and number of nodes in the graph.")
     if c <= 0:
         raise ValueError("Number of communities `c` must be greater than 0")
+    if c > G.number_of_nodes() - k:
+        raise ValueError("At least c nodes must remain after excluding k spanners.")
     if len(ground_truth_labels) != G.number_of_nodes():
         raise ValueError(
             "Length of `ground_truth_labels` must match number of nodes in the graph."
@@ -206,26 +211,21 @@ def get_structural_holes_HAM(G, k, c, ground_truth_labels):
 
     from scipy.cluster.vq import kmeans
     from scipy.cluster.vq import vq
-    from sklearn import metrics
 
-    G_index, _, node_of_index = G.to_index_node_graph(begin_index=1)
-
-    A_mat = load_adj_matrix(G_index)
-    A = A_mat  # adjacency matrix
+    node_of_index = list(G.nodes)
+    A = load_adj_matrix(G)
     n = A.shape[0]  # the number of nodes
 
     epsilon = 1e-4  # smoothing value: epsilon
     max_iter = 50  # maximum iteration value
-    seeeed = 5433
-    np.random.seed(seeeed)
-    topk = k
+    rng = np.random.RandomState(5433)
 
     # Inv of degree matrix D^-1
     invD = sps.diags((np.array(A.sum(axis=0))[0, :] + eps) ** (-1.0), 0)
     # Laplacian matrix L = I - D^-1 * A
     L = (sps.identity(n) - invD.dot(A)).tocsr()
     # Initialize a random orthogonal matrix F
-    F = sym(np.random.random((n, c)))
+    F = sym(rng.random((n, c)))
 
     # Algorithm 1
     for step in range(max_iter):
@@ -244,65 +244,44 @@ def get_structural_holes_HAM(G, k, c, ground_truth_labels):
     SH = np.zeros((n,))
     for i in range(n):
         SH[i] = np.linalg.norm(F[i, :])
-    SHrank = np.argsort(SH)  # index of SH
+    SHrank = np.argsort(SH, kind="stable")  # node indices, best first
 
-    # METRICS BEGIN
+    to_keep_index = np.sort(SHrank[k:])
+    cluster_matrix = F[to_keep_index, :]
+    labelbook, distortion = kmeans(cluster_matrix, c, seed=rng)
+    HAM_labels, dist = vq(cluster_matrix, labelbook)
 
-    to_keep_index = np.sort(SHrank[topk:])
-    A_temp = A[to_keep_index, :]
-    A_temp = A_temp[:, to_keep_index]
-    HAM_labels_keep = np.asarray(ground_truth_labels)[to_keep_index]
-    allLabels = np.asarray(ground_truth_labels)
-
-    cluster_matrix = F
-    labelbook, distortion = kmeans(cluster_matrix[to_keep_index, :], c)
-    HAM_labels, dist = vq(cluster_matrix[to_keep_index, :], labelbook)
-
-    print("AMI")
-    print(
-        "HAM: "
-        + str(metrics.adjusted_mutual_info_score(HAM_labels, HAM_labels_keep.T[0]))
-    )
-
-    # classifify SHS using majority voting
+    # Classify SHS using majority voting.
     predLabels = np.zeros(len(ground_truth_labels))
     predLabels[to_keep_index] = HAM_labels + 1
-
     HAM_predLabels = label_by_neighbors(A, predLabels)
-    print(
-        "HAM_all: "
-        + str(metrics.adjusted_mutual_info_score(HAM_predLabels, allLabels.T[0]))
-    )
 
-    print("NMI")
-    print(
-        "HAM: "
-        + str(metrics.normalized_mutual_info_score(HAM_labels, HAM_labels_keep.T[0]))
-    )
-    print(
-        "HAM_all: "
-        + str(metrics.normalized_mutual_info_score(HAM_predLabels, allLabels.T[0]))
-    )
+    # Only the mutual information diagnostics require scikit-learn.
+    allLabels = np.asarray(ground_truth_labels)
+    HAM_labels_keep = allLabels[to_keep_index]
+    try:
+        from sklearn import metrics
+    except ModuleNotFoundError as exc:
+        if exc.name != "sklearn":
+            raise
+    else:
+        for name, metric in (
+            ("AMI", metrics.adjusted_mutual_info_score),
+            ("NMI", metrics.normalized_mutual_info_score),
+        ):
+            print(name)
+            print("HAM:", metric(HAM_labels, HAM_labels_keep.T[0]))
+            print("HAM_all:", metric(HAM_predLabels, allLabels.T[0]))
 
     print("Entropy")
     print("HAM: " + str(avg_entropy(HAM_labels, HAM_labels_keep.T[0])))
     print("HAM_all: " + str(avg_entropy(HAM_predLabels, allLabels.T[0])))
 
-    # METRICS END
-
-    SH_score = dict()
-    for index, rank in enumerate(SHrank):
-        SH_score[node_of_index[index + 1]] = int(rank)
-
-    cmnt_labels = dict()
-    for index, label in enumerate(HAM_predLabels):
-        cmnt_labels[node_of_index[index + 1]] = int(label)
-
-    # top-k SHS
-    top_k_ind = np.argpartition(SHrank, -k)[-k:]
-    top_k_ind = top_k_ind[np.argsort(SHrank[top_k_ind])[::-1][:k]]
-    top_k_nodes = []
-    for ind in top_k_ind:
-        top_k_nodes.append(node_of_index[ind + 1])
+    top_k_nodes = [node_of_index[i] for i in SHrank[:k]]
+    scores = [0] * n
+    for rank, index in enumerate(SHrank):
+        scores[index] = n - 1 - rank
+    SH_score = dict(zip(node_of_index, scores))
+    cmnt_labels = dict(zip(node_of_index, map(int, HAM_predLabels)))
 
     return top_k_nodes, SH_score, cmnt_labels

@@ -1,9 +1,10 @@
 import json
 import os
 
-import easygraph as eg
 import numpy as np
 import scipy.sparse as sp
+
+import easygraph as eg
 
 from easygraph.classes.graph import Graph
 
@@ -48,6 +49,8 @@ class FlickrDataset(EasyGraphBuiltinDataset):
     >>> print(g.nodes[0]['feat'].shape, g.nodes[0]['label'])
     """
 
+    _raw_files = ("adj_full.npz", "feats.npy", "class_map.json", "role.json")
+
     def __init__(
         self,
         raw_dir=None,
@@ -72,6 +75,8 @@ class FlickrDataset(EasyGraphBuiltinDataset):
         # Load adjacency
         coo = sp.load_npz(os.path.join(self.raw_path, "adj_full.npz"))
         g = eg.Graph()
+        # Keep matrix rows aligned with features and split masks, including isolates.
+        g.add_nodes_from(range(coo.shape[0]))
         g.add_edges_from(list(zip(*coo.nonzero())))
 
         # Load features
@@ -103,11 +108,13 @@ class FlickrDataset(EasyGraphBuiltinDataset):
         if self.verbose:
             print("Loaded Flickr dataset")
             print(
-                f" Nodes: {g.number_of_nodes()}, Edges: {g.number_of_edges()}, Features: {feats.shape[1]}, Classes: {self._num_classes}"
+                f" Nodes: {g.number_of_nodes()}, Edges: {g.number_of_edges()},"
+                f" Features: {feats.shape[1]}, Classes: {self._num_classes}"
             )
 
     def __getitem__(self, idx):
-        assert idx == 0, "FlickrDataset contains only one graph"
+        if idx != 0:
+            raise IndexError("FlickrDataset contains only one graph")
         g = self._g
         # transfer mask info
         g.graph["train_mask"] = g.graph.pop("train_mask")

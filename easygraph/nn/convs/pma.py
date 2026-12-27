@@ -4,17 +4,25 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from easygraph.nn.convs.common import MLP
 from torch import Tensor
 from torch.nn import Linear
 from torch.nn import Parameter
+from torch_geometric import utils
 from torch_geometric.nn.conv import MessagePassing
 from torch_geometric.typing import Adj
 from torch_geometric.typing import OptTensor
 from torch_geometric.typing import Size
 from torch_geometric.typing import SparseTensor
-from torch_geometric.utils import softmax
-from torch_scatter import scatter
+
+from easygraph.nn.convs.common import MLP
+
+
+try:
+    from torch_scatter import scatter
+except ModuleNotFoundError as exc:
+    if exc.name != "torch_scatter":
+        raise
+    scatter = utils.scatter
 
 
 def glorot(tensor):
@@ -106,7 +114,13 @@ class PMA(MessagePassing):
     #         zeros(self.bias)
 
     def forward(
-        self, x, edge_index: Adj, size: Size = None, return_attention_weights=None
+        self,
+        x,
+        edge_index: Adj,
+        size: Size = None,
+        return_attention_weights=None,
+        *,
+        norm: OptTensor = None,
     ):
         r"""
         Args:
@@ -114,6 +128,8 @@ class PMA(MessagePassing):
                 will additionally return the tuple
                 :obj:`(edge_index, attention_weights)`, holding the computed
                 attention weights for each edge. (default: :obj:`None`)
+            norm (Tensor, optional): Scale each incidence's contribution after
+                attention normalization, shared across heads.
         """
         H, C = self.heads, self.hidden
 
@@ -127,7 +143,9 @@ class PMA(MessagePassing):
             x_V = self.lin_V(x).view(-1, H, C)
             alpha_r = (x_K * self.att_r).sum(dim=-1)
 
-        out = self.propagate(edge_index, x=x_V, alpha=alpha_r, aggr=self.aggr)
+        out = self.propagate(
+            edge_index, x=x_V, alpha=alpha_r, aggr=self.aggr, norm=norm, size=size
+        )
 
         alpha = self._alpha
         self._alpha = None
@@ -149,16 +167,20 @@ class PMA(MessagePassing):
         else:
             return out
 
-    def message(self, x_j, alpha_j, index, ptr, size_j):
-        #         ipdb.set_trace()
-        alpha = alpha_j
-        alpha = F.leaky_relu(alpha, self.negative_slope)
-        alpha = softmax(alpha, index, ptr, index.max() + 1)
+    def message(
+        self, x_j, alpha_j, index, ptr, size_j, norm: OptTensor = None, size=None
+    ):
+        alpha = F.leaky_relu(alpha_j, self.negative_slope)
+        target = 1 if self.flow == "source_to_target" else 0
+        num_nodes = size[target] if size is not None else None
+        alpha = utils.softmax(alpha, index, ptr, num_nodes=num_nodes)
         self._alpha = alpha
         alpha = F.dropout(alpha, p=self.dropout, training=self.training)
+        if norm is not None:
+            alpha = alpha * norm.reshape(-1, 1)
         return x_j * alpha.unsqueeze(-1)
 
-    def aggregate(self, inputs, index, dim_size=None, aggr="add"):
+    def aggregate(self, inputs, index, dim_size=None, aggr="add", size=None):
         r"""Aggregates messages from neighbors as
         :math:`\square_{j \in \mathcal{N}(i)}`.
 
@@ -169,10 +191,11 @@ class PMA(MessagePassing):
         that support "add", "mean" and "max" operations as specified in
         :meth:`__init__` by the :obj:`aggr` argument.
         """
-        #         ipdb.set_trace()
         if aggr is None:
             raise ValueError("aggr was not passed!")
-        return scatter(inputs, index, dim=self.node_dim, reduce=aggr)
+        if size is not None:
+            dim_size = size[1 if self.flow == "source_to_target" else 0]
+        return scatter(inputs, index, dim=self.node_dim, dim_size=dim_size, reduce=aggr)
 
     def __repr__(self):
         return "{}({}, {}, heads={})".format(

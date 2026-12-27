@@ -1,7 +1,6 @@
+from pathlib import Path
+
 import easygraph as eg
-
-
-# import progressbar
 
 
 __all__ = [
@@ -26,13 +25,11 @@ def get_graph_karateclub():
     .. [1] http://vlado.fmf.uni-lj.si/pub/networks/data/Ucinet/UciData.htm
 
     """
-    all_members = set(range(34))
     club1 = {0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 16, 17, 19, 21}
-    # club2 = all_members - club1
 
     G = eg.Graph(name="Zachary's Karate Club")
-    for node in all_members:
-        G.add_node(node + 1)
+    for row in range(34):
+        G.add_node(row + 1, club="Mr. Hi" if row in club1 else "Officer")
 
     zacharydat = """\
 0 1 1 1 1 1 1 1 1 0 1 1 1 1 0 0 0 1 0 1 0 1 0 0 0 0 0 0 0 0 0 1 0 0
@@ -76,14 +73,17 @@ def get_graph_karateclub():
             if entry == 1:
                 G.add_edge(row + 1, col + 1)
 
-    # Add the name of each member's club as a node attribute.
-    for v in G:
-        G.nodes[v]["club"] = "Mr. Hi" if v in club1 else "Officer"
     return G
 
 
-def get_graph_blogcatalog():
+def get_graph_blogcatalog(path=None):
     """Returns the undirected graph of blogcatalog.
+
+    Parameters
+    ----------
+    path : str or path-like, optional
+        MAT file containing the sparse network. Defaults to the packaged sample,
+        falling back to ``samples/blogcatalog.mat`` if the sample is missing.
 
     Returns
     -------
@@ -102,12 +102,16 @@ def get_graph_blogcatalog():
         from collections import defaultdict
 
         G = defaultdict(lambda: set())
-        cx = x.tocoo()
-        for i, j, v in zip(cx.row, cx.col, cx.data):
+        for i, j in zip(*x.tocoo().nonzero()):
             G[i].add(j)
         return {str(k): [str(x) for x in v] for k, v in G.items()}
 
-    mat = loadmat("./samples/blogcatalog.mat")
+    if path is None:
+        sample = Path("samples") / "blogcatalog.mat"
+        path = Path(__file__).parent / sample
+        if not path.is_file():
+            path = sample
+    mat = loadmat(path)
     A = mat["network"]
     data = sparse2graph(A)
 
@@ -116,6 +120,9 @@ def get_graph_blogcatalog():
         for v in data[u]:
             G.add_edge(u, v)
 
+    # Append isolates without changing the order of connected nodes.
+    if len(G) < A.shape[0]:
+        G.add_nodes_from(map(str, range(A.shape[0])))
     return G
 
 
@@ -133,27 +140,7 @@ def get_graph_youtube():
     .. [1] http://socialnetworks.mpi-sws.mpg.de/data/youtube-links.txt.gz
 
     """
-    import gzip
-
-    from urllib import request
-
-    url = "http://socialnetworks.mpi-sws.mpg.de/data/youtube-links.txt.gz"
-    zipped_data_path = "./samples/youtube-links.txt.gz"
-    unzipped_data_path = "./samples/youtube-links.txt"
-
-    # Download .gz file
-    print("Downloading Youtube dataset...")
-    request.urlretrieve(url, zipped_data_path, _show_progress)
-
-    # Unzip
-    unzipped_data = gzip.GzipFile(zipped_data_path)
-    open(unzipped_data_path, "wb+").write(unzipped_data.read())
-    unzipped_data.close()
-
-    # Returns graph
-    G = eg.Graph()
-    G.add_edges_from_file(file=unzipped_data_path)
-    return G
+    return _get_graph_links("youtube")
 
 
 def get_graph_flickr():
@@ -170,41 +157,47 @@ def get_graph_flickr():
     .. [1] http://socialnetworks.mpi-sws.mpg.de/data/flickr-links.txt.gz
 
     """
+    return _get_graph_links("flickr")
+
+
+def _get_graph_links(name):
     import gzip
 
-    from urllib import request
+    from os import link
+    from shutil import copyfileobj
+    from tempfile import TemporaryDirectory
 
-    url = "http://socialnetworks.mpi-sws.mpg.de/data/flickr-links.txt.gz"
-    zipped_data_path = "./samples/flickr-links.txt.gz"
-    unzipped_data_path = "./samples/flickr-links.txt"
+    from ._snap import has_data
+    from .utils import download
 
-    # Download .gz file
-    print("Downloading Flickr dataset...")
-    request.urlretrieve(url, zipped_data_path, _show_progress)
+    def publish(source, target):
+        try:
+            link(source, target)
+        except FileExistsError:
+            # Another caller can publish a complete file while we decompress.
+            if not has_data(target):
+                raise
 
-    # Unzip
-    unzipped_data = gzip.GzipFile(zipped_data_path)
-    open(unzipped_data_path, "wb+").write(unzipped_data.read())
-    unzipped_data.close()
+    path = Path("samples") / f"{name}-links.txt"
+    if not path.exists():
+        path.parent.mkdir(exist_ok=True)
+        archive = path.with_suffix(".txt.gz")
+        with TemporaryDirectory(dir=path.parent) as tmp:
+            source = archive
+            if not archive.exists():
+                source = Path(tmp) / archive.name
+                url = f"http://socialnetworks.mpi-sws.mpg.de/data/{archive.name}"
+                download(url, path=str(source), overwrite=False)
+            extracted = Path(tmp) / path.name
+            with gzip.open(source, "rb") as src, extracted.open("wb") as dst:
+                copyfileobj(src, dst)
+            if not has_data(extracted):
+                raise gzip.BadGzipFile(f"Empty edge list in {archive.name}")
+            # Publish only complete files, without replacing existing ones.
+            if source != archive:
+                publish(source, archive)
+            publish(extracted, path)
 
-    # Returns graph
     G = eg.Graph()
-    G.add_edges_from_file(file=unzipped_data_path)
+    G.add_edges_from_file(file=path)
     return G
-
-
-_pbar = None
-
-
-def _show_progress(block_num, block_size, total_size):
-    global _pbar
-    if _pbar is None:
-        _pbar = progressbar.ProgressBar(maxval=total_size)
-        _pbar.start()
-
-    downloaded = block_num * block_size
-    if downloaded < total_size:
-        _pbar.update(downloaded)
-    else:
-        _pbar.finish()
-        _pbar = None

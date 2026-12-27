@@ -1,3 +1,4 @@
+import sys
 import warnings
 
 from collections.abc import Collection
@@ -17,7 +18,6 @@ from easygraph.utils.exception import EasyGraphError
 
 
 if TYPE_CHECKING:
-    import dgl
     import networkx as nx
     import torch_geometric
 
@@ -37,6 +37,53 @@ __all__ = [
     "to_pyg",
     "dict_to_hypergraph",
 ]
+
+
+def _conversion_target(create_using):
+    if create_using is None:
+        return eg.Graph()
+    if isinstance(create_using, type) or not hasattr(create_using, "add_nodes_from"):
+        return create_using()
+    return create_using
+
+
+def _fresh_graph(G):
+    # Graph constructors also pass their freshly initialized instance.
+    return isinstance(G, eg.Graph) and not (
+        getattr(G, "_mutation_generation", 0) or G._node or G.graph or G._ndata
+    )
+
+
+def _conversion_graph(create_using):
+    """Reuse a supplied graph without resetting its mutation generation."""
+    G = _conversion_target(create_using)
+    if G is not create_using or _fresh_graph(G):
+        return G
+    if hasattr(G, "clear"):
+        G.clear()
+        return G
+
+    if isinstance(G, eg.Graph):
+        G._prepare_topology_write()
+        G._ndata.clear()
+        G._node_index.clear()
+        G._id = 0
+        if not G.is_directed():
+            G._raw_selfloop_dict.clear()
+            G.extra_selfloop = False
+        G.__dict__.pop("_has_extra_selfloop", None)
+    # The graph removes both adjacency indices and notifies existing views.
+    G.graph.clear()
+    G.remove_nodes_from(list(G))
+    return G
+
+
+def _is_sparse_dict(data):
+    # SciPy DOK matrices and arrays can inherit from dict.
+    if type(data) is dict:
+        return False
+    issparse = getattr(sys.modules.get("scipy.sparse"), "issparse", None)
+    return issparse is not None and issparse(data)
 
 
 def to_easygraph_graph(data, create_using=None, multigraph_input=False):
@@ -80,22 +127,58 @@ def to_easygraph_graph(data, create_using=None, multigraph_input=False):
 
     """
 
+    # Concrete arrays and frames imply their packages are already loaded.
+    # Column names such as "adj" can also look like graph properties.
+    frame = getattr(sys.modules.get("pandas"), "DataFrame", None)
+    if frame is not None and isinstance(data, frame):
+        from .utils.convert_to_matrix import from_pandas_adjacency
+        from .utils.convert_to_matrix import from_pandas_edgelist
+
+        endpoints = "source" in data.columns and "target" in data.columns
+        square = data.shape[0] == data.shape[1]
+        if square and (not endpoints or data.index.isin(data.columns).all()):
+            try:
+                return from_pandas_adjacency(data, create_using=create_using)
+            except Exception as err:
+                msg = "Input is not a correct Pandas DataFrame adjacency matrix."
+                raise eg.EasyGraphError(msg) from err
+        try:
+            attributes = None if endpoints and data.shape[1] == 2 else True
+            return from_pandas_edgelist(
+                data, edge_attr=attributes, create_using=create_using
+            )
+        except Exception as err:
+            msg = "Input is not a correct Pandas DataFrame adjacency edge-list."
+            raise eg.EasyGraphError(msg) from err
+
     # EasyGraph graph type
     if hasattr(data, "adj"):
+        if data is create_using:
+            return data
         try:
+            compact = getattr(data, "_compact_csr", False) or getattr(
+                data, "_eggpu_bulk_csr", False
+            )
+            if not compact:
+                graph, nodes = data.graph, data.nodes
+                if isinstance(create_using, eg.Graph) and nodes is create_using.nodes:
+                    # A reverse view also shares the node and graph dictionaries.
+                    graph, nodes = dict(graph), dict(nodes)
             result = from_dict_of_dicts(
                 data.adj,
                 create_using=create_using,
                 multigraph_input=data.is_multigraph(),
             )
-            # data.graph should be dict-like
-            result.graph.update(data.graph)
-            # data.nodes should be dict-like
-            # result.add_node_from(data.nodes.items()) possible but
-            # for custom node_attr_dict_factory which may be hashable
-            # will be unexpected behavior
-            for n, dd in data.nodes.items():
-                result._node[n].update(dd)
+            if compact:
+                return result
+            result.graph.update(graph)
+            if isinstance(result, eg.Graph):
+                # A custom node attribute mapping may itself be hashable.
+                target_nodes = result.nodes
+                for n, dd in nodes.items():
+                    target_nodes[n].update(dd)
+            else:
+                result.add_nodes_from((n, dict(dd)) for n, dd in nodes.items())
             return result
         except Exception as err:
             raise eg.EasyGraphError("Input is not a correct EasyGraph graph.") from err
@@ -108,62 +191,55 @@ def to_easygraph_graph(data, create_using=None, multigraph_input=False):
             raise eg.EasyGraphError("Input is not a correct pygraphviz graph.") from err
 
     # dict of dicts/lists
-    if isinstance(data, dict):
+    if isinstance(data, dict) and not _is_sparse_dict(data):
+        keep_loops = getattr(create_using, "extra_selfloop", False) and _fresh_graph(
+            create_using
+        )
         try:
-            return from_dict_of_dicts(
-                data, create_using=create_using, multigraph_input=multigraph_input
-            )
+            # Skip the mutating probe for neighbor lists. Mixed rows may still
+            # need the fallback below after one or more dictionary rows.
+            if multigraph_input or hasattr(next(iter(data.values()), {}), "items"):
+                return from_dict_of_dicts(
+                    data, create_using=create_using, multigraph_input=multigraph_input
+                )
         except Exception as err:
             if multigraph_input is True:
                 raise eg.EasyGraphError(
                     f"converting multigraph_input raised:\n{type(err)}: {err}"
                 )
-            try:
-                return from_dict_of_lists(data, create_using=create_using)
-            except Exception as err:
-                raise TypeError("Input is not known type.") from err
+            # A rejected attribute mapping must not become an unweighted edge.
+            if all(
+                hasattr(row, "items")
+                and all(hasattr(attrs, "items") for _, attrs in row.items())
+                for row in data.values()
+            ):
+                raise
+        try:
+            result = from_dict_of_lists(data, create_using=create_using)
+        except Exception as err:
+            raise TypeError("Input is not known type.") from err
+        if keep_loops:
+            result.extra_selfloop = True
+        return result
 
-    # Pandas DataFrame
-    try:
-        import pandas as pd
+    array = getattr(sys.modules.get("numpy"), "ndarray", None)
+    if array is not None and isinstance(data, array):
+        from .utils.convert_to_matrix import from_numpy_array
 
-        if isinstance(data, pd.DataFrame):
-            if data.shape[0] == data.shape[1]:
-                try:
-                    return eg.from_pandas_adjacency(data, create_using=create_using)
-                except Exception as err:
-                    msg = "Input is not a correct Pandas DataFrame adjacency matrix."
-                    raise eg.EasyGraphError(msg) from err
-            else:
-                try:
-                    return eg.from_pandas_edgelist(
-                        data, edge_attr=True, create_using=create_using
-                    )
-                except Exception as err:
-                    msg = "Input is not a correct Pandas DataFrame adjacency edge-list."
-                    raise eg.EasyGraphError(msg) from err
-    except ImportError:
-        warnings.warn("pandas not found, skipping conversion test.", ImportWarning)
-
-    # numpy matrix or ndarray
-    try:
-        import numpy as np
-
-        if isinstance(data, np.ndarray):
-            try:
-                return eg.from_numpy_array(data, create_using=create_using)
-            except Exception as err:
-                raise eg.EasyGraphError(
-                    "Input is not a correct numpy matrix or array."
-                ) from err
-    except ImportError:
-        warnings.warn("numpy not found, skipping conversion test.", ImportWarning)
+        try:
+            return from_numpy_array(data, create_using=create_using)
+        except Exception as err:
+            raise eg.EasyGraphError(
+                "Input is not a correct numpy matrix or array."
+            ) from err
 
     # scipy sparse matrix - any format
     try:
         if hasattr(data, "format"):
+            from .utils.convert_to_matrix import from_scipy_sparse_matrix
+
             try:
-                return eg.from_scipy_sparse_matrix(data, create_using=create_using)
+                return from_scipy_sparse_matrix(data, create_using=create_using)
             except Exception as err:
                 raise eg.EasyGraphError(
                     "Input is not a correct scipy sparse matrix type."
@@ -185,18 +261,20 @@ def to_easygraph_graph(data, create_using=None, multigraph_input=False):
 
 
 def from_dict_of_lists(d, create_using=None):
-    G = eg.empty_graph(0, create_using)
+    # Removing nodes mutates both adjacency indices, including shared row views.
+    if isinstance(create_using, eg.Graph) and create_using:
+        d = {u: tuple(row) for u, row in d.items()}
+    G = _conversion_graph(create_using)
     G.add_nodes_from(d)
     if G.is_multigraph() and not G.is_directed():
-        # a dict_of_lists can't show multiedges.  BUT for undirected graphs,
-        # each edge shows up twice in the dict_of_lists.
-        # So we need to treat this case separately.
-        seen = {}
         for node, nbrlist in d.items():
+            # Only edges from earlier rows can cancel a reverse occurrence.
+            reverse = {nbr: len(keys) for nbr, keys in G[node].items()}
             for nbr in nbrlist:
-                if nbr not in seen:
+                if reverse.get(nbr):
+                    reverse[nbr] -= 1
+                else:
                     G.add_edge(node, nbr)
-            seen[node] = 1  # don't allow reverse edge to show up
     else:
         G.add_edges_from(
             ((node, nbr) for node, nbrlist in d.items() for nbr in nbrlist)
@@ -204,62 +282,59 @@ def from_dict_of_lists(d, create_using=None):
     return G
 
 
-def from_dict_of_dicts(d, create_using=None, multigraph_input=False):
-    G = eg.empty_graph(0, create_using)
-    G.add_nodes_from(d)
-    # does dict d represent a MultiGraph or MultiDiGraph?
-    if multigraph_input:
-        if G.is_directed():
-            if G.is_multigraph():
-                G.add_edges_from(
-                    (u, v, key, data)
-                    for u, nbrs in d.items()
-                    for v, datadict in nbrs.items()
-                    for key, data in datadict.items()
-                )
-            else:
-                G.add_edges_from(
-                    (u, v, data)
-                    for u, nbrs in d.items()
-                    for v, datadict in nbrs.items()
-                    for key, data in datadict.items()
-                )
-        else:  # Undirected
-            if G.is_multigraph():
-                seen = set()  # don't add both directions of undirected graph
-                for u, nbrs in d.items():
-                    for v, datadict in nbrs.items():
-                        if (u, v) not in seen:
-                            G.add_edges_from(
-                                (u, v, key, data) for key, data in datadict.items()
-                            )
-                            seen.add((v, u))
-            else:
-                seen = set()  # don't add both directions of undirected graph
-                for u, nbrs in d.items():
-                    for v, datadict in nbrs.items():
-                        if (u, v) not in seen:
-                            G.add_edges_from(
-                                (u, v, data) for key, data in datadict.items()
-                            )
-                            seen.add((v, u))
+def _undirected_multiedges(G, d, u, seen, multigraph_input):
+    for v, keyed in d[u].items():
+        if not multigraph_input:
+            if v not in seen or u not in d[v]:
+                yield u, v, 0, keyed
+            continue
+        reverse = d[v].get(u, ()) if v in d else ()
+        for key, attrs in keyed.items():
+            # Compare input keys. has_edge(u, v, None) matches every edge.
+            if v in seen and key in reverse:
+                continue
+            if key is None and type(G) is eg.MultiGraph:
+                # Don't allocate a number explicitly requested later in either row.
+                key = G.new_edge_key(u, v)
+                while key in keyed or key in reverse:
+                    key += 1
+            yield u, v, key, attrs
 
-    else:  # not a multigraph to multigraph transfer
-        if G.is_multigraph() and not G.is_directed():
-            # d can have both representations u-v, v-u in dict.  Only add one.
-            # We don't need this check for digraphs since we add both directions,
-            # or for Graph() since it is done implicitly (parallel edges not allowed)
-            seen = set()
-            for u, nbrs in d.items():
-                for v, data in nbrs.items():
-                    if (u, v) not in seen:
-                        G.add_edge(u, v, key=0)
-                        G[u][v][0].update(data)
+
+def from_dict_of_dicts(d, create_using=None, multigraph_input=False):
+    # MultiGraph constructors probe dict subclasses here before general dispatch.
+    if multigraph_input and _is_sparse_dict(d):
+        from .utils.convert_to_matrix import from_scipy_sparse_matrix
+
+        return from_scipy_sparse_matrix(d, create_using=create_using)
+    if isinstance(create_using, eg.Graph) and create_using:
+        d = {u: dict(row.items()) for u, row in d.items()}
+    G = _conversion_graph(create_using)
+    G.add_nodes_from(d)
+    if G.is_multigraph() and not G.is_directed():
+        seen = set()
+        for u in d:
+            G.add_edges_from(_undirected_multiedges(G, d, u, seen, multigraph_input))
+            seen.add(u)
+    elif not multigraph_input:
+        G.add_edges_from(
+            (u, v, data) for u, nbrs in d.items() for v, data in nbrs.items()
+        )
+    elif G.is_directed():
+        multi = G.is_multigraph()
+        G.add_edges_from(
+            (u, v, key, data) if multi else (u, v, data)
+            for u, nbrs in d.items()
+            for v, keyed in nbrs.items()
+            for key, data in keyed.items()
+        )
+    else:
+        seen = set()
+        for u, nbrs in d.items():
+            for v, keyed in nbrs.items():
+                if (u, v) not in seen:
+                    G.add_edges_from((u, v, data) for _, data in keyed.items())
                     seen.add((v, u))
-        else:
-            G.add_edges_from(
-                ((u, v, data) for u, nbrs in d.items() for v, data in nbrs.items())
-            )
     return G
 
 
@@ -284,75 +359,127 @@ def from_edgelist(edgelist, create_using=None):
     >>> G = eg.Graph(edgelist)  # use Graph constructor
 
     """
-    G = eg.empty_graph(0, create_using)
+    G = _conversion_graph(create_using)
     G.add_edges_from(edgelist)
     return G
 
 
+def _converted_rows(target, rows, pred, to_nx, multi):
+    """Copy a shared edge once, keeping both adjacency iteration orders."""
+    if (
+        not multi
+        and len(rows) >= 1024
+        and type(rows) is dict
+        and (pred is None or type(pred) is dict)
+    ):
+        from .classes._native_graphs import _cpp
+        from .classes.graph import _CacheAwareEdgeAttrDict
+
+        clone = getattr(_cpp, "_graph_clone_edges", None)
+        if clone is not None:
+            factory = dict
+            if not to_nx:
+                from weakref import ref
+
+                bound = getattr(_cpp, "_GraphAttributeFactory", None)
+                factory = (
+                    bound(_CacheAwareEdgeAttrDict, ref(target))
+                    if hasattr(bound, "create")
+                    else target._new_edge_attr_dict
+                )
+            expected = _CacheAwareEdgeAttrDict if to_nx else dict
+            copied = clone(rows, pred, expected, factory)
+            if copied is not None:
+                return copied
+
+    attrs = dict if to_nx else target._new_edge_attr_dict
+    adj = {}
+    for u, neighbors in rows.items():
+        row = {}
+        for v, data in neighbors.items():
+            if pred is None and v in adj:
+                row[v] = adj[v][u]
+            elif multi:
+                row[v] = {key: attrs(values) for key, values in data.items()}
+            else:
+                row[v] = attrs(data)
+        adj[u] = row
+    incoming = None
+    if pred is not None:
+        incoming = {v: {u: adj[u][v] for u in row} for v, row in pred.items()}
+    return adj, incoming
+
+
+def _convert_networkx(source, nx, *, to_nx, metadata=True):
+    directed = source.is_directed()
+    multi = source.is_multigraph()
+    module = nx if to_nx else eg
+    if multi:
+        target = module.MultiDiGraph() if directed else module.MultiGraph()
+    else:
+        target = module.DiGraph() if directed else module.Graph()
+
+    # Standard NetworkX storage exposes both ordered indices. Subclasses
+    # and filtered views must be read through their public mappings.
+    plain = (
+        not to_nx
+        and type(source) in (nx.Graph, nx.DiGraph)
+        and type(getattr(source, "_adj", None)) is dict
+        and (not directed or type(getattr(source, "_pred", None)) is dict)
+    )
+    rows = source._adj if plain else source.adj
+    pred = (source._pred if plain else source.pred) if directed else None
+    nodes = source._node if plain else source.nodes
+    if metadata and not (
+        getattr(source, "_compact_csr", False)
+        or getattr(source, "_eggpu_bulk_csr", False)
+    ):
+        target.graph = deepcopy(source.graph)
+        target._node.update((u, dict(values)) for u, values in nodes.items())
+    else:
+        # Workflow operators consume only node IDs and edge attributes.
+        target._node.update((u, {}) for u in nodes)
+    adj, incoming = _converted_rows(target, rows, pred, to_nx, multi)
+    # Populate only the freshly created graph. Updating the original
+    # containers also keeps the DiGraph successor alias and cached views.
+    target._adj.update(adj)
+    if directed:
+        target._pred.update(incoming)
+    if not to_nx:
+        target._node_index = {u: i for i, u in enumerate(target._node)}
+        target._id = len(target._node)
+        if not directed and not multi:
+            loops = {u: row[u] for u, row in adj.items() if u in row}
+            target._raw_selfloop_dict = loops
+            target.extra_selfloop = bool(loops)
+    return target
+
+
 def to_networkx(g: "Union[Graph, DiGraph]") -> "Union[nx.Graph, nx.DiGraph]":
-    """Convert an EasyGraph to a NetworkX graph.
+    """Convert to a NetworkX graph with the same node and neighbor order.
 
-    Args:
-        g (Union[Graph, DiGraph]): An EasyGraph graph
-
-    Raises:
-        ImportError is raised if NetworkX is not installed.
-
-    Returns:
-        Union[nx.Graph, nx.DiGraph]: Converted NetworkX graph
+    Preserve isolated nodes, self-loops, parallel edge keys and attributes.
+    Node and edge dictionaries are independent shallow copies. Objects stored
+    inside them can still be shared. Graph metadata is deep-copied.
     """
-    # if load_func_name in di_load_functions_name:
     try:
         import networkx as nx
     except ImportError:
         raise ImportError("NetworkX not found. Please install it.")
-    if g.is_directed():
-        G = nx.DiGraph()
-    else:
-        G = nx.Graph()
-
-    # copy attributes
-    G.graph = deepcopy(g.graph)
-
-    nodes_with_edges = set()
-    for v1, v2, _ in g.edges:
-        G.add_edge(v1, v2)
-        nodes_with_edges.add(v1)
-        nodes_with_edges.add(v2)
-    for node in set(g.nodes) - nodes_with_edges:
-        G.add_node(node)
-    return G
+    return _convert_networkx(g, nx, to_nx=True)
 
 
 def from_networkx(g: "Union[nx.Graph, nx.DiGraph]") -> "Union[Graph, DiGraph]":
-    """Convert a NetworkX graph to an EasyGraph graph.
+    """Make an EasyGraph snapshot of a NetworkX graph or filtered view.
 
-    Args:
-        g (Union[nx.Graph, nx.DiGraph]): A NetworkX graph
-
-    Returns:
-        Union[Graph, DiGraph]: Converted EasyGraph graph
+    Preserve node order, incoming and outgoing neighbor order, isolates,
+    self-loops, parallel edge keys and attributes including weights.
+    Node and edge dictionaries are independent shallow copies. Objects stored
+    inside them can still be shared. Graph metadata is deep-copied.
     """
-    # try:
-    #     import networkx as nx
-    # except ImportError:
-    #     raise ImportError("NetworkX not found. Please install it.")
-    if g.is_directed():
-        G = eg.DiGraph()
-    else:
-        G = eg.Graph()
+    import networkx as nx
 
-    # copy attributes
-    G.graph = deepcopy(g.graph)
-
-    nodes_with_edges = set()
-    for v1, v2 in g.edges:
-        G.add_edge(v1, v2)
-        nodes_with_edges.add(v1)
-        nodes_with_edges.add(v2)
-    for node in set(g.nodes) - nodes_with_edges:
-        G.add_node(node)
-    return G
+    return _convert_networkx(g, nx, to_nx=False)
 
 
 def to_dgl(g: "Union[Graph, DiGraph]"):
@@ -438,7 +565,6 @@ def to_pyg(
     try:
         import torch_geometric as pyg
 
-        pyg_to_networkx = pyg.utils.convert.to_networkx  # type: ignore
         networkx_to_pyg = pyg.utils.convert.from_networkx  # type: ignore
     except ImportError:
         raise ImportError("pytorch_geometric not found. Please install it.")
@@ -497,7 +623,6 @@ def from_pyg(
         import torch_geometric as pyg
 
         pyg_to_networkx = pyg.utils.convert.to_networkx  # type: ignore
-        networkx_to_pyg = pyg.utils.convert.from_networkx  # type: ignore
     except ImportError:
         raise ImportError("pytorch_geometric not found. Please install it.")
     g_nx = pyg_to_networkx(
@@ -562,7 +687,7 @@ def dict_to_hypergraph(data, max_order=None, is_dynamic=False):
             id = int(index)
         except ValueError as e:
             raise TypeError(
-                f"Failed to convert the edge with ID {id} to type int."
+                f"Failed to convert the edge with ID {index} to type int."
             ) from e
 
         try:
@@ -574,7 +699,7 @@ def dict_to_hypergraph(data, max_order=None, is_dynamic=False):
                 edge_id += 1
 
         except ValueError as e:
-            raise TypeError(f"Failed to convert nodes to type int.") from e
+            raise TypeError("Failed to convert nodes to type int.") from e
 
         if is_dynamic:
             G.add_hyperedges(

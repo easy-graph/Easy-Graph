@@ -50,7 +50,7 @@ class HWNN(nn.Module):
         for snap_index in range(hyper_snapshot_num):
             hg = hgs[snap_index]
             Y = F.relu(self.convolution_1(X, hg))
-            Y = F.dropout(Y, self.drop_rate)
+            Y = F.dropout(Y, self.drop_rate, training=self.training)
             Y = self.convolution_2(Y, hg)
             Y = F.log_softmax(Y, dim=1)
             channel.append(Y)

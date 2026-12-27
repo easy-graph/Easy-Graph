@@ -27,6 +27,7 @@ class GNNBenchmarkDataset(EasyGraphBuiltinDataset):
         self, name, raw_dir=None, force_reload=False, verbose=True, transform=None
     ):
         _url = _get_dgl_url("dataset/" + name + ".zip")
+        self._raw_files = (name + ".npz",)
         super(GNNBenchmarkDataset, self).__init__(
             name=name,
             url=_url,
@@ -46,10 +47,7 @@ class GNNBenchmarkDataset(EasyGraphBuiltinDataset):
         self._print_info()
 
     def has_cache(self):
-        graph_path = os.path.join(self.save_path, "dgl_graph_v1.bin")
-        if os.path.exists(graph_path):
-            return True
-        return False
+        return self._has_raw_data(self.raw_path)
 
     # def save(self):
     #     graph_path = os.path.join(self.save_path, 'dgl_graph_v1.bin')
@@ -65,7 +63,7 @@ class GNNBenchmarkDataset(EasyGraphBuiltinDataset):
     def _print_info(self):
         if self.verbose:
             print("  NumNodes: {}".format(self._graph.number_of_nodes()))
-            print("  NumEdges: {}".format(2 * self._graph.number_of_edges()))
+            print("  NumEdges: {}".format(self._graph.number_of_edges()))
             print("  NumFeats: {}".format(self._graph.ndata["feat"].shape[-1]))
             print("  NumbClasses: {}".format(self.num_classes))
 
@@ -133,14 +131,15 @@ class GNNBenchmarkDataset(EasyGraphBuiltinDataset):
 
         Returns
         -------
-        :class:`dgl.DGLGraph`
+        :class:`easygraph.Graph`
 
             The graph contains:
 
             - ``ndata['feat']``: node features
             - ``ndata['label']``: node labels
         """
-        assert idx == 0, "This dataset has only one graph"
+        if idx != 0:
+            raise IndexError("This dataset has only one graph")
         if self._transform is None:
             return self._graph
         else:
@@ -163,8 +162,8 @@ class AmazonCoBuyComputerDataset(GNNBenchmarkDataset):
     Statistics:
 
     - Nodes: 13,752
-    - Edges: 491,722 (note that the original dataset has 245,778 edges but DGL adds
-      the reverse edges and remove the duplicates, hence with a different number)
+    - Edges: ``g.number_of_edges()`` counts each undirected edge once, even when
+      the input stores both directions.
     - Number of classes: 10
     - Node feature size: 767
 
@@ -178,9 +177,7 @@ class AmazonCoBuyComputerDataset(GNNBenchmarkDataset):
     verbose : bool
         Whether to print out progress information. Default: True.
     transform : callable, optional
-        A transform that takes in a :class:`~dgl.DGLGraph` object and returns
-        a transformed version. The :class:`~dgl.DGLGraph` object will be
-        transformed before every access.
+        A transform applied to the :class:`~easygraph.Graph` on each access.
 
     Attributes
     ----------

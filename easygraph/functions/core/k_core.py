@@ -1,6 +1,7 @@
 import easygraph as eg
 
 from easygraph.utils import *
+from easygraph.utils.gpu_runtime import *
 
 
 __all__ = [
@@ -19,54 +20,80 @@ if TYPE_CHECKING:
 
 @hybrid("cpp_k_core")
 def k_core(G: "Graph") -> Union["Graph", List]:
+    """Return unweighted core numbers in the graph's node-index order.
+
+    Each value is the largest k for which its vertex belongs to a k-core.
+    Edge weight attributes do not affect the degree used for decomposition.
     """
-    Returns the k-core of G.
+    gpu_result = _k_core_gpu_runtime_dispatch(G)
+    if gpu_result is not None:
+        return gpu_result
 
-    A k-core is a maximal subgraph that contains nodes of degree k or more.
+    if getattr(G, "_eggpu_bulk_csr", False):
+        from cpp_easygraph import cpp_cpu_k_core
 
-    Parameters
-    ----------
-    G : EasyGraph graph
-      A graph or directed graph
-    k : int, optional
-      The order of the core.  If not specified return the main core.
-    return_graph : bool, optional
-        If True, return the k-core as a graph.  If False, return a list of nodes.
+        return cpp_cpu_k_core(G.cpp()).tolist()
 
-    Returns
-    -------
-    G : EasyGraph graph, if return_graph is True, else a list of nodes
-      The k-core subgraph
-    """
-    # Create a shallow copy of the input graph
-    H = G.copy()
+    from itertools import chain
+    from itertools import repeat
 
-    # Initialize a dictionary to store the degrees of the nodes
-    degrees = dict(G.degree())
-    # Sort nodes by degree.
-    nodes = sorted(degrees, key=degrees.get)
-    bin_boundaries = [0]
-    curr_degree = 0
-    for i, v in enumerate(nodes):
-        if degrees[v] > curr_degree:
-            bin_boundaries.extend([i] * (degrees[v] - curr_degree))
-            curr_degree = degrees[v]
-    node_pos = {v: pos for pos, v in enumerate(nodes)}
-    # The initial guess for the core number of a node is its degree.
-    core = degrees
-    nbrs = {v: list(G.neighbors(v)) for v in G}
+    core = dict(G.degree(weight=None))
+    if not core:
+        return []
+    order = tuple(G)
+    # Bucket decomposition. Process each incidence once, without searching
+    # and deleting neighbors in Python lists (quadratic on a star).
+    bins = [0] * (max(core.values()) + 1)
+    for degree in core.values():
+        bins[degree] += 1
+    start = 0
+    for k, count in enumerate(bins):
+        bins[k], start = start, start + count
+    cursor = bins.copy()
+    nodes = [None] * len(order)
+    positions = {}
+    for v in order:
+        k = core[v]
+        nodes[cursor[k]] = v
+        positions[v] = cursor[k]
+        cursor[k] += 1
+    directed = G.is_directed()
+    parallel = G.is_multigraph()
+    adj = G.adj
+    pred = G.pred if directed else None
+
+    def neighbors(row):
+        if not parallel:
+            return row
+        return chain.from_iterable(repeat(v, len(keys)) for v, keys in row.items())
+
     for v in nodes:
-        for u in nbrs[v]:
-            if core[u] > core[v]:
-                nbrs[u].remove(v)
-                pos = node_pos[u]
-                bin_start = bin_boundaries[core[u]]
-                node_pos[u] = bin_start
-                node_pos[nodes[bin_start]] = pos
-                nodes[bin_start], nodes[pos] = nodes[pos], nodes[bin_start]
-                bin_boundaries[core[u]] += 1
-                core[u] -= 1
-    ret = [0.0 for i in range(len(G))]
-    for i in range(len(ret)):
-        ret[i] = core[G.index2node[i]]
-    return ret
+        # Both directions contribute independently to a directed core.
+        incident = neighbors(adj[v])
+        if directed:
+            incident = chain(incident, neighbors(pred[v]))
+        for u in incident:
+            k = core[u]
+            if k <= core[v]:
+                continue
+            i, j = positions[u], bins[k]
+            old = nodes[j]
+            positions[old], positions[u] = i, j
+            nodes[i], nodes[j] = old, u
+            bins[k] += 1
+            core[u] -= 1
+    return [core[v] for v in order]
+
+
+def _k_core_gpu_runtime_dispatch(G):
+    if not gpu_runtime_enabled():
+        return None
+    try:
+        from easygraph.utils import gpu_eggpu_backend as eggpu_backend
+
+        if eggpu_backend.eggpu_backend_enabled():
+            return eggpu_backend.k_core(G)
+    except Exception:
+        if gpu_strict_errors() or getattr(G, "_eggpu_bulk_csr", False):
+            raise
+    return None

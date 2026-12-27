@@ -7,8 +7,9 @@ from ast import literal_eval
 from contextlib import contextmanager
 from textwrap import dedent
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 from easygraph.readwrite.gml import literal_destringizer
 from easygraph.readwrite.gml import literal_stringizer
@@ -428,8 +429,8 @@ graph
             "directed 1 multigraph 1 ]"
         )
         assert_parse_error(
-            "graph [edge [ source u'u\4200' target u'u\4200' ] "
-            + "node [ id u'u\4200' label b ] ]"
+            "graph [edge [ source u'u\u01100' target u'u\u01100' ] "
+            + "node [ id u'u\u01100' label b ] ]"
         )
 
         def assert_generate_error(*args, **kwargs):

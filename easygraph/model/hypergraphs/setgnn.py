@@ -1,12 +1,11 @@
-from collections import Counter
-
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from torch.nn import Linear
+
 from easygraph.nn.convs.common import MLP
 from easygraph.nn.convs.hypergraphs.halfnlh_conv import HalfNLHconv
-from torch.nn import Linear
 
 
 __all__ = ["SetGNN"]
@@ -30,7 +29,7 @@ class SetGNN(nn.Module):
         `PMA`` (``bool``):  Defaults to True
         `GPR`` (``bool``):  Defaults to False
         `LearnMask`` (``bool``):  Defaults to False
-        `norm`` (``Tensor``):  The weight for edges in bipartite graphs, correspond to data.edge_index
+        ``norm`` (``Tensor``): Determines the shape of the learnable incidence mask.
 
     """
 
@@ -80,6 +79,7 @@ class SetGNN(nn.Module):
         self.bnV2Es = nn.ModuleList()
         self.bnE2Vs = nn.ModuleList()
         self.edge_index = None
+        self._topology = (None, None, None)
         self.self_loop = self_loop
         if self.LearnMask:
             self.Importance = nn.Parameter(torch.ones(norm.size()))
@@ -185,41 +185,34 @@ class SetGNN(nn.Module):
                 )
 
     def generate_edge_index(self, dataset, self_loop=False):
-        edge_list = dataset["edge_list"]
-        e_ind = 0
-        edge_index = [[], []]
-        for e in edge_list:
-            for n in e:
-                edge_index[0].append(n)
-                edge_index[1].append(e_ind)
-            e_ind += 1
-        edge_index = torch.tensor(edge_index).type(torch.LongTensor)
+        vertices, edges = [], []
+        singletons = set()
+        for i, edge in enumerate(dataset["edge_list"]):
+            vertices.extend(edge)
+            edges.extend([i] * len(edge))
+            if self_loop and len(edge) == 1:
+                singletons.add(int(vertices[-1]))
         if self_loop:
-            hyperedge_appear_fre = Counter(edge_index[1].numpy())
-            skip_node_lst = []
-            for edge in hyperedge_appear_fre:
-                if hyperedge_appear_fre[edge] == 1:
-                    skip_node = edge_index[0][torch.where(edge_index[1] == edge)[0]]
-                    skip_node_lst.append(skip_node)
-            num_nodes = dataset["num_vertices"]
-            new_edge_idx = len(edge_index[1]) + 1
-            new_edges = torch.zeros(
-                (2, num_nodes - len(skip_node_lst)), dtype=edge_index.dtype
+            next_edge = len(dataset["edge_list"])
+            for v in range(dataset["num_vertices"]):
+                if v not in singletons:
+                    vertices.append(v)
+                    edges.append(next_edge)
+                    next_edge += 1
+        # Keep the original incidences in weight order, followed by new loops.
+        return torch.tensor([vertices, edges], dtype=torch.long)
+
+    def _incidence_weights(self, values):
+        values = values.reshape(-1)
+        total = self.edge_index.size(1)
+        if values.numel() == total:
+            return values
+        if values.numel() != self._num_incidences:
+            raise ValueError(
+                f"Expected {self._num_incidences} incidence weights or {total} "
+                f"including self-loops, got {values.numel()}"
             )
-            tmp_count = 0
-            for i in range(num_nodes):
-                if i not in skip_node_lst:
-                    new_edges[0][tmp_count] = i
-                    new_edges[1][tmp_count] = new_edge_idx
-                    new_edge_idx += 1
-                    tmp_count += 1
-
-            edge_index = torch.Tensor(edge_index).type(torch.LongTensor)
-            edge_index = torch.cat((edge_index, new_edges), dim=1)
-            _, sorted_idx = torch.sort(edge_index[0])
-            edge_index = torch.Tensor(edge_index[:, sorted_idx]).type(torch.LongTensor)
-
-        return edge_index
+        return F.pad(values, (0, total - values.numel()), value=1)
 
     def reset_parameters(self):
         for layer in self.V2EConvs:
@@ -231,59 +224,82 @@ class SetGNN(nn.Module):
         for layer in self.bnE2Vs:
             layer.reset_parameters()
         self.classifier.reset_parameters()
-        if self.GPR:
+        if self.GPR and self.All_num_layers:
             self.MLP.reset_parameters()
             self.GPRweights.reset_parameters()
         if self.LearnMask:
             nn.init.ones_(self.Importance)
 
     def forward(self, data):
+        """Return node representations from ``features`` and ``edge_list``.
+
+        Optional ``weight`` and learned masks follow the flattened incidence order.
+        Added singleton edges follow in vertex order and default to unit weight.
         """
-        The data should contain the follows
-        data.x: node features
-        data.edge_index: edge list (of size (2,|E|)) where data.edge_index[0] contains nodes and data.edge_index[1] contains hyperedges
-        !!! Note that self loop should be assigned to a new (hyper)edge id!!!
-        !!! Also note that the (hyper)edge id should start at 0 (akin to node id)
-        data.norm: The weight for edges in bipartite graphs, correspond to data.edge_index
-        !!! Note that we output final node representation. Loss should be defined outside.
-        """
-        if self.edge_index is None:
-            self.edge_index = self.generate_edge_index(data, self.self_loop)
-        # print("generate_edge_index:", self.edge_index.shape)
-        x, edge_index = data["features"], self.edge_index
-        if data["weight"] == None:
-            norm = torch.ones(edge_index.size()[1])
+        x = data["features"]
+        num_vertices = x.size(0)
+        edges = data["edge_list"]
+        previous, old_vertices, old_loop = self._topology
+        if torch.is_tensor(edges):
+            unchanged = (
+                torch.is_tensor(previous)
+                and previous.device == edges.device
+                and torch.equal(previous, edges)
+            )
         else:
-            norm = data["weight"]
+            edges = tuple(
+                tuple(e.tolist()) if torch.is_tensor(e) else tuple(e) for e in edges
+            )
+            unchanged = isinstance(previous, tuple) and previous == edges
+        if (
+            self.edge_index is None
+            or not unchanged
+            or old_vertices != num_vertices
+            or old_loop != self.self_loop
+        ):
+            # Snapshot mutable memberships and only transfer a tensor on a miss.
+            if torch.is_tensor(edges):
+                edges = edges.detach().clone()
+                members = edges.tolist()
+            else:
+                members = edges
+            self.edge_index = self.generate_edge_index(
+                {"edge_list": members, "num_vertices": num_vertices}, self.self_loop
+            )
+            self._num_incidences = sum(map(len, members))
+            self._topology = (edges, num_vertices, self.self_loop)
+        self.edge_index = self.edge_index.to(x.device)
+        edge_index = self.edge_index
+        added_loops = edge_index.size(1) - self._num_incidences
+        size = (num_vertices, len(edges) + added_loops)
 
+        if hasattr(data, "get"):
+            weight = data.get("weight")
+        elif hasattr(data, "content") and "weight" not in data.content:
+            weight = None
+        else:
+            weight = data["weight"]
+        norm = None
+        if weight is not None:
+            norm = self._incidence_weights(
+                torch.as_tensor(weight, dtype=x.dtype, device=x.device)
+            )
         if self.LearnMask:
-            norm = self.Importance * norm
+            mask = self._incidence_weights(self.Importance)
+            norm = mask if norm is None else mask * norm
 
-        reversed_edge_index = torch.stack([edge_index[1], edge_index[0]], dim=0)
-        if self.GPR:
-            xs = []
-            xs.append(F.relu(self.MLP(x)))
-            for i, _ in enumerate(self.V2EConvs):
-                x = F.relu(self.V2EConvs[i](x, edge_index, norm, self.aggr))
-                #                 x = self.bnV2Es[i](x)
-                x = F.dropout(x, p=self.dropout, training=self.training)
-                x = self.E2VConvs[i](x, reversed_edge_index, norm, self.aggr)
-                x = F.relu(x)
-                xs.append(x)
-                #                 x = self.bnE2Vs[i](x)
-                x = F.dropout(x, p=self.dropout, training=self.training)
-            x = torch.stack(xs, dim=-1)
-            x = self.GPRweights(x).squeeze()
-            x = self.classifier(x)
+        reversed_edge_index = edge_index.flip(0)
+        if self.GPR and self.All_num_layers:
+            xs = [F.relu(self.MLP(x))]
         else:
             x = F.dropout(x, p=0.2, training=self.training)  # Input dropout
-            for i, _ in enumerate(self.V2EConvs):
-                x = F.relu(self.V2EConvs[i](x, edge_index, norm, self.aggr))
-                #                 x = self.bnV2Es[i](x)
-                x = F.dropout(x, p=self.dropout, training=self.training)
-                x = F.relu(self.E2VConvs[i](x, reversed_edge_index, norm, self.aggr))
-                #                 x = self.bnE2Vs[i](x)
-                x = F.dropout(x, p=self.dropout, training=self.training)
-            x = self.classifier(x)
-
-        return x
+        for v2e, e2v in zip(self.V2EConvs, self.E2VConvs):
+            x = F.relu(v2e(x, edge_index, norm, self.aggr, size=size))
+            x = F.dropout(x, p=self.dropout, training=self.training)
+            x = F.relu(e2v(x, reversed_edge_index, norm, self.aggr, size=size[::-1]))
+            if self.GPR:
+                xs.append(x)
+            x = F.dropout(x, p=self.dropout, training=self.training)
+        if self.GPR and self.All_num_layers:
+            x = self.GPRweights(torch.stack(xs, dim=-1)).squeeze(-1)
+        return self.classifier(x)

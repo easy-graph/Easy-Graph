@@ -18,6 +18,7 @@ def _computeTieStrength(G, node_u, node_v):
     inter = len(F_u.intersection(F_v))
     S_uv = inter / uni
     G[node_u][node_v]["strength"] = S_uv
+    return S_uv
 
 
 def _computeAllTieStrength(G):
@@ -28,7 +29,7 @@ def _computeAllTieStrength(G):
     # print(G.edges)
 
 
-def _strongly_connected_components(G, threshold):
+def _strongly_connected_components(G, threshold, nodes=None):
     """Generate nodes in strongly connected components of graph with constraint threshold.
 
     Parameters
@@ -38,6 +39,9 @@ def _strongly_connected_components(G, threshold):
 
     threshold: float
         the edge whose tie strength is smaller than threshold will be ignored.
+
+    nodes: set, optional
+        Restrict the traversal to this neighborhood.
 
     Returns
     -------
@@ -64,12 +68,25 @@ def _strongly_connected_components(G, threshold):
        Information Processing Letters 49(1): 9-14, (1994)..
 
     """
+
+    def strong_neighbors(v):
+        for w, attrs in G[v].items():
+            if nodes is not None and w not in nodes:
+                continue
+            strength = attrs.get("strength")
+            if strength is None:
+                # A native edge view may predate the write to the graph.
+                strength = _computeTieStrength(G, v, w)
+            if strength >= threshold:
+                yield w
+
     preorder = {}
     lowlink = {}
     scc_found = set()
     scc_queue = []
     i = 0  # Preorder counter
-    for source in G:
+    neighbors = {v: strong_neighbors(v) for v in (G if nodes is None else nodes)}
+    for source in neighbors:
         if source not in scc_found:
             queue = [source]
             while queue:
@@ -78,21 +95,19 @@ def _strongly_connected_components(G, threshold):
                     i = i + 1
                     preorder[v] = i
                 done = True
-                for w in G[v]:
-                    if G[v][w]["strength"] >= threshold:
-                        if w not in preorder:
-                            queue.append(w)
-                            done = False
-                            break
+                for w in neighbors[v]:
+                    if w not in preorder:
+                        queue.append(w)
+                        done = False
+                        break
                 if done:
                     lowlink[v] = preorder[v]
-                    for w in G[v]:
-                        if G[v][w]["strength"] >= threshold:
-                            if w not in scc_found:
-                                if preorder[w] > preorder[v]:
-                                    lowlink[v] = min([lowlink[v], lowlink[w]])
-                                else:
-                                    lowlink[v] = min([lowlink[v], preorder[w]])
+                    for w in strong_neighbors(v):
+                        if w not in scc_found:
+                            if preorder[w] > preorder[v]:
+                                lowlink[v] = min(lowlink[v], lowlink[w])
+                            else:
+                                lowlink[v] = min(lowlink[v], preorder[w])
                     queue.pop()
                     if lowlink[v] == preorder[v]:
                         scc = {v}
@@ -176,10 +191,12 @@ def weakTie(G, threshold, k):
     return SHS_list, score_dict
 
 
-@not_implemented_for("multigraph")
 def _updateScore(u, G, threshold):
+    # Only incoming edges from other nodes contribute to closeness.
+    if not any(v != u for v in G.predecessors(u)):
+        return 0
     score_u = 0
-    for c in _strongly_connected_components(G, threshold):
+    for c in _strongly_connected_components(G, threshold, _get2hop(G, u)):
         length = len(c)
         closeness_c_u = _computeCloseness(G, c, u, threshold, length)
         if closeness_c_u < 0:
@@ -188,28 +205,12 @@ def _updateScore(u, G, threshold):
 
 
 def _get2hop(G, node):
-    neighbors = []
-    firstlevel = {node: 1}
-    seen = {}  # level (number of hops) when seen in BFS
-    level = 0  # the current level
-    nextlevel = set(firstlevel)  # set of nodes to check at next level
-    n = len(G.adj)
-    while nextlevel and level <= 2:
-        thislevel = nextlevel  # advance to next level
-        nextlevel = set()  # and start a new set (fringe)
-        found = []
-        for v in thislevel:
-            if v not in seen:
-                seen[v] = level  # set the level of vertex v
-                found.append(v)
-                # yield (v, level)
-                neighbors.append(v)
-        if len(seen) == n:
-            return
-        for v in found:
-            nextlevel.update(G.adj[v])
-        level += 1
-    del seen
+    first = set(G.all_neighbors(node))
+    neighbors = first | {node}
+    for v in first:
+        if len(neighbors) == len(G):
+            break
+        neighbors.update(G.all_neighbors(v))
     return neighbors
 
 
@@ -218,41 +219,16 @@ def _commonUpdate(G, node_u, node_v, threshold, score_dict):
         _computeTieStrength(G, node_u, node_w)
     for node_w in G.predecessors(node=node_u):
         _computeTieStrength(G, node_w, node_u)
-    G_un = eg.Graph()
-    for node in G.nodes:
-        G_un.add_node(node)
-    for edge in G.edges:
-        if not G_un.has_edge(edge[0], edge[1]):
-            G_un.add_edge(edge[0], edge[1])
-    u_2hop = _get2hop(G_un, node_u)
-    G_u = G.nodes_subgraph(from_nodes=u_2hop)
-    v_2hop = _get2hop(G_un, node_v)
-    G_v = G.nodes_subgraph(from_nodes=v_2hop)
-    score_u = _updateScore(node_u, G_u, threshold)
-    score_v = _updateScore(node_v, G_v, threshold)
-    score_dict[node_u] = score_u
-    score_dict[node_v] = score_v
-    all_neigh_u = list(set(G.all_neighbors(node=node_u)))
-    # print("all_neigh:",all_neigh_u)
-    all_neigh_v = list(set(G.all_neighbors(node=node_v)))
-    for node_w in all_neigh_u:
-        if node_w in all_neigh_v:
-            w_2hop = _get2hop(G_un, node_w)
-            G_w = G.nodes_subgraph(from_nodes=w_2hop)
-            score_w = _updateScore(node_w, G_w, threshold)
-        else:
-            score_w = 0
-            w_2hop = _get2hop(G_un, node_w)
-            G_w = G.nodes_subgraph(from_nodes=w_2hop)
-            for c in _strongly_connected_components(G_w, threshold):
-                if node_u in c:
-                    length = len(c)
-                    closeness_c_w = _computeCloseness(G, c, node_w, threshold, length)
-                    if closeness_c_w < 0:
-                        score_w -= closeness_c_w
-        score_dict[node_w] = score_w
+    # A change in component size also affects contacts two hops away.
+    affected = _get2hop(G, node_u)
+    if not G.has_edge(node_u, node_v):
+        # These contacts were within two hops before the deletion.
+        affected.update(G.all_neighbors(node_v))
+    for node in dict.fromkeys([node_u, node_v, *affected]):
+        score_dict[node] = _updateScore(node, G, threshold)
 
 
+@not_implemented_for("multigraph")
 def weakTieLocal(G, edges_plus, edges_delete, threshold, score_dict, k):
     """Find brokers in evolving social networks, utilize the 2-hop neighborhood of an affected node to identify brokers.
 
@@ -295,7 +271,6 @@ def weakTieLocal(G, edges_plus, edges_delete, threshold, score_dict, k):
     """
     for edge in edges_plus:
         G.add_edge(edge[0], edge[1])
-        _computeTieStrength(G, edge[0], edge[1])
         _commonUpdate(G, edge[0], edge[1], threshold, score_dict)
     for edge in edges_delete:
         G.remove_edge(edge[0], edge[1])

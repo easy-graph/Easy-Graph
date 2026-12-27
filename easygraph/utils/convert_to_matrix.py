@@ -1,6 +1,11 @@
 import itertools
+import sys
 
 import easygraph as eg
+
+from easygraph._state_tracking import observed
+from easygraph.convert import _conversion_graph
+from easygraph.convert import _conversion_target
 
 
 __all__ = [
@@ -13,6 +18,40 @@ __all__ = [
     "to_scipy_sparse_matrix",
     "to_scipy_sparse_array",
 ]
+
+
+def _matrix_index(G, nodelist):
+    if nodelist is None:
+        return {node: i for i, node in enumerate(G)}
+    index = {}
+    for i, node in enumerate(nodelist):
+        if node not in G:
+            raise eg.EasyGraphError(f"Node {node} in nodelist is not in G")
+        if node in index:
+            raise eg.EasyGraphError("nodelist contains duplicates.")
+        index[node] = i
+    return index
+
+
+def _matrix_entries(G, index, weight, multigraph_weight=sum):
+    # Adjacency rows already contain both directions and each loop just once.
+    rows = G.adj
+    multi = G.is_multigraph()
+    if multi:
+        from easygraph.classes.graph import _degree_weight
+
+    for u, i in index.items():
+        for v, data in rows[u].items():
+            j = index.get(v)
+            if j is None:
+                continue
+            if multi:
+                value = multigraph_weight(
+                    [_degree_weight(attrs, weight) for attrs in data.values()]
+                )
+            else:
+                value = 1 if weight is None else data.get(weight, 1)
+            yield i, j, value
 
 
 def to_scipy_sparse_array(G, nodelist=None, dtype=None, weight="weight", format="csr"):
@@ -92,51 +131,16 @@ def to_scipy_sparse_array(G, nodelist=None, dtype=None, weight="weight", format=
     if len(G) == 0:
         raise eg.EasyGraphError("Graph has no nodes or edges")
 
-    if nodelist is None:
-        nodelist = list(G)
-        nlen = len(G)
-    else:
-        nlen = len(nodelist)
-        if nlen == 0:
-            raise eg.EasyGraphError("nodelist has no nodes")
-        nodeset = set(G.nbunch_iter(nodelist))
-        if nlen != len(nodeset):
-            for n in nodelist:
-                if n not in G:
-                    raise eg.EasyGraphError(f"Node {n} in nodelist is not in G")
-            raise eg.EasyGraphError("nodelist contains duplicates.")
-        if nlen < len(G):
-            G = G.subgraph(nodelist)
-
-    index = dict(zip(nodelist, range(nlen)))
-
-    # G.edges(data=weight, default=1)
-
-    coefficients = zip(
-        *((index[u], index[v], wt.get("weight", 1)) for u, v, wt in G.edges)
-    )
-    try:
-        row, col, data = coefficients
-    except ValueError:
-        # there is no edge in the subgraph
-        row, col, data = [], [], []
-
-    if G.is_directed():
-        A = sp.sparse.coo_array((data, (row, col)), shape=(nlen, nlen), dtype=dtype)
-    else:
-        # symmetrize matrix
-        d = data + data
-        r = row + col
-        c = col + row
-        # selfloop entries get double counted when symmetrizing
-        # so we subtract the data on the diagonal
-        selfloops = list(eg.selfloop_edges(G, data=weight, default=1))
-        if selfloops:
-            diag_index, diag_data = zip(*((index[u], -wt) for u, v, wt in selfloops))
-            d += diag_data
-            r += diag_index
-            c += diag_index
-        A = sp.sparse.coo_array((d, (r, c)), shape=(nlen, nlen), dtype=dtype)
+    index = _matrix_index(G, nodelist)
+    nlen = len(index)
+    if not nlen:
+        raise eg.EasyGraphError("nodelist has no nodes")
+    row, col, data = [], [], []
+    for i, j, value in _matrix_entries(G, index, weight):
+        row.append(i)
+        col.append(j)
+        data.append(value)
+    A = sp.sparse.coo_array((data, (row, col)), shape=(nlen, nlen), dtype=dtype)
     try:
         return A.asformat(format)
     except ValueError as err:
@@ -257,7 +261,9 @@ def to_numpy_matrix(G, edge_sign=1.0, not_edge_sign=0.0):
     return M
 
 
-def from_numpy_array(A, parallel_edges=False, create_using=None):
+def from_numpy_array(
+    A, parallel_edges=False, create_using=None, edge_attribute="weight"
+):
     """Returns a graph from a 2D NumPy array.
 
     The 2D NumPy array is interpreted as an adjacency matrix for the graph.
@@ -276,6 +282,10 @@ def from_numpy_array(A, parallel_edges=False, create_using=None):
 
     create_using : EasyGraph graph constructor, optional (default=eg.Graph)
        Graph type to create. If graph instance, then cleared before populated.
+
+    edge_attribute : string, optional (default='weight')
+       Attribute for scalar entries. Compound fields keep their names and
+       integer parallel-edge counts produce unit weights.
 
     Notes
     -----
@@ -344,6 +354,14 @@ def from_numpy_array(A, parallel_edges=False, create_using=None):
     1.0
 
     """
+    return _graph_from_array(
+        A, parallel_edges, create_using, edge_attribute=edge_attribute
+    )
+
+
+def _graph_from_array(
+    A, parallel_edges, create_using, labels=None, edge_attribute="weight"
+):
     kind_to_python_type = {
         "f": float,
         "i": int,
@@ -352,70 +370,44 @@ def from_numpy_array(A, parallel_edges=False, create_using=None):
         "c": complex,
         "S": str,
         "U": str,
-        "V": "void",
     }
-    G = eg.empty_graph(0, create_using)
     if A.ndim != 2:
         raise eg.EasyGraphError(f"Input array must be 2D, not {A.ndim}")
     n, m = A.shape
     if n != m:
-        raise eg.EasyGraphError(f"Adjacency matrix not square: eg,ny={A.shape}")
+        raise eg.EasyGraphError(f"Adjacency matrix not square: {A.shape}")
     dt = A.dtype
-    try:
-        python_type = kind_to_python_type[dt.kind]
-    except Exception as err:
-        raise TypeError(f"Unknown numpy data type: {dt}") from err
+    python_type = kind_to_python_type.get(dt.kind)
+    fields = None
+    if dt.kind == "V" and dt.names is not None:
+        # Field offsets and the iteration order of a record can differ.
+        fields = {}
+        for name in sorted(dt.names, key=lambda name: dt.fields[name][1]):
+            cast = kind_to_python_type.get(dt[name].kind)
+            if cast is None:
+                raise TypeError(f"Unsupported numpy field {name!r}: {dt[name]}")
+            fields[name] = cast
+    elif python_type is None:
+        raise TypeError(f"Unknown numpy data type: {dt}")
 
     # Make sure we get even the isolated nodes of the graph.
-    G.add_nodes_from(range(n))
-    # Get a list of all the entries in the array with nonzero entries. These
-    # coordinates become edges in the graph. (convert to int from np.int64)
-    edges = ((int(e[0]), int(e[1])) for e in zip(*A.nonzero()))
-    # handle numpy constructed data type
-    if python_type == "void":
-        # Sort the fields by their offset, then by dtype, then by name.
-        fields = sorted(
-            (offset, dtype, name) for name, (dtype, offset) in A.dtype.fields.items()
-        )
+    G = _conversion_graph(create_using)
+    G.add_nodes_from(range(n) if labels is None else labels)
+    edges = ((int(u), int(v)) for u, v in zip(*A.nonzero()))
+    # Filter on positions before expanding counts or substituting labels.
+    if G.is_multigraph() and not G.is_directed():
+        edges = ((u, v) for u, v in edges if u <= v)
+    if fields is not None:
         triples = (
-            (
-                u,
-                v,
-                {
-                    name: kind_to_python_type[dtype.kind](val)
-                    for (_, dtype, name), val in zip(fields, A[u, v])
-                },
-            )
+            (u, v, {name: cast(A[u, v][name]) for name, cast in fields.items()})
             for u, v in edges
         )
-    # If the entries in the adjacency matrix are integers, the graph is a
-    # multigraph, and parallel_edges is True, then create parallel edges, each
-    # with weight 1, for each entry in the adjacency matrix. Otherwise, create
-    # one edge for each positive entry in the adjacency matrix and set the
-    # weight of that edge to be the entry in the matrix.
     elif python_type is int and G.is_multigraph() and parallel_edges:
-        chain = itertools.chain.from_iterable
-        # The following line is equivalent to:
-        #
-        #     for (u, v) in edges:
-        #         for d in range(A[u, v]):
-        #             G.add_edge(u, v, weight=1)
-        #
-        triples = chain(
-            ((u, v, {"weight": 1}) for d in range(A[u, v])) for (u, v) in edges
-        )
-    else:  # basic data type
-        triples = ((u, v, dict(weight=python_type(A[u, v]))) for u, v in edges)
-    # If we are creating an undirected multigraph, only add the edges from the
-    # upper triangle of the matrix. Otherwise, add all the edges. This relies
-    # on the fact that the vertices created in the
-    # `_generated_weighted_edges()` function are actually the row/column
-    # indices for the matrix `A`.
-    #
-    # Without this check, we run into a problem where each edge is added twice
-    # when `G.add_edges_from()` is invoked below.
-    if G.is_multigraph() and not G.is_directed():
-        triples = ((u, v, d) for u, v, d in triples if u <= v)
+        triples = ((u, v, {"weight": 1}) for u, v in edges for _ in range(A[u, v]))
+    else:
+        triples = ((u, v, {edge_attribute: python_type(A[u, v])}) for u, v in edges)
+    if labels is not None:
+        triples = ((labels[u], labels[v], d) for u, v, d in triples)
     G.add_edges_from(triples)
     return G
 
@@ -522,85 +514,30 @@ def to_numpy_array(
     """
     import numpy as np
 
-    if nodelist is None:
-        nodelist = list(G)
-        nodeset = G
-        nlen = len(G)
-    else:
-        nlen = len(nodelist)
-        nodeset = set(G.nodes)
-        if nlen != len(nodeset):
-            for n in nodelist:
-                if n not in G:
-                    raise eg.EasyGraphError(f"Node {n} in nodelist is not in G")
-            raise eg.EasyGraphError("nodelist contains duplicates.")
-
-    undirected = not G.is_directed()
-    index = dict(zip(nodelist, range(nlen)))
-
-    # Initially, we start with an array of nans.  Then we populate the array
-    # using data from the graph.  Afterwards, any leftover nans will be
-    # converted to the value of `nonedge`.  Note, we use nans initially,
-    # instead of zero, for two reasons:
-    #
-    #   1) It can be important to distinguish a real edge with the value 0
-    #      from a nonedge with the value 0.
-    #
-    #   2) When working with multi(di)graphs, we must combine the values of all
-    #      edges between any two nodes in some manner.  This often takes the
-    #      form of a sum, min, or max.  Using the value 0 for a nonedge would
-    #      have undesirable effects with min and max, but using nanmin and
-    #      nanmax with initially nan values is not problematic at all.
-    #
-    # That said, there are still some drawbacks to this approach. Namely, if
-    # a real edge is nan, then that value is a) not distinguishable from
-    # nonedges and b) is ignored by the default combinator (nansum, nanmin,
-    # nanmax) functions used for multi(di)graphs. If this becomes an issue,
-    # an alternative approach is to use masked arrays.  Initially, every
-    # element is masked and set to some `initial` value. As we populate the
-    # graph, elements are unmasked (automatically) when we combine the initial
-    # value with the values given by real edges.  At the end, we convert all
-    # masked values to `nonedge`. Using masked arrays fully addresses reason 1,
-    # but for reason 2, we would still have the issue with min and max if the
-    # initial values were 0.0.  Note: an initial value of +inf is appropriate
-    # for min, while an initial value of -inf is appropriate for max. When
-    # working with sum, an initial value of zero is appropriate. Ideally then,
-    # we'd want to allow users to specify both a value for nonedges and also
-    # an initial value.  For multi(di)graphs, the choice of the initial value
-    # will, in general, depend on the combinator function---sensible defaults
-    # can be provided.
-
+    index = _matrix_index(G, nodelist)
+    nlen = len(index)
     if G.is_multigraph():
-        # Handle MultiGraphs and MultiDiGraphs
-        A = np.full((nlen, nlen), np.nan, order=order)
-        # use numpy nan-aware operations
-        operator = {sum: np.nansum, min: np.nanmin, max: np.nanmax}
+
+        def sum_weights(weights):
+            # Don't narrow the Python integers from _degree_weight back to int64.
+            if all(isinstance(w, int) for w in weights):
+                return sum(weights)
+            return np.nansum(weights)
+
+        operators = {sum: sum_weights, min: np.nanmin, max: np.nanmax}
         try:
-            op = operator[multigraph_weight]
-        except Exception as err:
+            multigraph_weight = operators[multigraph_weight]
+        except (KeyError, TypeError) as err:
             raise ValueError("multigraph_weight must be sum, min, or max") from err
 
-        for u, v, _, attrs in G.edges:
-            if (u in nodeset) and (v in nodeset):
-                i, j = index[u], index[v]
-                e_weight = attrs.get(weight, 1)
-                A[i, j] = op([e_weight, A[i, j]])
-                if undirected:
-                    A[j, i] = A[i, j]
-    else:
-        # Graph or DiGraph, this is much faster than above
-        A = np.full((nlen, nlen), np.nan, order=order)
-        for u, nbrdict in G.adj.items():
-            for v, d in nbrdict.items():
-                try:
-                    A[index[u], index[v]] = d.get(weight, 1)
-                except KeyError:
-                    # This occurs when there are fewer desired nodes than
-                    # there are nodes in the graph: len(nodelist) < len(G)
-                    pass
-
-    A[np.isnan(A)] = nonedge
-    A = np.asarray(A, dtype=dtype)
+    # Reduce parallel edges before writing, so a nonedge needs no sentinel.
+    A = np.full(
+        (nlen, nlen), nonedge, dtype=float if dtype is None else dtype, order=order
+    )
+    for i, j, value in _matrix_entries(G, index, weight, multigraph_weight):
+        # A NaN weight historically leaves the dense nonedge value in place.
+        if value == value:
+            A[i, j] = value
     return A
 
 
@@ -655,11 +592,34 @@ def from_pandas_adjacency(df, create_using=None):
         msg = f"{missing} not in columns"
         raise eg.EasyGraphError("Columns must match Indices.", msg) from err
 
-    A = df.values
-    G = from_numpy_array(A, create_using=create_using)
+    # Populate the supplied graph directly. Relabeling a second graph
+    # leaves the original with temporary integer labels in Graph(frame).
+    return _graph_from_array(df.values, False, create_using, tuple(df.columns))
 
-    G = eg.relabel_nodes(G, dict(enumerate(df.columns)))
-    return G
+
+def _edge_batches(records):
+    # Let the graph builder publish one edit per block with bounded scratch.
+    while True:
+        block = tuple(itertools.islice(records, 4096))
+        if not block:
+            return
+        yield block
+
+
+def _read_table_rows(g, frame, records, weight=()):
+    def add(rows):
+        if weight:
+            g.add_weighted_edges_from(rows, weight=weight[0])
+        else:
+            g.add_edges_from(rows)
+
+    if type(frame) is not getattr(
+        sys.modules.get("pandas"), "DataFrame", None
+    ) or observed(g):
+        add(records)
+        return
+    for block in _edge_batches(records):
+        add(block)
 
 
 def from_pandas_edgelist(
@@ -771,46 +731,67 @@ def from_pandas_edgelist(
 
 
     """
-    g = eg.empty_graph(0, create_using)
-
+    # Resolve all columns before clearing a supplied graph.
+    sources, targets = df[source], df[target]
     if edge_attr is None:
-        g.add_edges_from(zip(df[source], df[target]))
-        return g
-
-    reserved_columns = [source, target]
-
-    # Additional columns requested
-    attr_col_headings = []
-    attribute_data = []
-    if edge_attr is True:
-        attr_col_headings = [c for c in df.columns if c not in reserved_columns]
+        attr_col_headings = []
+    elif edge_attr is True:
+        attr_col_headings = [c for c in df.columns if c not in (source, target)]
     elif isinstance(edge_attr, (list, tuple)):
         attr_col_headings = edge_attr
     else:
         attr_col_headings = [edge_attr]
-    if len(attr_col_headings) == 0:
+    if edge_attr is not None and not attr_col_headings:
         raise eg.EasyGraphError(
             "Invalid edge_attr argument: No columns found with name:"
             f" {attr_col_headings}"
         )
 
     try:
-        attribute_data = zip(*[df[col] for col in attr_col_headings])
+        columns = [df[col] for col in attr_col_headings]
     except (KeyError, TypeError) as err:
         msg = f"Invalid edge_attr argument: {edge_attr}"
         raise eg.EasyGraphError(msg) from err
 
-    if g.is_multigraph():
-        # => append the edge keys from the df to the bundled data
-        if edge_key is not None:
-            try:
-                multigraph_edge_keys = df[edge_key]
-                attribute_data = zip(attribute_data, multigraph_edge_keys)
-            except (KeyError, TypeError) as err:
-                msg = f"Invalid edge_key argument: {edge_key}"
-                raise eg.EasyGraphError(msg) from err
+    g = _conversion_target(create_using)
+    if edge_key is not None and g.is_multigraph():
+        try:
+            keys = df[edge_key]
+        except (KeyError, TypeError) as err:
+            raise eg.EasyGraphError(f"Invalid edge_key argument: {edge_key}") from err
+    if g is create_using:
+        _conversion_graph(g)
 
-        for s, t, attrs in zip(df[source], df[target], attribute_data):
+    plain = type(g) in (eg.Graph, eg.DiGraph) and g.edge_attr_dict_factory is dict
+    if edge_attr is None:
+        if edge_key is not None and g.is_multigraph():
+            for u, v, key in zip(sources, targets, keys):
+                g.add_edge(u, v, key=key)
+        elif plain:
+            _read_table_rows(g, df, zip(sources, targets))
+        else:
+            g.add_edges_from(zip(sources, targets))
+        return g
+
+    if plain:
+        # Iterate each Series separately to preserve mixed dtypes. A
+        # DataFrame-wide conversion can round large integer node IDs.
+        if len(columns) == 1:
+            _read_table_rows(
+                g, df, zip(sources, targets, columns[0]), (attr_col_headings[0],)
+            )
+        else:
+            fields = itertools.repeat(tuple(attr_col_headings))
+            attrs = map(dict, map(zip, fields, zip(*columns)))
+            _read_table_rows(g, df, zip(sources, targets, attrs))
+        return g
+
+    attribute_data = zip(*columns)
+    if g.is_multigraph():
+        if edge_key is not None:
+            attribute_data = zip(attribute_data, keys)
+
+        for s, t, attrs in zip(sources, targets, attribute_data):
             if edge_key is not None:
                 attrs, multigraph_edge_key = attrs
                 key = g.add_edge(s, t, key=multigraph_edge_key)
@@ -819,7 +800,7 @@ def from_pandas_edgelist(
 
             g[s][t][key].update(zip(attr_col_headings, attrs))
     else:
-        for s, t, attrs in zip(df[source], df[target], attribute_data):
+        for s, t, attrs in zip(sources, targets, attribute_data):
             g.add_edge(s, t)
             g[s][t].update(zip(attr_col_headings, attrs))
 
@@ -906,44 +887,73 @@ def from_scipy_sparse_matrix(
 def from_scipy_sparse_array(
     A, parallel_edges=False, create_using=None, edge_attribute="weight"
 ):
-    G = eg.empty_graph(0, create_using)
-    n, m = A.shape
-    if n != m:
-        raise eg.EasyGraphError(f"Adjacency matrix not square: nx,ny={A.shape}")
+    if len(A.shape) != 2 or A.shape[0] != A.shape[1]:
+        raise eg.EasyGraphError(f"Adjacency matrix not square: {A.shape}")
+    G = _conversion_graph(create_using)
     # Make sure we get even the isolated nodes of the graph.
-    G.add_nodes_from(range(n))
-    # Create an iterable over (u, v, w) triples and for each triple, add an
-    # edge from u to v with weight w.
-    triples = _generate_weighted_edges(A)
-    # If the entries in the adjacency matrix are integers, the graph is a
-    # multigraph, and parallel_edges is True, then create parallel edges, each
-    # with weight 1, for each entry in the adjacency matrix. Otherwise, create
-    # one edge for each positive entry in the adjacency matrix and set the
-    # weight of that edge to be the entry in the matrix.
-    if A.dtype.kind in ("i", "u") and G.is_multigraph() and parallel_edges:
-        chain = itertools.chain.from_iterable
-        # The following line is equivalent to:
-        #
-        #     for (u, v) in edges:
-        #         for d in range(A[u, v]):
-        #             G.add_edge(u, v, weight=1)
-        #
-        triples = chain(((u, v, 1) for d in range(w)) for (u, v, w) in triples)
-    # If we are creating an undirected multigraph, only add the edges from the
-    # upper triangle of the matrix. Otherwise, add all the edges. This relies
-    # on the fact that the vertices created in the
-    # `_generated_weighted_edges()` function are actually the row/column
-    # indices for the matrix `A`.
-    #
-    # Without this check, we run into a problem where each edge is added twice
-    # when `G.add_weighted_edges_from()` is invoked below.
-    if G.is_multigraph() and not G.is_directed():
-        triples = ((u, v, d) for u, v, d in triples if u <= v)
-    G.add_edges_from(((u, v, {"weight": d}) for u, v, d in triples))
+    G.add_nodes_from(range(A.shape[0]))
+    triples = _generate_weighted_edges(A, sum_duplicates=not G.is_multigraph())
+    if G.is_multigraph():
+        if not G.is_directed():
+            triples = ((u, v, w) for u, v, w in triples if u <= v)
+        if parallel_edges and A.dtype.kind in ("i", "u"):
+            triples = ((u, v, 1) for u, v, count in triples for _ in range(count))
+            edge_attribute = "weight"
+    if (
+        A.format == "csr"
+        and _standard_sparse(A)
+        and type(G) in (eg.Graph, eg.DiGraph)
+        and G.edge_attr_dict_factory is dict
+        and G.node_attr_dict_factory is dict
+        and G.adjlist_inner_dict_factory is dict
+        and not observed(G)
+    ):
+        for block in _edge_batches(triples):
+            G.add_weighted_edges_from(block, weight=edge_attribute)
+    else:
+        G.add_edges_from((u, v, {edge_attribute: w}) for u, v, w in triples)
     return G
 
 
-def _generate_weighted_edges(A):
+def _standard_sparse(A):
+    """Only SciPy's own storage can be read ahead of graph insertion."""
+    sparse = sys.modules.get("scipy.sparse")
+    return type(A) in (
+        getattr(sparse, f"{A.format}_matrix", None),
+        getattr(sparse, f"{A.format}_array", None),
+    ) and type(A.data) is getattr(sys.modules.get("numpy"), "ndarray", None)
+
+
+def _sum_coordinates(triples, format, *, stream):
+    """Keep first-seen coordinate order and publish running sums for streams."""
+    from operator import itemgetter
+
+    if stream:
+        from operator import add
+    else:
+        from numpy import add
+
+    if format in ("csr", "csc"):
+        # Compressed storage only needs a copy of one row or column.
+        position = itemgetter(0 if format == "csr" else 1)
+        groups = (group for _, group in itertools.groupby(triples, position))
+    else:
+        groups = (triples,)
+    for group in groups:
+        values = {}
+        for u, v, w in group:
+            point = (u, v)
+            if point in values:
+                w = add(values[point], w)
+            values[point] = w
+            if stream:
+                yield u, v, w
+        if not stream:
+            for (u, v), w in values.items():
+                yield u, v, w
+
+
+def _generate_weighted_edges(A, *, sum_duplicates=False):
     """Returns an iterable over (u, v, w) triples, where u and v are adjacent
     vertices and w is the weight of the edge joining u and v.
 
@@ -951,13 +961,17 @@ def _generate_weighted_edges(A):
 
     """
     if A.format == "csr":
-        return _csr_gen_triples(A)
-    if A.format == "csc":
-        return _csc_gen_triples(A)
-    if A.format == "dok":
+        triples = _csr_gen_triples(A)
+    elif A.format == "csc":
+        triples = _csc_gen_triples(A)
+    elif A.format == "dok":
         return _dok_gen_triples(A)
-    # If A is in any other format (including COO), convert it to COO format.
-    return _coo_gen_triples(A.tocoo())
+    else:
+        A = A.tocoo()
+        triples = _coo_gen_triples(A)
+    if sum_duplicates and not getattr(A, "has_canonical_format", True):
+        return _sum_coordinates(triples, A.format, stream=not _standard_sparse(A))
+    return triples
 
 
 def _csr_gen_triples(A):

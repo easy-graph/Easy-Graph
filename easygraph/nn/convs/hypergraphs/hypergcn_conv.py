@@ -52,10 +52,8 @@ class HyperGCNConv(nn.Module):
         if self.bn is not None:
             X = self.bn(X)
         if cached_g is None:
-            g = Graph.from_hypergraph_hypergcn(hg, X, self.use_mediator)
-            X = g.smoothing_with_GCN(X)
-        else:
-            X = cached_g.smoothing_with_GCN(X)
+            cached_g = Hypergraph.from_hypergraph_hypergcn(hg, X, self.use_mediator)
+        X = cached_g.smoothing_with_GCN(X)
         if not self.is_last:
             X = self.drop(self.act(X))
         return X

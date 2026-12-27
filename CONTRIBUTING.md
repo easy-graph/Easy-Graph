@@ -23,7 +23,8 @@ The following is a set of guidelines for contributing to easygraph on GitHub. Th
 This section guides you through submitting a bug report for easygraph.
 Following these guidelines helps maintainers and the community understand your report, reproduce the behavior, and find related reports.
 
-Before creating bug reports, please check [this list](#before-submitting-a-bug-report) to be sure that you need to create one. When you are creating a bug report, please include as many details as possible. Fill out the [required template](https://github.com/easy-graph/Easy-Graph/blob/master/.github/ISSUE_TEMPLATE/---bug-report.md), the information it asks helps the maintainers resolve the issue faster.
+Before opening a report, [check for duplicates](#before-submitting-a-bug-report).
+Use the [bug report template](.github/ISSUE_TEMPLATE/---bug-report.md) to describe the problem.
 
 > **Note:** If you find a **Closed** issue that seems like it is the same thing that you're experiencing, open a new issue and include a link to the original issue in the body of your new one.
 
@@ -34,7 +35,7 @@ Before creating bug reports, please check [this list](#before-submitting-a-bug-r
 
 #### How do I submit a bug report?
 
-Bugs are tracked on the [official issue tracker](https://github.com/easy-graph/Easy-Graph/issues) where you can create a new one and provide the following information by filling in [the template](https://github.com/easy-graph/Easy-Graph/blob/master/.github/ISSUE_TEMPLATE/---bug-report.md).
+Open a report in the [issue tracker](https://github.com/easy-graph/Easy-Graph/issues/new/choose).
 
 Explain the problem and include additional details to help maintainers reproduce the problem:
 
@@ -54,16 +55,23 @@ Provide more context by answering these questions:
 
 Include details about your configuration and environment:
 
-* **Which version of easygraph are you using?** 
+* **Which version of easygraph are you using?**
 * **Which Python version easygraph has been installed for?**
 * **What's the name and version of the OS you're using**?
 
+For a GPU issue, include the output of `eg.gpu.info()`. Report the backend
+and device IDs from the affected step in `G.run(...).steps` or from
+`eg.gpu.last_execution()` just after a successful call inside `eg.gpu.use()`.
+If the source is missing, share the warning or error instead. The previous
+call's details may still be visible.
 
 ### Suggesting enhancements
 
 This section guides you through submitting an enhancement suggestion for easygraph, including completely new features and minor improvements to existing functionality. Following these guidelines helps maintainers and the community understand your suggestion and find related suggestions.
 
-Before creating enhancement suggestions, please check [this list](#before-submitting-an-enhancement-suggestion) as you might find out that you don't need to create one. When you are creating an enhancement suggestion, please [include as many details as possible](#how-do-i-submit-an-enhancement-suggestion). Fill in [the template](https://github.com/easy-graph/Easy-Graph/blob/master/.github/ISSUE_TEMPLATE/---feature-request.md), including the steps that you imagine you would take if the feature you're requesting existed.
+First [check for duplicates](#before-submitting-an-enhancement-suggestion).
+Use the [feature request template](.github/ISSUE_TEMPLATE/---feature-request.md)
+and [describe how you would use the feature](#how-do-i-submit-an-enhancement-suggestion).
 
 #### Before submitting an enhancement suggestion
 
@@ -76,7 +84,7 @@ Enhancement suggestions are tracked on the [official issue tracker](https://gith
 
 * **Use a clear and descriptive title** for the issue to identify the suggestion.
 * **Provide a step-by-step description of the suggested enhancement** in as many details as possible.
-* **Provide specific examples to demonstrate the steps**..
+* **Provide specific examples to demonstrate the steps**.
 * **Describe the current behavior** and **explain which behavior you expected to see instead** and why.
 
 ### Contributing to documentation
@@ -97,49 +105,38 @@ Issues pertaining to the documentation are usually marked with the [Documentatio
 > **Note:** If you are a first time contributor, and are looking for an issue to take on, you might want to look for [Good First Issue](https://github.com/easy-graph/Easy-Graph/issues?q=is%3Aopen+is%3Aissue+label%3A%22Good+First+Issue%22)
 > labelled issues. We do our best to label such issues, however we might fall behind at times. So, ask us.
 
-<!-- If you would like to take on an issue, feel free to comment on the issue tagging `@python-easygraph/triage`. We are more than happy to discuss solutions on the issue. If you would like help with navigating -->
-the code base, join us on our [Discord Server](https://discord.gg/ppgcw2wUPg).
+For help navigating the codebase, join our [Discord server](https://discord.gg/ppgcw2wUPg).
 
 #### Local development
 
-You will need easygraph to start contributing on the easygraph codebase. Refer to the [documentation](https://easy-graph.github.io/) to start using easygraph.
-
-> **Note:** Local development of easygraph requires Python 3.8 or newer.
-
-You will first need to clone the repository using `git` and place yourself in its directory:
+On Windows, macOS or Linux, start with a standard CPython 3.8–3.15 environment,
+Git, CMake 3.23+ and a C++11 compiler. Clone recursively for the pybind11
+submodule. If you [fork the repository](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/fork-a-repo),
+substitute your fork's URL.
 
 ```bash
-git clone git@github.com:python-easygraph/easygraph.git
-cd easygraph
+git clone --recurse-submodules https://github.com/easy-graph/Easy-Graph.git
+cd Easy-Graph
+python -m pip install ".[test]"
+python -c "import cpp_easygraph as cpp; print(cpp.Graph().number_of_nodes())"
 ```
 
-> **Note:** We recommend that you use a personal [fork](https://docs.github.com/en/free-pro-team@latest/github/getting-started-with-github/fork-a-repo) for this step. If you are new to GitHub collaboration,
-> you can refer to the [Forking Projects Guide](https://guides.github.com/activities/forking/).
-
-Now, you will need to install the required dependency for easygraph and be sure that the current
-tests are passing on your machine:
-
-```bash
-pytest
-```
-
-<!-- easygraph uses [mypy](https://github.com/python/mypy) for typechecking, and the CI
-will fail if it finds any errors.  To run mypy locally:
-
-```bash
-easygraph run mypy
-``` -->
+For an existing checkout, run `git submodule update --init --recursive`
+before installing. See the [examples](examples/README.md) for CPU and
+CuPy checks and the [Linux CUDA build](docs/gpu/README.md#native-sessions)
+for native snapshots.
 
 easygraph uses the [black](https://github.com/psf/black) coding style and you must ensure that your
 code follows it. If not, the CI will fail and your Pull Request will not be merged.
 
-Similarly, the import statements are sorted with [isort](https://github.com/timothycrosley/isort)
+Similarly, the import statements are sorted with [isort](https://github.com/PyCQA/isort)
 and special care must be taken to respect it. If you don't, the CI will fail as well.
 
 To make sure that you don't accidentally commit code that does not follow the coding style, you can
 install a [pre-commit](https://pre-commit.com/) hook that will check that everything is in order:
 
 ```bash
+python -m pip install pre-commit
 pre-commit install
 ```
 
@@ -154,21 +151,18 @@ will not be merged.
 
 #### Run the Tests Locally
 
-- Install [tox](https://tox.readthedocs.io/) and [pyenv](https://github.com/pyenv/pyenv)
-- Use pyenv to install python 3.6 to 3.10, and make sure that `python3.6`, `python3.7`, ..., `python3.10` is in your `$PATH`.
-- Run `tox` to run the tests across python 3.6 to 3.10.
-- To only run tox on python3.9 and 3.10, run `tox -e py39,py310`.
+Run the test file covering your change from the repository root. For
+example, check public function imports and dispatch with
+`python -m pytest -q tests/gpu/test_function_families.py`.
+Use `python -m pytest -m "not gpu" easygraph` for the [CPU package tests](.github/workflows/test.yaml).
 
 #### Pull requests
 
-* Fill in [the required template](https://github.com/easy-graph/Easy-Graph/blob/master/.github/PULL_REQUEST_TEMPLATE.md)
+* Fill in [the required template](.github/PULL_REQUEST_TEMPLATE.md).
 * Be sure that your pull request contains tests that cover the changed or added code.
 * If your changes warrant a documentation change, the pull request must also update the documentation.
 
-> **Note:** Make sure your branch is [rebased](https://docs.github.com/en/free-pro-team@latest/github/using-git/about-git-rebase) against the latest main branch. A maintainer might ask you to ensure the branch is
-> up-to-date prior to merging your Pull Request if changes have conflicts.
-
-All pull requests, unless otherwise instructed, need to be first accepted into the main branch (`master`).
+Keep your branch up to date with the target branch. See [Git workflow](#git-workflow).
 
 ### Issue triage
 
@@ -217,17 +211,17 @@ ln -sf $(easygraph run which easygraph) ~/.local/bin/easygraph@local
 
 ### Git Workflow
 
-All development work is performed against easygraph's main branch (`master`). All changes are expected to be submitted and accepted to this
-branch.
+Target the development branch (`pybind11` in the [PR workflow](.github/workflows/pr_code_check.yaml))
+unless a maintainer specifies another branch.
 
 #### Release branch
 
 When a release is ready, the following are required before a release is tagged.
 
 1. A release branch with the prefix `release-`, eg: `release-1.1.0rc1`.
-1. A pull request from the release branch to the main branch (`master`) if it's a minor or major release. Otherwise, to the bug fix branch (eg: `1.0`).
-   1. The pull request description MUST include the change log corresponding to the release (eg: [#2971](https://github.com/easy-graph/Easy-Graph/pull/2971)).
-   1. The pull request must contain a commit that updates [CHANGELOG.md](CHANGELOG.md) and bumps the project version (eg: [#2971](https://github.com/easy-graph/Easy-Graph/pull/2971/commits/824e7b79defca435cf1d765bb633030b71b9a780)).
+1. A pull request to the development branch for a minor or major release, or to the corresponding bug fix branch for a patch.
+   1. Include the release notes in the pull request description.
+   1. Update the project version and follow the [Python release checklist](scripts/PYTHON_RELEASE.md) for interpreter changes.
    1. The pull request must have the `Release` label specified.
 
 <!-- Once the branch pull-request is ready and approved, a member of `@python-easygraph/core` will, -->

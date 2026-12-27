@@ -1,5 +1,8 @@
-import easygraph as eg
+from importlib.util import find_spec
+
 import pytest
+
+import easygraph as eg
 
 
 @pytest.fixture()
@@ -17,8 +20,7 @@ def g2():
     return g
 
 
+@pytest.mark.skipif(find_spec("torch") is None, reason="Hypergraph requires PyTorch")
 def test_degree_centrality(g1, g2):
-    print(eg.hyepergraph_degree_centrality(g1))
-    print(eg.hyepergraph_degree_centrality(g2))
     assert eg.hyepergraph_degree_centrality(g1) == {0: 2, 1: 3, 2: 3, 3: 1, 4: 2, 5: 1}
     assert eg.hyepergraph_degree_centrality(g2) == {0: 2, 1: 3, 2: 3, 3: 4, 4: 1}

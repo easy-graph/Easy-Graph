@@ -1,6 +1,6 @@
-import easygraph as eg
 import numpy as np
-import scipy.sparse as sparse
+
+import easygraph as eg
 
 
 __all__ = [
@@ -12,7 +12,10 @@ def localAssort(
     edgelist, node_attr, pr=np.arange(0.0, 1.0, 0.1), undir=True, missingValue=-1
 ):
     """Calculate the multiscale assortativity.
-    You must ensure that the node index and node attribute index start from 0
+    Node indices must start at 0. Categories can be arbitrary hashable labels.
+    A score is NaN when no comparable edges are reachable or its global
+    normalization is zero. Confidence is zero for a node without evidence.
+
     Parameters
     ----------
     edgelist : array_like
@@ -21,10 +24,8 @@ def localAssort(
     node_attr : array_like
         n length array of node attribute values
     pr : array, optional
-        array of one minus restart probabilities for the random walk in
-        calculating the personalised pagerank. The largest of these values
-        determines the accuracy of the TotalRank vector max(pr) -> 1 is more
-        accurate (default: [0, .1, .2, .3, .4, .5, .6, .7, .8, .9])
+        Walk probabilities in [0, 1], default 0 through 0.9 in steps of 0.1.
+        The integrated estimate uses up to 1000 steps independently of pr.
     undir : bool, optional
         indicate if network is undirected (default: True)
     missingValue : int, optional
@@ -38,96 +39,76 @@ def localAssort(
     assortT : array_like
         n length array of multiscale assortativities
     Z : array_like
-        N length array of per-node confidence scores
+        Length-n array of unnormalized observed mass (Appendix F of [1]_).
+
     References
     ----------
     For full details see [1]_
     .. [1] Peel, L., Delvenne, J. C., & Lambiotte, R. (2018). "Multiscale
         mixing patterns in networks.' PNAS, 115(16), 4057-4062.
     """
-    # number of nodes
-    n = len(node_attr)
+    import scipy.sparse as sparse
 
-    # number of nodes with complete attribute
-    ncomp = (node_attr != missingValue).sum()
-    # number of edges
-    m = len(edgelist)
-    # construct adjacency matrix and calculate degree sequence
-    A, degree = createA(edgelist, n, undir)
+    attrs = np.asarray(node_attr, dtype=object)
+    pr = np.asarray(pr, dtype=float)
+    if attrs.ndim != 1:
+        raise ValueError("Provide one attribute per node, in node index order.")
+    if pr.ndim != 1 or not pr.size or not np.all((0 <= pr) & (pr <= 1)):
+        raise ValueError("Provide at least one walk probability between 0 and 1.")
 
-    # construct diagonal inverse degree matrix
-    D = sparse.diags(1.0 / degree, 0, format="csc")
+    n = len(attrs)
+    scales = np.full((n, len(pr)), np.nan) if len(pr) > 1 else None
+    total = np.full(n, np.nan)
+    confidence = np.zeros(n)
+    adjacency, degree = createA(edgelist, n, undir)
+    if not adjacency.nnz:
+        return scales, total, confidence
 
-    # construct transition matrix (row normalised adjacency matrix)
-    W = D @ A
+    # Attribute values are labels, not column numbers.
+    labels = {}
+    categories = np.array(
+        [-1 if x == missingValue else labels.setdefault(x, len(labels)) for x in attrs],
+        dtype=np.intp,
+    )
+    arcs = adjacency.tocoo()
+    known = (categories[arcs.row] >= 0) & (categories[arcs.col] >= 0)
+    if not known.any():
+        return scales, total, confidence
 
-    # number of distinct node categories
-    c = len(np.unique(node_attr))
-    if ncomp < n:
-        c -= 1
+    src = arcs.row[known]
+    head, tail = categories[src], categories[arcs.col[known]]
+    weights = arcs.data[known].astype(float, copy=False)
+    outgoing = np.bincount(head, weights, minlength=len(labels))
+    incoming = np.bincount(tail, weights, minlength=len(labels))
+    expected = (outgoing @ incoming) / weights.sum() ** 2
 
-    # calculate node weights for how "complete" the
-    # metadata is around the node
-    Z = np.zeros(n)
+    # Only the trace and the total of each local mixing matrix are needed.
+    # Accumulate both contributions by source once, even for many classes.
+    inverse = np.divide(1.0, degree, out=np.zeros(n), where=degree != 0)
+    transition = sparse.diags(inverse) @ adjacency
+    mass = np.bincount(src, weights, minlength=n) * inverse
+    same = np.bincount(src, weights * (head == tail), minlength=n) * inverse
 
-    Z[node_attr == missingValue] = 1.0
+    # Walk two columns (same category and observed mass) backwards
+    # through the transition matrix. This computes every starting node's
+    # weighted sums without constructing a rank vector per starting node.
+    features = np.column_stack((same, mass))
+    ranks, integrated, _ = _mix(
+        transition, features, pr if scales is not None else pr[:0]
+    )
+    confidence = integrated[:, 1].clip(0, 1)
+    if expected >= 1:
+        return scales, total, confidence
 
-    Z = (W @ Z) / degree
+    def normalize(agreement, support, output):
+        np.divide(agreement, support, out=output, where=support > 0)
+        output -= expected
+        output /= 1 - expected
 
-    # indicator array if node has attribute data (or missing)
-    hasAttribute = node_attr != missingValue
-
-    # calculate global expected values
-    values = np.ones(ncomp)
-
-    yi = (hasAttribute).nonzero()[0]
-
-    yj = node_attr[hasAttribute]
-    Y = sparse.coo_matrix((values, (yi, yj)), shape=(n, c)).tocsc()
-    eij_glob = np.array(Y.T @ (A @ Y).todense())
-
-    eij_glob /= np.sum(eij_glob)
-
-    ab_glob = np.sum(eij_glob.sum(1) * eij_glob.sum(0))
-    # initialise outputs
-    assortM = np.empty((n, len(pr)))
-    assortT = np.empty(n)
-    WY = (W @ Y).tocsc()
-
-    for i in range(n):
-        pis, ti, it = calculateRWRrange(W, i, pr, n)
-        if len(pr) > 1:
-            for ii, pri in enumerate(pr):
-                pi = pis[:, ii]
-
-                YPI = sparse.coo_matrix(
-                    (
-                        pi[hasAttribute],
-                        (node_attr[hasAttribute], np.arange(n)[hasAttribute]),
-                    ),
-                    shape=(c, n),
-                ).tocsr()
-                trace_e = (YPI.dot(WY).toarray()).trace()
-                assortM[i, ii] = trace_e
-        YPI = sparse.coo_matrix(
-            (ti[hasAttribute], (node_attr[hasAttribute], np.arange(n)[hasAttribute])),
-            shape=(c, n),
-        ).tocsr()
-        e_gh = (YPI @ WY).toarray()
-        e_gh_sum = e_gh.sum()
-        Z[i] = e_gh_sum
-        e_gh /= e_gh_sum
-        trace_e = e_gh.trace()
-        assortT[i] = trace_e
-
-    assortT -= ab_glob
-    np.divide(assortT, 1.0 - ab_glob, out=assortT, where=ab_glob != 0)
-
-    if len(pr) > 1:
-        assortM -= ab_glob
-        np.divide(assortM, 1.0 - ab_glob, out=assortM, where=ab_glob != 0)
-        return assortM, assortT, Z
-    return None, assortT, Z
+    normalize(integrated[:, 0], confidence, total)
+    if scales is not None:
+        normalize(ranks[:, 0], ranks[:, 1], scales)
+    return scales, total, confidence
 
 
 def createA(E, n, undir=True):
@@ -138,14 +119,59 @@ def createA(E, n, undir=True):
         G = eg.DiGraph()
     G.add_nodes_from(range(n))
 
-    for e in E:
-        G.add_edge(e[0], e[1])
+    for edge in E:
+        if not hasattr(edge, "__len__") or len(edge) < 2:
+            raise ValueError("Each edge needs a source and a target index.")
+        G.add_edge(edge[0], edge[1])
 
+    if len(G) != n:
+        raise ValueError("Each endpoint must index a row of node_attr, starting at 0.")
+    if not n:
+        from scipy.sparse import csr_matrix
+
+        return csr_matrix((0, 0)), np.empty(0)
     A = eg.to_scipy_sparse_matrix(G)
 
     degree = np.array(A.sum(1)).flatten()
 
     return A, degree
+
+
+@np.errstate(under="ignore")  # Damped walks can have vanishingly small tails.
+def _mix(transition, values, alphas, limit=1000):
+    """Apply the walk series to every input column with one sparse product per step."""
+    # Make the walk lazy to converge on cycles. Replacing P by (I+P)/2
+    # preserves (1-a)(I-aP)^-1 when the new probability is b=2a/(1+a).
+    beta = 2 * alphas / (1 + alphas)
+    # TotalRank still integrates over a, not b. Expanding da/db = 2/(2-b)^2
+    # gives the moments integral b**k da. The omitted tail is below 2**-58.
+    k = np.arange(limit + 1, dtype=float)
+    moments = sum((j + 1) / (2.0 ** (j + 1) * (k + j + 1)) for j in range(64))
+    integrated = np.zeros_like(values)
+    ranks = np.zeros(values.shape + (len(beta),))
+    powers = np.ones_like(beta)
+    for step in range(1, limit + 1):
+        integrated += (moments[step - 1] - moments[step]) * values
+        if powers.size:
+            ranks += values[..., None] * (powers * (1 - beta))
+            powers *= beta
+        previous = values
+        values = (previous + transition @ previous) * 0.5
+        if np.max(np.abs(values - previous)) <= 1e-13:
+            break
+    else:
+        if powers.size and powers.max() > 1e-6:
+            import warnings
+
+            warnings.warn(
+                "Walk probabilities near 1 may need more iterations. "
+                "Use a smaller maximum probability for a tighter estimate.",
+                stacklevel=3,
+            )
+    # Put the remaining mass on the final iterate, keeping weights nonnegative.
+    integrated += moments[step] * values
+    ranks += values[..., None] * powers
+    return ranks, integrated, step
 
 
 def calculateRWRrange(W, i, alphas, n, maxIter=1000):
@@ -184,43 +210,10 @@ def calculateRWRrange(W, i, alphas, n, maxIter=1000):
         of PageRank as a function of the damping factor." In Dagstuhl Seminar
         Proceedings. Schloss Dagstuhl-Leibniz-Zentrum für Informatik.
     """
-    alpha0 = alphas.max()
-    WT = alpha0 * W.T
-    diff = 1
-    it = 1
-
-    # initialise PageRank vectors
-    pPageRank = np.zeros(n)
-
-    pPageRank_all = np.zeros((n, len(alphas)))
-    pPageRank[i] = 1
-
-    pPageRank_all[i, :] = 1
-
-    pPageRank_old = pPageRank.copy()
-    pTotalRank = pPageRank.copy()
-
-    oneminusalpha0 = 1 - alpha0
-
-    while diff > 1e-9:
-        # calculate personalised PageRank via power iteration
-        pPageRank = WT @ pPageRank
-        pPageRank[i] += oneminusalpha0
-        # calculate difference in pPageRank from previous iteration
-        delta_pPageRank = pPageRank - pPageRank_old
-        # Eq. [S23] Ref. [1]
-        pTotalRank += (delta_pPageRank) / ((it + 1) * (alpha0**it))
-        # only calculate personalised pageranks if more than one alpha
-        if len(alphas) > 1:
-            pPageRank_all += np.outer((delta_pPageRank), (alphas / alpha0) ** it)
-
-        # calculate convergence criteria
-        diff = np.sum((delta_pPageRank) ** 2) / n
-        it += 1
-
-        if it > maxIter:
-            print(i, "max iterations exceeded")
-            diff = 0
-        pPageRank_old = pPageRank.copy()
-
-    return pPageRank_all, pTotalRank, it
+    if not 0 <= i < n or maxIter < 1:
+        raise ValueError(
+            "Provide a valid starting index and a positive iteration limit."
+        )
+    start = np.zeros(n)
+    start[i] = 1.0
+    return _mix(W.T, start, np.asarray(alphas, dtype=float), maxIter)

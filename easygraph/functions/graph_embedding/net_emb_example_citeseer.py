@@ -3,27 +3,25 @@ from __future__ import print_function
 import argparse
 import csv
 import time
-import warnings
 
 from datetime import datetime
 
-import easygraph as eg
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
 import torch
 
-from easygraph.datasets.citation_graph import CiteseerGraphDataset
-from easygraph.functions.community import greedy_modularity_communities
-from easygraph.functions.community import modularity
-from easygraph.functions.graph_embedding import *
 from mpl_toolkits.mplot3d import Axes3D
 from sklearn.decomposition import PCA
 from sklearn.manifold import TSNE
 
+import easygraph as eg
 
-warnings.filterwarnings("ignore")
+from easygraph.datasets.citation_graph import CiteseerGraphDataset
+from easygraph.functions.community import greedy_modularity_communities
+from easygraph.functions.community import modularity
+from easygraph.functions.graph_embedding import *
 
 
 if __name__ == "__main__":

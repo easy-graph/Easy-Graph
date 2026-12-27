@@ -122,7 +122,7 @@ class MLP(nn.Module):
         for lin in self.lins:
             lin.reset_parameters()
         for normalization in self.normalizations:
-            if not (normalization.__class__.__name__ is "Identity"):
+            if not isinstance(normalization, nn.Identity):
                 normalization.reset_parameters()
 
     def forward(self, x):

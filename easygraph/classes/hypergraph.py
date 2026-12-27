@@ -3,7 +3,6 @@ import random
 
 from copy import deepcopy
 from pathlib import Path
-from typing import TYPE_CHECKING
 from typing import Any
 from typing import Dict
 from typing import List
@@ -11,22 +10,55 @@ from typing import Optional
 from typing import Tuple
 from typing import Union
 
-import easygraph as eg
 import numpy as np
 import torch
 
+import easygraph as eg
+
+from easygraph.classes import _hypergraph_ops as _ops
+from easygraph.classes import _hypergraph_views as _views
 from easygraph.classes.base import BaseHypergraph
+from easygraph.classes.graph import Graph
 from easygraph.functions.drawing import draw_hypergraph
 from easygraph.utils.exception import EasyGraphError
-from easygraph.utils.sparse import sparse_dropout
-from scipy.sparse import csr_array
-from scipy.sparse import csr_matrix
 
-
-if TYPE_CHECKING:
-    from easygraph import Graph
 
 __all__ = ["Hypergraph"]
+
+
+def _numpy_features(features):
+    """Convert detached features to NumPy without narrowing float64."""
+    features = features.cpu()
+    if features.dtype == torch.bfloat16:
+        features = features.float()
+    return features.numpy()
+
+
+class _HyperGCNGraph(Graph):
+    """Keep the propagation identity separate from the projected edges."""
+
+    @property
+    def e_both_side(self):
+        if self.cache.get("e_both_side") is None:
+            edges, weights = [], []
+            for u, v, data in self.edges:
+                weight = data.get("weight", 1.0)
+                edges.append((u, v))
+                weights.append(weight)
+                if u != v:
+                    edges.append((v, u))
+                    weights.append(weight)
+            edges.extend((v, v) for v in self)
+            weights.extend([1.0] * len(self))
+            self.cache["e_both_side"] = edges, weights
+        return self.cache["e_both_side"]
+
+    @property
+    def A(self):
+        # Graph.A uses the prepared edge list only when it is in the cache.
+        # Rebuild it after a graph copy or an edge attribute change.
+        _ = self.e_both_side
+        return super().A
 
 
 class Hypergraph(BaseHypergraph):
@@ -63,21 +95,12 @@ class Hypergraph(BaseHypergraph):
     ):
         super().__init__(
             num_v,
-            e_list=e_list,
             v_property=v_property,
-            e_property=e_property,
             device=device,
         )
 
         self._ndata = self.gnn_data_dict_factory()
-        self.deg_v_dict = self.degree_data_dict()
-        self.n_e_dict = {}
-        self.edge_index = -1
-        self.device = device
-        for i in range(num_v):
-            self.deg_v_dict[i] = 0
-            self.n_e_dict[i] = []
-
+        self.device = _ops.resolve_device(device)
         if e_list is not None:
             self.add_hyperedges(
                 e_list=e_list,
@@ -85,23 +108,30 @@ class Hypergraph(BaseHypergraph):
                 e_property=e_property,
                 merge_op=merge_op,
             )
-        edges_col = []
-        indptr_list = []
-        ptr = 0
-        for v in self.n_e_dict.values():
-            edges_col.extend(v)
-            indptr_list.append(ptr)
-            ptr += len(v)
-        indptr_list.append(ptr)
-        e_idx, v_idx = [], []
-        for n, e in self.n_e_dict.items():
-            v_idx.extend([n] * len(e))
-            e_idx.extend(e)
-        self.cache["e_idx"] = e_idx
-        self.cache["v_idx"] = v_idx
 
-        self.cache["edges_col"] = np.array(edges_col)
-        self.cache["indptr_list"] = np.array(indptr_list)
+    @property
+    def n_e_dict(self):
+        """Vertex memberships, in the same order as the columns of H."""
+        if "memberships" not in self.cache:
+            h = self.incidence_matrix
+            self.cache["memberships"] = {
+                i: h.indices[h.indptr[i] : h.indptr[i + 1]].tolist()
+                for i in range(self.num_v)
+            }
+        return self.cache["memberships"]
+
+    @property
+    def deg_v_dict(self):
+        """Count distinct incident hyperedges including separate groups."""
+        if "degrees" not in self.cache:
+            degrees = self.degree_data_dict()
+            degrees.update(enumerate(np.diff(self.incidence_matrix.indptr).tolist()))
+            self.cache["degrees"] = degrees
+        return self.cache["degrees"]
+
+    @property
+    def edge_index(self):
+        return self.num_e - 1
 
     def __repr__(self) -> str:
         r"""Print the hypergraph information."""
@@ -117,6 +147,7 @@ class Hypergraph(BaseHypergraph):
         return {
             "num_v": self.num_v,
             "v_property": self.v_property,
+            "v_weight": deepcopy(self._v_weight),
             "e_property": self.e_property,
             "raw_groups": self._raw_groups,
             "deg_v_dict": self.deg_v_dict,
@@ -258,16 +289,20 @@ class Hypergraph(BaseHypergraph):
         r"""Clear all hyperedges and caches from the hypergraph."""
 
         super().clear()
-        self.deg_v_dict = {}
         self._ndata = {}
 
     def clone(self) -> "Hypergraph":
         r"""Return a copy of the hypergraph."""
+        # Clone the canonical structure only. A cached graph, tensor or
+        # sparse matrix can be both large and bound to a particular device.
         hg = Hypergraph(self.num_v, device=self.device)
         hg._raw_groups = deepcopy(self._raw_groups)
-        hg.cache = deepcopy(self.cache)
-        hg.group_cache = deepcopy(self.group_cache)
-        hg.deg_v_dict = deepcopy(self.deg_v_dict)
+        hg._v_property = deepcopy(self._v_property)
+        hg._v_weight = deepcopy(self._v_weight)
+        hg._ndata = {
+            k: v.clone() if torch.is_tensor(v) else deepcopy(v)
+            for k, v in self._ndata.items()
+        }
         return hg
 
     def to(self, device: torch.device):
@@ -276,7 +311,19 @@ class Hypergraph(BaseHypergraph):
         Parameters:
             ``device`` (``torch.device``): The target device.
         """
-        return super().to(device)
+        target = _ops.resolve_device(device)
+        # Convert all live tensors before publishing a new device. Include
+        # intermediate degree vectors that are not public DL properties.
+        updates = [
+            (cache, key, value.to(target))
+            for cache in (self.cache, *self.group_cache.values(), self._ndata)
+            for key, value in cache.items()
+            if torch.is_tensor(value)
+        ]
+        for cache, key, value in updates:
+            cache[key] = value
+        self.device = target
+        return self
 
     # =====================================================================================
     # some construction functions
@@ -289,9 +336,8 @@ class Hypergraph(BaseHypergraph):
         """
         _hg = Hypergraph(state_dict["num_v"])
         _hg._raw_groups = deepcopy(state_dict["raw_groups"])
-        _hg._e_property = deepcopy(state_dict["e_property"])
         _hg._v_property = deepcopy(state_dict["v_property"])
-        _hg.deg_v_dict = deepcopy(state_dict["deg_v_dict"])
+        _hg._v_weight = deepcopy(state_dict.get("v_weight"))
         return _hg
 
     @staticmethod
@@ -304,15 +350,22 @@ class Hypergraph(BaseHypergraph):
             ``features`` (``torch.Tensor``): The feature matrix.
             ``k`` (``int``): The number of nearest neighbors.
         """
-        features = features.cpu().numpy()
         assert features.ndim == 2, "The feature matrix should be 2-D."
         assert k <= features.shape[0], (
             "The number of nearest neighbors should be less than or equal to the number"
             " of vertices."
         )
+        if k == 1:
+            return [[i] for i in range(features.shape[0])]
+        features = _numpy_features(features.detach())
         tree = scipy.spatial.cKDTree(features)
         _, nbr_array = tree.query(features, k=k)
-        return nbr_array.tolist()
+        edges = nbr_array.tolist()
+        for center, edge in enumerate(edges):
+            # Tied distances can exclude the center for identical features.
+            if center not in edge:
+                edge[-1] = center
+        return edges
 
     @staticmethod
     def from_feature_kNN(
@@ -321,7 +374,7 @@ class Hypergraph(BaseHypergraph):
         r"""Construct the hypergraph from the feature matrix. Each hyperedge in the hypergraph is constructed by the central vertex and its :math:`k-1` neighbor vertices.
 
         .. note::
-            The constructed hypergraph is a k-uniform hypergraph. If the feature matrix has the size :math:`N \times C`, the number of vertices and hyperedges of the constructed hypergraph are both :math:`N`.
+            Each vertex contributes one k-element hyperedge. Identical hyperedges are merged.
 
         Parameters:
             ``features`` (``torch.Tensor``): The feature matrix.
@@ -337,7 +390,7 @@ class Hypergraph(BaseHypergraph):
         r"""Construct the hypergraph from the graph. Each edge in the graph is treated as a hyperedge in the constructed hypergraph.
 
         .. note::
-            The constructed hypergraph is a 2-uniform hypergraph, and has the same number of vertices and edges/hyperedges as the graph.
+            Parallel edges become one hyperedge with their mean weight.
 
         Parameters:
             ``graph`` (``eg.Graph``): The graph to construct the hypergraph.
@@ -429,70 +482,58 @@ class Hypergraph(BaseHypergraph):
         Parameters:
             ``e_list`` (``Union[List[int], List[List[int]]]``): A list of hyperedges describes how the vertices point to the hyperedges.
             ``e_weight`` (``Union[float, List[float]]``, optional): A list of weights for hyperedges. If set to ``None``, the value ``1`` is used for all hyperedges. Defaults to ``None``.
-            ``merge_op`` (``str``): The merge operation for the conflicting hyperedges. The possible values are ``"mean"``, ``"sum"``, and ``"max"``. Defaults to ``"mean"``.
+            ``merge_op`` (``str``): Combine duplicate weights with ``"sum"`` (default), ``"max"`` or ``"mean"``. A batch mean counts an existing weight once.
             ``group_name`` (``str``, optional): The target hyperedge group to add these hyperedges. Defaults to the ``main`` hyperedge group.
         """
-        e_list = self._format_e_list(e_list)
+        e_list = _views.members(e_list, self.num_v)
         if e_weight is None:
             e_weight = [1.0] * len(e_list)
-        elif type(e_weight) in (int, float):
+        elif np.isscalar(e_weight):
             e_weight = [e_weight]
-        elif type(e_weight) is list:
-            pass
-        else:
+        elif not isinstance(e_weight, (list, tuple, np.ndarray)):
             raise TypeError(
-                "The type of e_weight should be float or list, but got"
-                f" {type(e_weight)}"
+                f"Expected a scalar or sequence for e_weight, got {type(e_weight)}"
             )
-        assert len(e_list) == len(
-            e_weight
-        ), "The number of hyperedges and the number of weights are not equal."
+        if len(e_list) != len(e_weight):
+            raise EasyGraphError("The number of weights must match the hyperedges")
 
-        for _idx in range(len(e_list)):
-            flag = True
-            if (
-                group_name not in self._raw_groups
-                or self._hyperedge_code(e_list[_idx], e_list[_idx])
-                not in self._raw_groups[group_name]
-            ):
-                flag = False
-                self.edge_index += 1
-            for n_id in e_list[_idx]:
-                if self.isOutRange(n_id) == False:
-                    raise EasyGraphError(
-                        "The node id:"
-                        + str(n_id)
-                        + " in hyperedge is out of range, please ensure that"
-                        " the node is in [0,n)"
-                    )
-                self.deg_v_dict[n_id] += 1
-                if flag is False:
-                    self.n_e_dict[n_id].append(self.edge_index)
-
-            if e_property != None:
-                if type(e_property) == dict:
-                    e_property = [e_property]
-                e_property[_idx].update({"w_e": float(e_weight[_idx])})
-                self._add_hyperedge(
-                    self._hyperedge_code(e_list[_idx], e_list[_idx]),
-                    e_property[_idx],
-                    merge_op,
-                    group_name,
-                )
-            else:
-                self._add_hyperedge(
-                    self._hyperedge_code(e_list[_idx], e_list[_idx]),
-                    {"w_e": float(e_weight[_idx])},
-                    merge_op,
-                    group_name,
-                )
-
+        if merge_op not in ("mean", "sum", "max"):
+            raise ValueError("merge_op must be mean, sum or max")
+        if isinstance(e_property, dict):
+            e_property = [e_property]
+        if e_property is not None and len(e_property) != len(e_list):
+            raise EasyGraphError(
+                "The number of hyperedge properties must match the edges"
+            )
+        # Validate before insertion. Do not change a caller's input records.
+        values = list(map(float, e_weight))
+        properties = (
+            None if e_property is None else [dict(record) for record in e_property]
+        )
+        # Accumulate in place and keep counts only for duplicates in this batch.
+        counts = {}
+        op = "sum" if merge_op == "mean" else merge_op
+        for i, edge in enumerate(e_list):
+            content = properties[i] if properties is not None else {}
+            content["w_e"] = values[i]
+            code = self._hyperedge_code(edge, edge)
+            merged = self._add_hyperedge(code, content, op, group_name)
+            if merged and merge_op == "mean":
+                counts[code] = counts.get(code, 1) + 1
+        for code, count in counts.items():
+            self._raw_groups[group_name][code]["w_e"] /= count
         self._clear_cache(group_name)
+
+    def _merge_hyperedges(self, e1, e2, op="mean"):
+        # The weight has a requested numeric reducer. All other attributes
+        # are ordinary user data, including keys absent from the later edge.
+        weight = super()._merge_hyperedges(e1, {"w_e": e2["w_e"]}, op)
+        return {**e2, **weight}
 
     def add_hyperedges_from_feature_kNN(
         self, feature: torch.Tensor, k: int, group_name: str = "main"
     ):
-        r"""Add hyperedges from the feature matrix by k-NN. Each hyperedge is constructed by the central vertex and its :math:`k`-Nearest Neighbor vertices.
+        r"""Add hyperedges from the feature matrix by k-NN. Each hyperedge contains the central vertex and its :math:`k-1` nearest neighbors.
 
         Parameters:
             ``features`` (``torch.Tensor``): The feature matrix.
@@ -516,7 +557,11 @@ class Hypergraph(BaseHypergraph):
         assert self.num_v == len(
             graph.nodes
         ), "The number of vertices in the hypergraph and the graph are not equal."
-        e_list, e_weight = graph.e_both_side
+        node_index = graph.node_index
+        e_list, e_weight = [], []
+        for edge in graph.edges:
+            e_list.append((node_index[edge[0]], node_index[edge[1]]))
+            e_weight.append(edge[-1].get("weight", 1.0))
         self.add_hyperedges(e_list, e_weight=e_weight, group_name=group_name)
 
     def add_hyperedges_from_graph_kHop(
@@ -554,37 +599,12 @@ class Hypergraph(BaseHypergraph):
         assert (
             group_name is None or group_name in self.group_names
         ), "The specified group_name is not in existing hyperedge groups."
-        e_list = self._format_e_list(e_list)
-        if group_name is None:
-            for _idx in range(len(e_list)):
-                for n_id in e_list[_idx]:
-                    self.deg_v_dict[n_id] -= 1
-                    if self.isOutRange(n_id) == False:
-                        raise EasyGraphError(
-                            "The node id in hyperedge is out of range, please ensure"
-                            " that the node is in [1,n)"
-                        )
-                e_code = self._hyperedge_code(e_list[_idx], e_list[_idx])
-                for name in self.group_names:
-                    self._raw_groups[name].pop(e_code, None)
-        else:
-            for _idx in range(len(e_list)):
-                for n_id in e_list[_idx]:
-                    self.deg_v_dict[n_id] -= 1
-                    if self.isOutRange(n_id) == False:
-                        raise EasyGraphError(
-                            "The node id in hyperedge is out of range, please ensure"
-                            " that the node is in [1,n)"
-                        )
-                e_code = self._hyperedge_code(e_list[_idx], e_list[_idx])
-                self._raw_groups[group_name].pop(e_code, None)
-
-        self.edge_index = -1
-        self.n_e_dict = {i: [] for i in range(self.num_v)}
-        for e in self.e[0]:
-            self.edge_index += 1
-            for n_id in e:
-                self.n_e_dict[n_id].append(self.edge_index)
+        e_list = _views.members(e_list, self.num_v)
+        names = self.group_names if group_name is None else (group_name,)
+        for edge in e_list:
+            code = self._hyperedge_code(edge, edge)
+            for name in names:
+                self._raw_groups[name].pop(code, None)
         self._clear_cache(group_name)
 
     def remove_group(self, group_name: str):
@@ -593,10 +613,6 @@ class Hypergraph(BaseHypergraph):
         Parameters:
             ``group_name`` (``str``): The name of the hyperedge group to remove.
         """
-        for e_code, e in self._raw_groups[group_name].items():
-            e = e_code[0]
-            for n_id in e:
-                self.deg_v_dict[n_id] -= 1
         self._raw_groups.pop(group_name, None)
         self._clear_cache(group_name)
 
@@ -607,19 +623,21 @@ class Hypergraph(BaseHypergraph):
             ``drop_rate`` (``float``): The drop rate of hyperedges.
             ``ord`` (``str``): The order of dropping edges. Currently, only ``'uniform'`` is supported. Defaults to ``uniform``.
         """
+        if not 0 <= drop_rate <= 1:
+            raise ValueError("drop_rate must be in [0, 1]")
         if ord == "uniform":
             _raw_groups = {}
             for name in self.group_names:
                 _raw_groups[name] = {
                     k: v
                     for k, v in self._raw_groups[name].items()
-                    if random.random() > drop_rate
+                    if random.random() >= drop_rate
                 }
             state_dict = {
                 "num_v": self.num_v,
                 "raw_groups": _raw_groups,
-                "e_property": self._e_property,
                 "v_property": self._v_property,
+                "v_weight": self._v_weight,
             }
             _hg = Hypergraph.from_state_dict(state_dict)
             _hg = _hg.to(self.device)
@@ -637,6 +655,8 @@ class Hypergraph(BaseHypergraph):
             ``drop_rate`` (``float``): The drop rate of hyperedges.
             ``ord`` (``str``): The order of dropping edges. Currently, only ``'uniform'`` is supported. Defaults to ``uniform``.
         """
+        if not 0 <= drop_rate <= 1:
+            raise ValueError("drop_rate must be in [0, 1]")
         if ord == "uniform":
             _raw_groups = {}
             for name in self.group_names:
@@ -644,15 +664,15 @@ class Hypergraph(BaseHypergraph):
                     _raw_groups[name] = {
                         k: v
                         for k, v in self._raw_groups[name].items()
-                        if random.random() > drop_rate
+                        if random.random() >= drop_rate
                     }
                 else:
                     _raw_groups[name] = self._raw_groups[name]
             state_dict = {
                 "num_v": self.num_v,
-                "raw_groups": self._raw_groups,
-                "e_property": self._e_property,
+                "raw_groups": _raw_groups,
                 "v_property": self._v_property,
+                "v_weight": self._v_weight,
             }
             _hg = Hypergraph.from_state_dict(state_dict)
             _hg = _hg.to(self.device)
@@ -692,7 +712,8 @@ class Hypergraph(BaseHypergraph):
         if self.group_cache[group_name].get("e", None) is None:
             e_list = [e_code[0] for e_code in self._raw_groups[group_name].keys()]
             e_weight = [
-                e_content["w_e"] for e_content in self._raw_groups[group_name].values()
+                e_content.get("w_e", 1.0)
+                for e_content in self._raw_groups[group_name].values()
             ]
 
             e_property = []
@@ -726,7 +747,7 @@ class Hypergraph(BaseHypergraph):
     @property
     def deg_v(self) -> List[int]:
         r"""Return the degree list of each vertex."""
-        return self.D_v.to_sparse_coo()._values().cpu().view(-1).numpy().tolist()
+        return _views.degrees(self, None, vertex=True).tolist()
 
     def deg_v_of_group(self, group_name: str) -> List[int]:
         r"""Return the degree list of each vertex of the specified hyperedge group.
@@ -734,15 +755,12 @@ class Hypergraph(BaseHypergraph):
         Parameters:
             ``group_name`` (``str``): The name of the specified hyperedge group.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        return self.D_v_of_group(group_name)._values().cpu().view(-1).numpy().tolist()
+        return _views.degrees(self, group_name, vertex=True).tolist()
 
     @property
     def deg_e(self) -> List[int]:
         r"""Return the degree list of each hyperedge."""
-        return self.D_e.to_sparse_coo()._values().cpu().view(-1).numpy().tolist()
+        return _views.degrees(self, None, vertex=False).tolist()
 
     def deg_e_of_group(self, group_name: str) -> List[int]:
         r"""Return the degree list of each hyperedge of the specified hyperedge group.
@@ -750,10 +768,7 @@ class Hypergraph(BaseHypergraph):
         Parameters:
             ``group_name`` (``str``): The name of the specified hyperedge group.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        return self.D_e_of_group(group_name)._values().cpu().view(-1).numpy().tolist()
+        return _views.degrees(self, group_name, vertex=False).tolist()
 
     def nbr_e(self, v_idx: int) -> List[int]:
         r"""Return the neighbor hyperedge list of the specified vertex.
@@ -761,7 +776,7 @@ class Hypergraph(BaseHypergraph):
         Parameters:
             ``v_idx`` (``int``): The index of the vertex.
         """
-        return self.N_e(v_idx).cpu().numpy().tolist()
+        return _views.neighbors(self, v_idx, None, vertex=True)
 
     def nbr_e_of_group(self, v_idx: int, group_name: str) -> List[int]:
         r"""Return the neighbor hyperedge list of the specified vertex of the specified hyperedge group.
@@ -770,10 +785,7 @@ class Hypergraph(BaseHypergraph):
             ``v_idx`` (``int``): The index of the vertex.
             ``group_name`` (``str``): The name of the specified hyperedge group.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        return self.N_e_of_group(v_idx, group_name).cpu().numpy().tolist()
+        return _views.neighbors(self, v_idx, group_name, vertex=True)
 
     def nbr_v(self, e_idx: int) -> List[int]:
         r"""Return the neighbor vertex list of the specified hyperedge.
@@ -781,7 +793,7 @@ class Hypergraph(BaseHypergraph):
         Parameters:
             ``e_idx`` (``int``): The index of the hyperedge.
         """
-        return self.N_v(e_idx).cpu().numpy().tolist()
+        return _views.neighbors(self, e_idx, None, vertex=False)
 
     def nbr_v_of_group(self, e_idx: int, group_name: str) -> List[int]:
         r"""Return the neighbor vertex list of the specified hyperedge of the specified hyperedge group.
@@ -790,10 +802,7 @@ class Hypergraph(BaseHypergraph):
             ``e_idx`` (``int``): The index of the hyperedge.
             ``group_name`` (``str``): The name of the specified hyperedge group.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        return self.N_v_of_group(e_idx, group_name).cpu().numpy().tolist()
+        return _views.neighbors(self, e_idx, group_name, vertex=False)
 
     @property
     def num_groups(self) -> int:
@@ -842,7 +851,8 @@ class Hypergraph(BaseHypergraph):
             "D_e_neg_1",
             "v2e_src",
             "v2e_dst",
-            "v2e_weighte2v_src",
+            "v2e_weight",
+            "e2v_src",
             "e2v_dst",
             "e2v_weight",
         ]
@@ -868,9 +878,7 @@ class Hypergraph(BaseHypergraph):
     def v2e_dst(self) -> torch.Tensor:
         r"""Return the destination hyperedge index vector :math:`\overrightarrow{v2e}_{dst}` of the connections (vertices point to hyperedges) in the hypergraph.
         """
-        if self.cache.get("v2e_dst") is None:
-            self.cache["v2e_dst"] = self.H_T._indices()[0]
-        return self.cache["v2e_dst"]
+        return self.H_T._indices()[0].clone()
 
     def v2e_dst_of_group(self, group_name: str) -> torch.Tensor:
         r"""Return the destination hyperedge index vector :math:`\overrightarrow{v2e}_{dst}` of the connections (vertices point to hyperedges) in the specified hyperedge group.
@@ -904,7 +912,7 @@ class Hypergraph(BaseHypergraph):
     def e2v_src(self) -> torch.Tensor:
         r"""Return the source hyperedge index vector :math:`\overrightarrow{e2v}_{src}` of the connections (hyperedges point to vertices) in the hypergraph.
         """
-        return self.H._indices()[1]
+        return self.H._indices()[1].clone()
 
     def e2v_src_of_group(self, group_name: str) -> torch.Tensor:
         r"""Return the source hyperedge index vector :math:`\overrightarrow{e2v}_{src}` of the connections (hyperedges point to vertices) in the specified hyperedge group.
@@ -938,7 +946,7 @@ class Hypergraph(BaseHypergraph):
     def e2v_weight(self) -> torch.Tensor:
         r"""Return the weight vector :math:`\overrightarrow{e2v}_{weight}` of the connections (hyperedges point to vertices) in the hypergraph.
         """
-        return self.H._values()
+        return self.H._values().clone()
 
     def e2v_weight_of_group(self, group_name: str) -> torch.Tensor:
         r"""Return the weight vector :math:`\overrightarrow{e2v}_{weight}` of the connections (hyperedges point to vertices) in the specified hyperedge group.
@@ -957,22 +965,7 @@ class Hypergraph(BaseHypergraph):
         """
 
         if self.cache.get("H") is None:
-            num_e = len(self._raw_groups["main"])
-            if self.cache.get("v_idx") is None or self.cache.get("e_idx") is None:
-                e_idx, v_idx = [], []
-                for n, e in self.n_e_dict.items():
-                    v_idx.extend([n] * len(e))
-                    e_idx.extend(e)
-                self.cache["e_idx"] = e_idx
-                self.cache["v_idx"] = v_idx
-            self.cache["H"] = torch.sparse_coo_tensor(
-                torch.tensor(
-                    [self.cache["v_idx"], self.cache["e_idx"]], dtype=torch.long
-                ),
-                torch.ones(len(self.cache["v_idx"])),
-                torch.Size([self.num_v, num_e]),
-            ).coalesce()
-
+            self.cache["H"] = _views.tensor(self.incidence_matrix, self.device)
         return self.cache["H"]
 
     @property
@@ -987,31 +980,9 @@ class Hypergraph(BaseHypergraph):
 
     @property
     def incidence_matrix(self):
+        """Vertex by hyperedge CSR, following the grouped order of e."""
         if self.cache.get("incidence_matrix") is None:
-            if (
-                self.cache.get("edges_col") is None
-                or self.cache.get("indptr_list") is None
-            ):
-                edges_col = []
-                indptr_list = []
-                ptr = 0
-                for v in self.n_e_dict.values():
-                    edges_col.extend(v)
-                    indptr_list.append(ptr)
-                    ptr += len(v)
-                indptr_list.append(ptr)
-                self.cache["edges_col"] = np.array(edges_col)
-                self.cache["indptr_list"] = np.array(indptr_list)
-            H = csr_matrix(
-                (
-                    [1] * len(self.cache["edges_col"]),
-                    self.cache["edges_col"],
-                    self.cache["indptr_list"],
-                ),
-                shape=(self.num_v, self.num_e),
-                dtype=int,
-            )
-            self.cache["incidence_matrix"] = H
+            self.cache["incidence_matrix"] = _views.incidence(self)
         return self.cache["incidence_matrix"]
 
     def get_star_expansion(self):
@@ -1039,79 +1010,33 @@ class Hypergraph(BaseHypergraph):
         for hyperedge_index, e in enumerate(hyperedge_edge_list):
             hyperedge_weight = hyperedge_weight_list[hyperedge_index]
             star_expansion_graph.add_node(e_index, type="hyperedge")
-            for index, node in enumerate(e):
+            for node in e:
                 star_expansion_graph.add_edge(
                     e_index,
                     node,
                     weight=hyperedge_weight / len(e),
                     hyperedge_index=hyperedge_index,
-                    edge_property=hyperedge_property_list[index],
+                    edge_property=hyperedge_property_list[hyperedge_index].copy(),
                 )
             e_index = e_index + 1
         return star_expansion_graph
 
     def neighbor_of_node(self, node):
-        neighbor_lst = list()
-        node_adj = self.adjacency_matrix()
-        if (
-            self.cache.get("neighbor") is None
-            or self.cache["neighbor"].get(node) is None
-        ):
-            start = node_adj.indptr[node]
-            end = node_adj.indptr[node + 1]
-
-            for j in range(start, end):
-                neighbor_lst.append(node_adj.indices[j])
-
-            if self.cache.get("neighbor") is None:
-                self.cache["neighbor"] = {}
-                self.cache["neighbor"][node] = neighbor_lst
-            else:
-                self.cache["neighbor"][node] = neighbor_lst
-
-        return self.cache["neighbor"][node]
+        return _views.neighbors_of_vertex(self, node)
 
     def adjacency_matrix(self, s=1, weight=False):
-        r"""
-        The :term:`s-adjacency matrix` for the dual hypergraph.
+        """Connect distinct vertices sharing at least s hyperedges.
 
-        Parameters
-        ----------
-        s : int, optional, default 1
-
-        Returns
-        -------
-        adjacency_matrix : scipy.sparse.csr.csr_matrix
-
+        Weighted entries count common hyperedges. Binary entries equal one.
         """
-        if self.cache.get("adjacency_matrix") == None:
-            tmp_H = self.incidence_matrix
-            A = tmp_H @ tmp_H.T
-            A[np.diag_indices_from(A)] = 0
-            if not weight:
-                A = (A >= s) * 1
-            self.cache["adjacency_matrix"] = csr_matrix(A)
-        return self.cache["adjacency_matrix"]
+        return _views.adjacency(self, s, weight, edges=False)
 
     def edge_adjacency_matrix(self, s=1, weight=False):
-        r"""
-        The :term:`s-adjacency matrix` for the dual hypergraph.
+        """Connect distinct hyperedges sharing at least s vertices.
 
-        Parameters
-        ----------
-        s : int, optional, default 1
-
-        Returns
-        -------
-        adjacency_matrix : scipy.sparse.csr.csr_matrix
-
+        Weighted entries count common vertices. Binary entries equal one.
         """
-        tmp_H = self.incidence_matrix
-        A = (tmp_H.T) @ (tmp_H)
-        A[np.diag_indices_from(A)] = 0
-        if not weight:
-            A = (A >= s) * 1
-        return csr_array(A)
+        return _views.adjacency(self, s, weight, edges=True)
 
     def _fetch_H(self, direction="v2e", group_name="main"):
         r"""Fetch the H matrix of the specified hyperedge group with ``torch.sparse_coo_tensor`` format.
@@ -1119,37 +1044,10 @@ class Hypergraph(BaseHypergraph):
             ``direction`` (``str``): The direction of hyperedges can be either ``'v2e'`` or ``'e2v'``.
             ``group_name`` (``str``): The name of the group.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        assert direction in ["v2e", "e2v"], "direction must be one of ['v2e', 'e2v']"
-        if direction == "v2e":
-            select_idx = 0
-        else:
-            select_idx = 1
-        num_e = len(self._raw_groups[group_name])
-        e_idx, v_idx = [], []
-        for _e_idx, e in enumerate(self._raw_groups[group_name].keys()):
-            sub_e = e[select_idx]
-            v_idx.extend(sub_e)
-            e_idx.extend([_e_idx] * len(sub_e))
-
-        H = torch.sparse_coo_tensor(
-            torch.tensor([v_idx, e_idx], dtype=torch.long),
-            torch.ones(len(v_idx)),
-            torch.Size([self.num_v, num_e]),
-            device=self.device,
-        ).coalesce()
-        return H
-        # if self.cache.get("main_H") is None:
-        #     num_e = len(self._raw_groups[group_name])
-        #     self.cache["main_H"] = torch.sparse_coo_tensor(
-        #         ([self.cache["v_idx"], self.cache["e_idx"]]),
-        #         torch.ones(len(self.cache["v_idx"])),
-        #         torch.Size([self.num_v, num_e]),
-        #         device=self.device,
-        #     ).coalesce()
-        # return self.cache["main_H"]
+        if direction not in ("v2e", "e2v"):
+            raise ValueError("Expected v2e or e2v")
+        matrix = _views.matrix(self, group_name)
+        return self.H if self.num_groups == 1 else _views.tensor(matrix, self.device)
 
     def H_of_group(self, group_name: str) -> torch.Tensor:
         r"""Return the hypergraph incidence matrix :math:`\mathbf{H}` of the specified hyperedge group with ``torch.Tensor`` format.
@@ -1161,7 +1059,7 @@ class Hypergraph(BaseHypergraph):
             group_name in self.group_names
         ), f"The specified {group_name} is not in existing hyperedge groups."
         if self.group_cache[group_name].get("H") is None:
-            self.group_cache[group_name]["H"] = self._fetch_H()
+            self.group_cache[group_name]["H"] = self._fetch_H(group_name=group_name)
         return self.group_cache[group_name]["H"]
 
     def edge_distance(self, source, target, s=1):
@@ -1186,13 +1084,7 @@ class Hypergraph(BaseHypergraph):
             in the path sequence.
 
         """
-        l_graph = self.get_clique_expansion(s=s, edge=True)
-        if source not in l_graph.nodes:
-            raise EasyGraphError("Please make sure source exist!")
-        dist = eg.Dijkstra(l_graph, source)
-        if target in dist:
-            return dist[target]
-        raise EasyGraphError("Please make sure target exist!")
+        return _views.distance(self, source, target, s, edges=True)
 
     def distance(self, source, target=None, s=1):
         """
@@ -1219,14 +1111,7 @@ class Hypergraph(BaseHypergraph):
         generated by the s-adjacency matrix.
 
         """
-
-        l_graph = self.get_clique_expansion(s=s)
-        if source not in l_graph.nodes:
-            raise EasyGraphError("Please make sure source exist!")
-        if target is not None and target not in l_graph.nodes:
-            raise EasyGraphError("Please make sure target exist!")
-        dist = eg.single_source_dijkstra(G=l_graph, source=source, target=target)
-        return dist[target] if target != None else dist
+        return _views.distance(self, source, target, s, edges=False)
 
     def edge_diameter(self, s=1):
         """
@@ -1255,10 +1140,7 @@ class Hypergraph(BaseHypergraph):
         error will be raised.
 
         """
-        l_graph = self.get_clique_expansion(s=s, edge=True)
-        if eg.is_connected(l_graph):
-            return eg.diameter(l_graph)
-        raise EasyGraphError(f"Hypergraph is not s-connected. s={s}")
+        return _views.diameter(self, s, edges=True)
 
     def diameter(self, s=1):
         """
@@ -1285,17 +1167,14 @@ class Hypergraph(BaseHypergraph):
         consecutive nodes are s-adjacent. If the graph is not connected,
         an error will be raised.
         """
-        l_graph = self.get_clique_expansion(s=s)
-        if eg.is_connected(l_graph):
-            return eg.diameter(l_graph)
-        raise EasyGraphError(f"Hypergraph is not s-connected. s={s}")
+        return _views.diameter(self, s, edges=False)
 
     @property
     def H_T(self) -> torch.Tensor:
         r"""Return the transpose of the hypergraph incidence matrix :math:`\mathbf{H}^\top` with ``torch.Tensor`` format.
         """
         if self.cache.get("H_T") is None:
-            self.cache["H_T"] = self.H.t()
+            self.cache["H_T"] = self.H.t().coalesce()
         return self.cache["H_T"]
 
     def H_T_of_group(self, group_name: str) -> torch.Tensor:
@@ -1308,23 +1187,16 @@ class Hypergraph(BaseHypergraph):
             group_name in self.group_names
         ), f"The specified {group_name} is not in existing hyperedge groups."
         if self.group_cache[group_name].get("H_T") is None:
-            self.group_cache[group_name]["H_T"] = self.H_of_group(group_name).t()
+            self.group_cache[group_name]["H_T"] = (
+                self.H_of_group(group_name).t().coalesce()
+            )
         return self.group_cache[group_name]["H_T"]
 
     @property
     def W_e(self) -> torch.Tensor:
         r"""Return the weight matrix :math:`\mathbf{W}_e` of hyperedges with ``torch.Tensor`` format.
         """
-        if self.cache.get("W_e") is None:
-            _tmp = torch.tensor(self.e[1])
-            _num_e = _tmp.size(0)
-            self.cache["W_e"] = torch.sparse_coo_tensor(
-                torch.arange(0, _num_e).view(1, -1).repeat(2, 1),
-                _tmp,
-                torch.Size([_num_e, _num_e]),
-            ).coalesce()
-
-        return self.cache["W_e"]
+        return _ops.diagonal(self, None, "W_e")
 
     def W_e_of_group(self, group_name: str) -> torch.Tensor:
         r"""Return the weight matrix :math:`\mathbf{W}_e` of hyperedges of the specified hyperedge group with ``torch.Tensor`` format.
@@ -1332,20 +1204,7 @@ class Hypergraph(BaseHypergraph):
         Parameters:
             ``group_name`` (``str``): The name of the specified hyperedge group.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        if self.group_cache[group_name].get("W_e") is None:
-            w_list = [1.0] * len(self._raw_groups["main"])
-            _tmp = torch.tensor(w_list, device=self.device).view((-1, 1)).view(-1)
-            _num_e = _tmp.size(0)
-            self.group_cache[group_name]["W_e"] = torch.sparse_coo_tensor(
-                torch.arange(0, _num_e).view(1, -1).repeat(2, 1),
-                _tmp,
-                torch.Size([_num_e, _num_e]),
-                device=self.device,
-            ).coalesce()
-        return self.group_cache[group_name]["W_e"]
+        return _ops.diagonal(self, group_name, "W_e")
 
     @property
     def degree_node(self):
@@ -1355,18 +1214,7 @@ class Hypergraph(BaseHypergraph):
     def D_v(self) -> torch.Tensor:
         r"""Return the vertex degree matrix :math:`\mathbf{D}_v` with ``torch.sparse_coo_tensor`` format.
         """
-        if self.cache.get("D_v") is None:
-            if self.cache.get("D_v_value") is None:
-                self.cache["D_v_value"] = (
-                    torch.sparse.sum(self.H, dim=1).to_dense().view(-1)
-                )
-
-            self.cache["D_v"] = torch.sparse_coo_tensor(
-                torch.arange(0, self.num_v).view(1, -1).repeat(2, 1),
-                self.cache["D_v_value"],
-                torch.Size([self.num_v, self.num_v]),
-            ).coalesce()
-        return self.cache["D_v"]
+        return _ops.diagonal(self, None, "D_v")
 
     def D_v_of_group(self, group_name: str) -> torch.Tensor:
         r"""Return the vertex degree matrix :math:`\mathbf{D}_v` of the specified hyperedge group with ``torch.sparse_coo_tensor`` format.
@@ -1374,47 +1222,13 @@ class Hypergraph(BaseHypergraph):
         Parameters:
             ``group_name`` (``str``): The name of the specified hyperedge group.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        if self.group_cache[group_name].get("D_v") is None:
-            _tmp = (
-                torch.sparse.sum(self.H_of_group(group_name), dim=1)
-                .to_dense()
-                .clone()
-                .view(-1)
-            )
-            _num_v = _tmp.size(0)
-            self.group_cache[group_name]["D_v"] = torch.sparse_coo_tensor(
-                torch.arange(0, _num_v).view(1, -1).repeat(2, 1),
-                _tmp,
-                torch.Size([_num_v, _num_v]),
-                # device=self.device,
-            ).coalesce()
-        return self.group_cache[group_name]["D_v"]
+        return _ops.diagonal(self, group_name, "D_v")
 
     @property
     def D_v_neg_1(self) -> torch.Tensor:
         r"""Return the vertex degree matrix :math:`\mathbf{D}_v^{-1}` with ``torch.sparse_coo_tensor`` format.
         """
-        if self.cache.get("D_v_neg_1") is None:
-            if self.cache.get("D_v_value") is None:
-                self.cache["D_v_value"] = (
-                    torch.sparse.sum(self.H, dim=1).to_dense().view(-1)
-                )
-            _tmp = self.cache["D_v_value"]
-            _num_v = _tmp.size(0)
-            _val = _tmp**-1
-            _val[torch.isinf(_val)] = 0
-            self.cache["D_v_neg_1"] = torch.sparse_csr_tensor(
-                torch.arange(0, _num_v + 1),
-                torch.arange(0, _num_v),
-                _val,
-                torch.Size([_num_v, _num_v]),
-                # device=self.device,
-            )
-
-        return self.cache["D_v_neg_1"]
+        return _ops.diagonal(self, None, "D_v_neg_1")
 
     def D_v_neg_1_of_group(self, group_name: str) -> torch.Tensor:
         r"""Return the vertex degree matrix :math:`\mathbf{D}_v^{-1}` of the specified hyperedge group with ``torch.sparse_coo_tensor`` format.
@@ -1422,38 +1236,13 @@ class Hypergraph(BaseHypergraph):
         Parameters:
             ``group_name`` (``str``): The name of the specified hyperedge group.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        if self.group_cache[group_name].get("D_v_neg_1") is None:
-            _mat = self.D_v_of_group(group_name).clone()
-            _val = _mat._values() ** -1
-            _val[torch.isinf(_val)] = 0
-            self.group_cache[group_name]["D_v_neg_1"] = torch.sparse_coo_tensor(
-                _mat._indices(), _val, _mat.size(), device=self.device
-            ).coalesce()
-        return self.group_cache[group_name]["D_v_neg_1"]
+        return _ops.diagonal(self, group_name, "D_v_neg_1")
 
     @property
     def D_v_neg_1_2(self) -> torch.Tensor:
         r"""Return the vertex degree matrix :math:`\mathbf{D}_v^{-\frac{1}{2}}` with ``torch.sparse_coo_tensor`` format.
         """
-        if self.cache.get("D_v_neg_1_2") is None:
-            if self.cache.get("D_v_value") is None:
-                self.cache["D_v_value"] = (
-                    torch.sparse.sum(self.H, dim=1).to_dense().view(-1)
-                )
-            _mat = self.cache["D_v_value"]
-            _mat = _mat**-0.5
-            _mat[torch.isinf(_mat)] = 0
-            self.cache["D_v_neg_1_2"] = torch.sparse_csr_tensor(
-                torch.arange(0, self.num_v + 1),
-                torch.arange(0, self.num_v),
-                _mat,
-                torch.Size([self.num_v, self.num_v]),
-            )
-
-        return self.cache["D_v_neg_1_2"]
+        return _ops.diagonal(self, None, "D_v_neg_1_2")
 
     def D_v_neg_1_2_of_group(self, group_name: str) -> torch.Tensor:
         r"""Return the vertex degree matrix :math:`\mathbf{D}_v^{-\frac{1}{2}}` of the specified hyperedge group with ``torch.sparse_coo_tensor`` format.
@@ -1461,33 +1250,13 @@ class Hypergraph(BaseHypergraph):
         Parameters:
             ``group_name`` (``str``): The name of the specified hyperedge group.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        if self.group_cache[group_name].get("D_v_neg_1_2") is None:
-            _mat = self.D_v_of_group(group_name).clone()
-            _val = _mat._values() ** -0.5
-            _val[torch.isinf(_val)] = 0
-            self.group_cache[group_name]["D_v_neg_1_2"] = torch.sparse_coo_tensor(
-                _mat._indices(), _val, _mat.size(), device=self.device
-            ).coalesce()
-        return self.group_cache[group_name]["D_v_neg_1_2"]
+        return _ops.diagonal(self, group_name, "D_v_neg_1_2")
 
     @property
     def D_e(self) -> torch.Tensor:
         r"""Return the hyperedge degree matrix :math:`\mathbf{D}_e` with ``torch.sparse_coo_tensor`` format.
         """
-        if self.cache.get("D_e") is None:
-            _tmp = torch.sparse.sum(self.H_T, dim=1).to_dense().view(-1)
-            _num_e = _tmp.size(0)
-            self.cache["D_e"] = torch.sparse_csr_tensor(
-                torch.arange(0, _num_e + 1),
-                torch.arange(0, _num_e),
-                _tmp,
-                torch.Size([_num_e, _num_e]),
-            )
-
-        return self.cache["D_e"]
+        return _ops.diagonal(self, None, "D_e")
 
     def D_e_of_group(self, group_name: str) -> torch.Tensor:
         r"""Return the hyperedge degree matrix :math:`\mathbf{D}_e` of the specified hyperedge group with ``torch.sparse_coo_tensor`` format.
@@ -1495,40 +1264,13 @@ class Hypergraph(BaseHypergraph):
         Parameters:
             ``group_name`` (``str``): The name of the specified hyperedge group.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        if self.group_cache[group_name].get("D_e") is None:
-            _tmp = (
-                torch.sparse.sum(self._fetch_H().t(), dim=1).to_dense().clone().view(-1)
-            )
-            _num_e = _tmp.size(0)
-            self.group_cache[group_name]["D_e"] = torch.sparse_coo_tensor(
-                torch.arange(0, _num_e).view(1, -1).repeat(2, 1),
-                _tmp,
-                torch.Size([_num_e, _num_e]),
-                device=self.device,
-            ).coalesce()
-        return self.group_cache[group_name]["D_e"]
+        return _ops.diagonal(self, group_name, "D_e")
 
     @property
     def D_e_neg_1(self) -> torch.Tensor:
         r"""Return the hyperedge degree matrix :math:`\mathbf{D}_e^{-1}` with ``torch.sparse_coo_tensor`` format.
         """
-        if self.cache.get("D_e_neg_1") is None:
-            _tmp = torch.sparse.sum(self.H_T, dim=1).to_dense().view(-1)
-            _num_e = _tmp.size(0)
-            _val = _tmp**-1
-            _val[torch.isinf(_val)] = 0
-
-            self.cache["D_e_neg_1"] = torch.sparse_csr_tensor(
-                torch.arange(0, _num_e + 1),
-                torch.arange(0, _num_e),
-                _val,
-                torch.Size([_num_e, _num_e]),
-            )
-
-        return self.cache["D_e_neg_1"]
+        return _ops.diagonal(self, None, "D_e_neg_1")
 
     def D_e_neg_1_of_group(self, group_name: str) -> torch.Tensor:
         r"""Return the hyperedge degree matrix :math:`\mathbf{D}_e^{-1}` of the specified hyperedge group with ``torch.sparse_coo_tensor`` format.
@@ -1536,17 +1278,7 @@ class Hypergraph(BaseHypergraph):
         Parameters:
             ``group_name`` (``str``): The name of the specified hyperedge group.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        if self.group_cache[group_name].get("D_e_neg_1") is None:
-            _mat = self.D_e_of_group(group_name).clone()
-            _val = _mat._values() ** -1
-            _val[torch.isinf(_val)] = 0
-            self.group_cache[group_name]["D_e_neg_1"] = torch.sparse_coo_tensor(
-                _mat._indices(), _val, _mat.size(), device=self.device
-            ).coalesce()
-        return self.group_cache[group_name]["D_e_neg_1"]
+        return _ops.diagonal(self, group_name, "D_e_neg_1")
 
     def N_e(self, v_idx: int) -> torch.Tensor:
         r"""Return the neighbor hyperedges of the specified vertex with ``torch.Tensor`` format.
@@ -1557,12 +1289,8 @@ class Hypergraph(BaseHypergraph):
         Parameters:
             ``v_idx`` (``int``): The index of the vertex.
         """
-        assert v_idx < self.num_v
-        _tmp, e_bias = [], 0
-        for name in self.group_names:
-            _tmp.append(self.N_e_of_group(v_idx, name) + e_bias)
-            e_bias += self.num_e_of_group(name)
-        return torch.cat(_tmp, dim=0)
+        indices = _views.neighbors(self, v_idx, None, vertex=True)
+        return torch.tensor(indices, dtype=torch.long, device=self.device)
 
     def N_e_of_group(self, v_idx: int, group_name: str) -> torch.Tensor:
         r"""Return the neighbor hyperedges of the specified vertex of the specified hyperedge group with ``torch.Tensor`` format.
@@ -1574,12 +1302,8 @@ class Hypergraph(BaseHypergraph):
             ``v_idx`` (``int``): The index of the vertex.
             ``group_name`` (``str``): The name of the specified hyperedge group.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        assert v_idx < self.num_v
-        e_indices = self.H_of_group(group_name)[v_idx]._indices()[0]
-        return e_indices.clone()
+        indices = _views.neighbors(self, v_idx, group_name, vertex=True)
+        return torch.tensor(indices, dtype=torch.long, device=self.device)
 
     def N_v(self, e_idx: int) -> torch.Tensor:
         r"""Return the neighbor vertices of the specified hyperedge with ``torch.Tensor`` format.
@@ -1590,12 +1314,8 @@ class Hypergraph(BaseHypergraph):
         Parameters:
             ``e_idx`` (``int``): The index of the hyperedge.
         """
-        assert e_idx < self.num_e
-        for name in self.group_names:
-            if e_idx < self.num_e_of_group(name):
-                return self.N_v_of_group(e_idx, name)
-            else:
-                e_idx -= self.num_e_of_group(name)
+        indices = _views.neighbors(self, e_idx, None, vertex=False)
+        return torch.tensor(indices, dtype=torch.long, device=self.device)
 
     def N_v_of_group(self, e_idx: int, group_name: str) -> torch.Tensor:
         r"""Return the neighbor vertices of the specified hyperedge of the specified hyperedge group with ``torch.Tensor`` format.
@@ -1607,12 +1327,8 @@ class Hypergraph(BaseHypergraph):
             ``e_idx`` (``int``): The index of the hyperedge.
             ``group_name`` (``str``): The name of the specified hyperedge group.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        assert e_idx < self.num_e_of_group(group_name)
-        v_indices = self.H_T_of_group(group_name)[e_idx]._indices()[0]
-        return v_indices.clone()
+        indices = _views.neighbors(self, e_idx, group_name, vertex=False)
+        return torch.tensor(indices, dtype=torch.long, device=self.device)
 
     # =====================================================================================
     # spectral-based convolution/smoothing
@@ -1626,22 +1342,7 @@ class Hypergraph(BaseHypergraph):
         .. math::
             \mathcal{L}_{sym} = \mathbf{I} - \mathbf{D}_v^{-\frac{1}{2}} \mathbf{H} \mathbf{W}_e \mathbf{D}_e^{-1} \mathbf{H}^\top \mathbf{D}_v^{-\frac{1}{2}}
         """
-        if self.cache.get("L_sym") is None:
-            L_HGNN = self.L_HGNN.clone()
-            self.cache["L_sym"] = torch.sparse_coo_tensor(
-                torch.hstack(
-                    [
-                        torch.arange(0, self.num_v).view(1, -1).repeat(2, 1),
-                        L_HGNN.to_sparse_coo()._indices(),
-                    ]
-                ),
-                torch.hstack(
-                    [torch.ones(self.num_v), -L_HGNN.to_sparse_coo()._values()]
-                ),
-                torch.Size([self.num_v, self.num_v]),
-                device=self.device,
-            ).coalesce()
-        return self.cache["L_sym"]
+        return _ops.laplacian(self, None, "L_sym")
 
     def L_sym_of_group(self, group_name: str) -> torch.Tensor:
         r"""Return the symmetric Laplacian matrix :math:`\mathcal{L}_{sym}` of the specified hyperedge group with ``torch.sparse_coo_tensor`` format.
@@ -1652,23 +1353,7 @@ class Hypergraph(BaseHypergraph):
         Parameters:
             ``group_name`` (``str``): The name of the specified hyperedge group.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        if self.group_cache[group_name].get("L_sym") is None:
-            L_HGNN = self.L_HGNN_of_group(group_name).clone()
-            self.group_cache[group_name]["L_sym"] = torch.sparse_coo_tensor(
-                torch.hstack(
-                    [
-                        torch.arange(0, self.num_v).view(1, -1).repeat(2, 1),
-                        L_HGNN._indices(),
-                    ]
-                ),
-                torch.hstack([torch.ones(self.num_v), -L_HGNN._values()]),
-                torch.Size([self.num_v, self.num_v]),
-                device=self.device,
-            ).coalesce()
-        return self.group_cache[group_name]["L_sym"]
+        return _ops.laplacian(self, group_name, "L_sym")
 
     @property
     def L_rw(self) -> torch.Tensor:
@@ -1677,26 +1362,7 @@ class Hypergraph(BaseHypergraph):
         .. math::
             \mathcal{L}_{rw} = \mathbf{I} - \mathbf{D}_v^{-1} \mathbf{H} \mathbf{W}_e \mathbf{D}_e^{-1} \mathbf{H}^\top
         """
-        if self.cache.get("L_rw") is None:
-            _tmp = (
-                self.D_v_neg_1.mm(self.H).mm(self.W_e).mm(self.D_e_neg_1).mm(self.H_T)
-            )
-            self.cache["L_rw"] = (
-                torch.sparse_coo_tensor(
-                    torch.hstack(
-                        [
-                            torch.arange(0, self.num_v).view(1, -1).repeat(2, 1),
-                            _tmp._indices(),
-                        ]
-                    ),
-                    torch.hstack([torch.ones(self.num_v), -_tmp._values()]),
-                    torch.Size([self.num_v, self.num_v]),
-                    device=self.device,
-                )
-                .coalesce()
-                .clone()
-            )
-        return self.cache["L_rw"]
+        return _ops.laplacian(self, None, "L_rw")
 
     def L_rw_of_group(self, group_name: str) -> torch.Tensor:
         r"""Return the random walk Laplacian matrix :math:`\mathcal{L}_{rw}` of the specified hyperedge group with ``torch.sparse_coo_tensor`` format.
@@ -1707,39 +1373,7 @@ class Hypergraph(BaseHypergraph):
         Parameters:
             ``group_name`` (``str``): The name of the specified hyperedge group.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        if self.group_cache[group_name].get("L_rw") is None:
-            _tmp = (
-                self.D_v_neg_1_of_group(group_name)
-                .mm(self.H_of_group(group_name))
-                .mm(
-                    self.W_e_of_group(group_name),
-                )
-                .mm(
-                    self.D_e_neg_1_of_group(group_name),
-                )
-                .mm(
-                    self.H_T_of_group(group_name),
-                )
-            )
-            self.group_cache[group_name]["L_rw"] = (
-                torch.sparse_coo_tensor(
-                    torch.hstack(
-                        [
-                            torch.arange(0, self.num_v).view(1, -1).repeat(2, 1),
-                            _tmp._indices(),
-                        ]
-                    ),
-                    torch.hstack([torch.ones(self.num_v), -_tmp._values()]),
-                    torch.Size([self.num_v, self.num_v]),
-                    device=self.device,
-                )
-                .coalesce()
-                .clone()
-            )
-        return self.group_cache[group_name]["L_rw"]
+        return _ops.laplacian(self, group_name, "L_rw")
 
     ## HGNN Laplacian smoothing
     @property
@@ -1749,18 +1383,7 @@ class Hypergraph(BaseHypergraph):
         .. math::
             \mathcal{L}_{HGNN} = \mathbf{D}_v^{-\frac{1}{2}} \mathbf{H} \mathbf{W}_e \mathbf{D}_e^{-1} \mathbf{H}^\top \mathbf{D}_v^{-\frac{1}{2}}
         """
-        if self.cache.get("L_HGNN") is None:
-            _d_v_neg_1_2 = self.D_v_neg_1_2.to_sparse_coo()
-            _tmp = (
-                _d_v_neg_1_2
-                @ self.H
-                @ self.W_e
-                @ self.D_e_neg_1.to_sparse_coo()
-                @ self.H_T
-                @ _d_v_neg_1_2
-            )
-            self.cache["L_HGNN"] = _tmp.to_sparse_csr()
-        return self.cache["L_HGNN"]
+        return _ops.laplacian(self, None, "L_HGNN")
 
     def L_HGNN_of_group(self, group_name: str) -> torch.Tensor:
         r"""Return the HGNN Laplacian matrix :math:`\mathcal{L}_{HGNN}` of the specified hyperedge group with ``torch.sparse_coo_tensor`` format.
@@ -1771,26 +1394,7 @@ class Hypergraph(BaseHypergraph):
         Parameters:
             ``group_name`` (``str``): The name of the specified hyperedge group.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        if self.group_cache[group_name].get("L_HGNN") is None:
-            _tmp = (
-                self.D_v_neg_1_2_of_group(group_name)
-                .mm(self.H_of_group(group_name))
-                .mm(self.W_e_of_group(group_name))
-                .mm(
-                    self.D_e_neg_1_of_group(group_name),
-                )
-                .mm(
-                    self.H_T_of_group(group_name),
-                )
-                .mm(
-                    self.D_v_neg_1_2_of_group(group_name),
-                )
-            )
-            self.group_cache[group_name]["L_HGNN"] = _tmp.coalesce()
-        return self.group_cache[group_name]["L_HGNN"]
+        return _ops.laplacian(self, group_name, "L_HGNN")
 
     def smoothing_with_HGNN(
         self, X: torch.Tensor, drop_rate: float = 0.0
@@ -1804,14 +1408,7 @@ class Hypergraph(BaseHypergraph):
             ``X`` (``torch.Tensor``): The feature matrix. Size :math:`(|\mathcal{V}|, C)`.
             ``drop_rate`` (``float``): Dropout rate. Randomly dropout the connections in incidence matrix with probability ``drop_rate``. Default: ``0.0``.
         """
-        # if self.device != X.device:
-        #     X = X.to(self.device)
-
-        if drop_rate > 0.0:
-            L_HGNN = sparse_dropout(self.L_HGNN, drop_rate)
-        else:
-            L_HGNN = self.L_HGNN
-        return L_HGNN.mm(X)
+        return _ops.smoothing(self, None, X, drop_rate)
 
     def smoothing_with_HGNN_of_group(
         self, group_name: str, X: torch.Tensor, drop_rate: float = 0.0
@@ -1826,14 +1423,7 @@ class Hypergraph(BaseHypergraph):
             ``X`` (``torch.Tensor``): The feature matrix. Size :math:`(|\mathcal{V}|, C)`.
             ``drop_rate`` (``float``): Dropout rate. Randomly dropout the connections in incidence matrix with probability ``drop_rate``. Default: ``0.0``.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        if drop_rate > 0.0:
-            L_HGNN = sparse_dropout(self.L_HGNN_of_group(group_name), drop_rate)
-        else:
-            L_HGNN = self.L_HGNN_of_group(group_name)
-        return L_HGNN.mm(X)
+        return _ops.smoothing(self, group_name, X, drop_rate)
 
     def smoothing_with_HWNN_approx(
         self,
@@ -1857,27 +1447,26 @@ class Hypergraph(BaseHypergraph):
             ``K2`` (``int``): The order of approximation for the second transformation step.
             ``W`` (``torch.nn.Parameter``): A learnable weight matrix applied in the feature transformation step.
         """
-        # if self.device != X.device:
-        #     X = X.to(self.device)
-        if self.device != W_d.device:
-            W_d = W_d.to(self.device)
-        if self.device != W.device:
-            W = W.to(self.device)
-        ncount = X.size()[0]
-        W_d = torch.diag(W_d)
-        Theta = self.L_HGNN
-        Theta_t = torch.transpose(Theta, 0, 1)
-        poly = par[0] * torch.eye(ncount).to(self.device)
-        Theta_mul = torch.eye(ncount).to(self.device)
-        for ind in range(1, K1):
-            Theta_mul = Theta_mul @ Theta
-            poly = poly + par[ind] * Theta_mul
-        poly_t = par[K1] * torch.eye(ncount).to(self.device)
-        Theta_mul = torch.eye(ncount).to(self.device)
-        for ind in range(K1 + 1, K1 + K2):
-            Theta_mul = Theta_mul @ Theta_t
-            poly_t = poly_t + par[ind] * Theta_mul
-        return poly @ W_d @ poly_t @ X @ W
+        X, W_d, W = _ops.hwnn_inputs(self, X, W_d, W, par)
+        par = par.to(X)
+
+        def polynomial(features, start, order):
+            # Theta is symmetric, so both Horner recurrences use the same factors.
+            last = start + max(order - 1, 0)
+            result = par[last] * features
+            for k in range(last - 1, start - 1, -1):
+                result = self.smoothing_with_HGNN(result) + par[k] * features
+            return result
+
+        # Project sparse or wide inputs first to keep propagation on dense features.
+        project_first = W.ndim == 2 and (
+            X.layout != torch.strided or W.size(1) < X.size(1)
+        )
+        if project_first:
+            X = X @ W
+        X = polynomial(X, K1, K2)
+        X = polynomial(W_d * X, 0, K1)
+        return X if project_first else X @ W
 
     def smoothing_with_HWNN_wavelet(
         self, X: torch.Tensor, W_d: torch.nn.Parameter, W: torch.nn.Parameter
@@ -1890,35 +1479,18 @@ class Hypergraph(BaseHypergraph):
 
         Parameters:
             ``X`` (``torch.Tensor``): The feature matrix. Size :math:`(|\mathcal{V}|, C)`.
-            ``par`` (``torch.nn.Parameter``): A learnable parameter used in the HWNN approximation.
             ``W_d`` (``torch.nn.Parameter``): A trainable weight matrix for feature transformation.
-            ``K1`` (``int``): The order of approximation for the first transformation step.
-            ``K2`` (``int``): The order of approximation for the second transformation step.
             ``W`` (``torch.nn.Parameter``): A learnable weight matrix applied in the feature transformation step.
         """
-        # if self.device != X.device:
-        #     X = X.to(self.device)
-        if self.device != W_d.device:
-            W_d = W_d.to(self.device)
-        if self.device != W.device:
-            W = W.to(self.device)
-        W_d = torch.diag(W_d)
-        Theta = self.L_HGNN
-        Laplacian = torch.eye(Theta.size()[0]) - Theta
-        fourier_e, fourier_v = torch.linalg.eigh(Laplacian, UPLO="U")
-        wavelets = (
-            fourier_v
-            @ torch.diag(torch.exp(-1.0 * fourier_e))
-            @ torch.transpose(fourier_v, 0, 1)
-        )
-        wavelets_inv = (
-            fourier_v
-            @ torch.diag(torch.exp(fourier_e))
-            @ torch.transpose(fourier_v, 0, 1)
-        )
-        wavelets[wavelets < 0.00001] = 0
-        wavelets_inv[wavelets_inv < 0.00001] = 0
-        return wavelets @ W_d @ wavelets_inv @ X @ W
+        X, W_d, W = _ops.hwnn_inputs(self, X, W_d, W)
+        lap = _ops.laplacian(self, None, "L_sym", _ops.real_dtype(X.dtype))
+        values, basis = torch.linalg.eigh(lap.to_dense(), UPLO="U")
+        if X.is_complex():
+            basis = basis.to(X)
+        # Apply exp(+L) and exp(-L) in the eigenbasis without clipping signed entries.
+        inverse = basis @ (values.exp()[:, None] * (basis.T @ X.to(basis)))
+        filtered = basis.T @ (W_d * inverse)
+        return (basis @ ((-values).exp()[:, None] * filtered)).to(X) @ W
 
     # =====================================================================================
     # spatial-based convolution/message-passing
@@ -1938,49 +1510,7 @@ class Hypergraph(BaseHypergraph):
             ``v2e_weight`` (``torch.Tensor``, optional): The weight vector attached to connections (vertices point to hyperedges). If not specified, the function will use the weights specified in hypergraph construction. Defaults to ``None``.
             ``drop_rate`` (``float``): Dropout rate. Randomly dropout the connections in incidence matrix with probability ``drop_rate``. Default: ``0.0``.
         """
-        # if self.device != X.device:
-        #     self.to(X.device)
-        if v2e_weight is None:
-            if drop_rate > 0.0:
-                P = sparse_dropout(self.H_T, drop_rate)
-            else:
-                P = self.H_T
-
-            if aggr == "mean":
-                X = torch.sparse.mm(P, X)
-                X = torch.sparse.mm(self.D_e_neg_1, X)
-            elif aggr == "sum":
-                X = torch.sparse.mm(P, X)
-            elif aggr == "softmax_then_sum":
-                P = torch.sparse.softmax(P, dim=1)
-                X = torch.sparse.mm(P, X)
-            else:
-                raise ValueError(f"Unknown aggregation method {aggr}.")
-        else:
-            # init message path
-            assert (
-                v2e_weight.shape[0] == self.v2e_weight.shape[0]
-            ), "The size of v2e_weight must be equal to the size of self.v2e_weight."
-            P = torch.sparse_coo_tensor(
-                self.H_T._indices(), v2e_weight, self.H_T.shape, device=self.device
-            )
-
-            if drop_rate > 0.0:
-                P = sparse_dropout(P, drop_rate)
-            # message passing
-            if aggr == "mean":
-                X = torch.sparse.mm(P, X)
-                D_e_neg_1 = torch.sparse.sum(P, dim=1).to_dense().view(-1, 1)
-                D_e_neg_1[torch.isinf(D_e_neg_1)] = 0
-                X = torch.sparse.mm(D_e_neg_1, X)
-            elif aggr == "sum":
-                X = torch.sparse.mm(P, X)
-            elif aggr == "softmax_then_sum":
-                P = torch.sparse.softmax(P, dim=1)
-                X = torch.sparse.mm(P, X)
-            else:
-                raise ValueError(f"Unknown aggregation method {aggr}.")
-        return X
+        return _ops.aggregate(self, None, X, aggr, v2e_weight, drop_rate, to_edges=True)
 
     def v2e_aggregation_of_group(
         self,
@@ -1999,57 +1529,9 @@ class Hypergraph(BaseHypergraph):
             ``v2e_weight`` (``torch.Tensor``, optional): The weight vector attached to connections (vertices point to hyperedges). If not specified, the function will use the weights specified in hypergraph construction. Defaults to ``None``.
             ``drop_rate`` (``float``): Dropout rate. Randomly dropout the connections in incidence matrix with probability ``drop_rate``. Default: ``0.0``.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        assert aggr in ["mean", "sum", "softmax_then_sum"]
-        # if self.device != X.device:
-        #     self.to(X.device)
-        if v2e_weight is None:
-            if drop_rate > 0.0:
-                P = sparse_dropout(self.H_T_of_group(group_name), drop_rate)
-            else:
-                P = self.H_T_of_group(group_name)
-            if aggr == "mean":
-                X = torch.sparse.mm(P, X)
-                X = torch.sparse.mm(self.D_e_neg_1_of_group(group_name), X)
-            elif aggr == "sum":
-                X = torch.sparse.mm(P, X)
-            elif aggr == "softmax_then_sum":
-                P = torch.sparse.softmax(P, dim=1)
-                X = torch.sparse.mm(P, X)
-            else:
-                raise ValueError(f"Unknown aggregation method {aggr}.")
-        else:
-            # init message path
-            assert (
-                v2e_weight.shape[0] == self.v2e_weight_of_group(group_name).shape[0]
-            ), (
-                "The size of v2e_weight must be equal to the size of"
-                f" self.v2e_weight_of_group('{group_name}')."
-            )
-            P = torch.sparse_coo_tensor(
-                self.H_T_of_group(group_name)._indices(),
-                v2e_weight,
-                self.H_T_of_group(group_name).shape,
-                device=self.device,
-            )
-            if drop_rate > 0.0:
-                P = sparse_dropout(P, drop_rate)
-            # message passing
-            if aggr == "mean":
-                X = torch.sparse.mm(P, X)
-                D_e_neg_1 = torch.sparse.sum(P, dim=1).to_dense().view(-1, 1)
-                D_e_neg_1[torch.isinf(D_e_neg_1)] = 0
-                X = D_e_neg_1 * X
-            elif aggr == "sum":
-                X = torch.sparse.mm(P, X)
-            elif aggr == "softmax_then_sum":
-                P = torch.sparse.softmax(P, dim=1)
-                X = torch.sparse.mm(P, X)
-            else:
-                raise ValueError(f"Unknown aggregation method {aggr}.")
-        return X
+        return _ops.aggregate(
+            self, group_name, X, aggr, v2e_weight, drop_rate, to_edges=True
+        )
 
     def v2e_update(self, X: torch.Tensor, e_weight: Optional[torch.Tensor] = None):
         r"""Message update step of ``vertices to hyperedges``.
@@ -2058,17 +1540,7 @@ class Hypergraph(BaseHypergraph):
             ``X`` (``torch.Tensor``): Hyperedge feature matrix. Size :math:`(|\mathcal{E}|, C)`.
             ``e_weight`` (``torch.Tensor``, optional): The hyperedge weight vector. If not specified, the function will use the weights specified in hypergraph construction. Defaults to ``None``.
         """
-        # if self.device != X.device:
-        #     self.to(X.device)
-        if e_weight is None:
-            X = torch.sparse.mm(self.W_e, X)
-        else:
-            e_weight = e_weight.view(-1, 1)
-            assert (
-                e_weight.shape[0] == self.num_e
-            ), "The size of e_weight must be equal to the size of self.num_e."
-            X = e_weight * X
-        return X
+        return _ops.update_edges(self, None, X, e_weight)
 
     def v2e_update_of_group(
         self, group_name: str, X: torch.Tensor, e_weight: Optional[torch.Tensor] = None
@@ -2080,21 +1552,7 @@ class Hypergraph(BaseHypergraph):
             ``X`` (``torch.Tensor``): Hyperedge feature matrix. Size :math:`(|\mathcal{E}|, C)`.
             ``e_weight`` (``torch.Tensor``, optional): The hyperedge weight vector. If not specified, the function will use the weights specified in hypergraph construction. Defaults to ``None``.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        # if self.device != X.device:
-        #     self.to(X.device)
-        if e_weight is None:
-            X = torch.sparse.mm(self.W_e_of_group(group_name), X)
-        else:
-            e_weight = e_weight.view(-1, 1)
-            assert e_weight.shape[0] == self.num_e_of_group(group_name), (
-                "The size of e_weight must be equal to the size of"
-                f" self.num_e_of_group('{group_name}')."
-            )
-            X = e_weight * X
-        return X
+        return _ops.update_edges(self, group_name, X, e_weight)
 
     def v2e(
         self,
@@ -2161,51 +1619,9 @@ class Hypergraph(BaseHypergraph):
             ``e2v_weight`` (``torch.Tensor``, optional): The weight vector attached to connections (hyperedges point to vertices). If not specified, the function will use the weights specified in hypergraph construction. Defaults to ``None``.
             ``drop_rate`` (``float``): Dropout rate. Randomly dropout the connections in incidence matrix with probability ``drop_rate``. Default: ``0.0``.
         """
-        # if self.device != X.device:
-        #     self.to(X.device)
-        if e2v_weight is None:
-            if drop_rate > 0.0:
-                P = sparse_dropout(self.H, drop_rate)
-            else:
-                P = self.H
-            if aggr == "mean":
-                X = torch.sparse.mm(P, X)
-                X = torch.sparse.mm(self.D_v_neg_1, X)
-            elif aggr == "sum":
-                X = torch.sparse.mm(P, X)
-            elif aggr == "softmax_then_sum":
-                P = torch.sparse.softmax(P, dim=1)
-                X = torch.sparse.mm(P, X)
-            else:
-                raise ValueError(f"Unknown aggregation method: {aggr}")
-        else:
-            # init message path
-            assert (
-                e2v_weight.shape[0] == self.e2v_weight.shape[0]
-            ), "The size of e2v_weight must be equal to the size of self.e2v_weight."
-            P = torch.sparse_coo_tensor(
-                self.H._indices(),
-                e2v_weight,
-                self.H.shape,
-                # device=self.device
-            ).coalesce()
-
-            if drop_rate > 0.0:
-                P = sparse_dropout(P, drop_rate)
-            # message passing
-            if aggr == "mean":
-                X = torch.sparse.mm(P, X)
-                D_v_neg_1 = torch.sparse.sum(P, dim=1).to_dense().view(-1, 1)
-                D_v_neg_1[torch.isinf(D_v_neg_1)] = 0
-                X = D_v_neg_1 * X
-            elif aggr == "sum":
-                X = torch.sparse.mm(P, X)
-            elif aggr == "softmax_then_sum":
-                P = torch.sparse.softmax(P, dim=1)
-                X = torch.sparse.mm(P, X)
-            else:
-                raise ValueError(f"Unknown aggregation method: {aggr}")
-        return X
+        return _ops.aggregate(
+            self, None, X, aggr, e2v_weight, drop_rate, to_edges=False
+        )
 
     def e2v_aggregation_of_group(
         self,
@@ -2224,57 +1640,9 @@ class Hypergraph(BaseHypergraph):
             ``e2v_weight`` (``torch.Tensor``, optional): The weight vector attached to connections (hyperedges point to vertices). If not specified, the function will use the weights specified in hypergraph construction. Defaults to ``None``.
             ``drop_rate`` (``float``): Dropout rate. Randomly dropout the connections in incidence matrix with probability ``drop_rate``. Default: ``0.0``.
         """
-        assert (
-            group_name in self.group_names
-        ), f"The specified {group_name} is not in existing hyperedge groups."
-        assert aggr in ["mean", "sum", "softmax_then_sum"]
-        # if self.device != X.device:
-        #     self.to(X.device)
-        if e2v_weight is None:
-            if drop_rate > 0.0:
-                P = sparse_dropout(self.H_of_group(group_name), drop_rate)
-            else:
-                P = self.H_of_group(group_name)
-            if aggr == "mean":
-                X = torch.sparse.mm(P, X)
-                X = torch.sparse.mm(self.D_v_neg_1_of_group[group_name], X)
-            elif aggr == "sum":
-                X = torch.sparse.mm(P, X)
-            elif aggr == "softmax_then_sum":
-                P = torch.sparse.softmax(P, dim=1)
-                X = torch.sparse.mm(P, X)
-            else:
-                raise ValueError(f"Unknown aggregation method: {aggr}")
-        else:
-            # init message path
-            assert (
-                e2v_weight.shape[0] == self.e2v_weight_of_group[group_name].shape[0]
-            ), (
-                "The size of e2v_weight must be equal to the size of"
-                f" self.e2v_weight_of_group('{group_name}')."
-            )
-            P = torch.sparse_coo_tensor(
-                self.H_of_group[group_name]._indices(),
-                e2v_weight,
-                self.H_of_group[group_name].shape,
-                device=self.device,
-            )
-            if drop_rate > 0.0:
-                P = sparse_dropout(P, drop_rate)
-            # message passing
-            if aggr == "mean":
-                X = torch.sparse.mm(P, X)
-                D_v_neg_1 = torch.sparse.sum(P, dim=1).to_dense().view(-1, 1)
-                D_v_neg_1[torch.isinf(D_v_neg_1)] = 0
-                X = D_v_neg_1 * X
-            elif aggr == "sum":
-                X = torch.sparse.mm(P, X)
-            elif aggr == "softmax_then_sum":
-                P = torch.sparse.softmax(P, dim=1)
-                X = torch.sparse.mm(P, X)
-            else:
-                raise ValueError(f"Unknown aggregation method: {aggr}")
-        return X
+        return _ops.aggregate(
+            self, group_name, X, aggr, e2v_weight, drop_rate, to_edges=False
+        )
 
     def e2v_update(self, X: torch.Tensor):
         r"""Message update step of ``hyperedges to vertices``.
@@ -2435,69 +1803,20 @@ class Hypergraph(BaseHypergraph):
         return X
 
     def get_linegraph(self, s=1, weight=True):
+        """Return one vertex per hyperedge, including isolated hyperedges.
+
+        Two distinct hyperedges are adjacent if they share at least s
+        vertices. With weight=True, store the size of the intersection.
         """
-        Get the linegraph of the hypergraph based on the clique expansion.
-        The edges will be the vertices of the line
-        graph. Two vertices are connected by an s-line-graph edge if the
-        corresponding hypergraph edges intersect in at least s hypergraph nodes.
-
-
-        Parameters
-        ----------
-        s : Two vertices are connected if the nodes they correspond to share
-        at least s incident hyper edges.
-        edge : If edges=True (default)then the edges will be the vertices of the line
-        graph. Two vertices are connected by an s-line-graph edge if the
-        corresponding hypergraph edges intersect in at least s hypergraph nodes.
-        If edges=False, the hypergraph nodes will be the vertices of the line
-        graph.
-        weight :
-
-        Returns
-        -------
-            Graph: easygraph.Graph, the linegraph of the hypergraph.
-
-        """
-        edge_adjacency = self.edge_adjacency_matrix(s=s, weight=weight)
-        graph = eg.from_scipy_sparse_matrix(edge_adjacency)
-        return graph
+        return _views.expansion(self, s, weight, edges=True)
 
     def get_clique_expansion(self, s=1, weight=True):
+        """Project onto the original vertices, retaining isolates.
+
+        Join distinct vertices appearing together in at least s hyperedges.
+        With weight=True, store the number of shared hyperedges.
         """
-        Get the linegraph of the hypergraph based on the clique expansion.
-        The hypergraph nodes will be the vertices of the line
-        graph. Two vertices are connected if the nodes they correspond to share
-        at least s incident hyper edges.
-
-        Parameters
-        ----------
-        s : Two vertices are connected if the nodes they correspond to share
-        at least s incident hyper edges.
-        edge : If edges=True (default)then the edges will be the vertices of the line
-        graph. Two vertices are connected by an s-line-graph edge if the
-        corresponding hypergraph edges intersect in at least s hypergraph nodes.
-        If edges=False, the hypergraph nodes will be the vertices of the line
-        graph.
-        weight :
-
-        Returns
-        -------
-            Graph: easygraph.Graph, the clique expansion of the hypergraph.
-
-        """
-
-        if self.cache.get("clique_expansion") is None:
-            A = self.adjacency_matrix(s=s, weight=weight)
-            graph = eg.Graph()
-            A = np.array(np.nonzero(A))
-            e1 = np.array([idx for idx in A[0]])
-            e2 = np.array([idx for idx in A[1]])
-            A = np.array([e1, e2]).T
-            graph.add_edges_from(A)
-            graph.add_nodes(list(range(0, self.num_v)))
-            self.cache["clique_expansion"] = graph
-
-        return self.cache["clique_expansion"]
+        return _views.expansion(self, s, weight, edges=False)
 
     def cluster_coefficient(self):
         g = self.get_linegraph()
@@ -2552,14 +1871,7 @@ class Hypergraph(BaseHypergraph):
             s-edge(node) components of hypergraph.
 
         """
-        if not edges:
-            g = self.get_clique_expansion()
-        else:
-            g = self.get_linegraph(s)
-        for c in eg.connected_components(g):
-            if not return_singletons and len(c) == 1:
-                continue
-            yield c
+        yield from _views.components(self, s, edges, return_singletons)
 
     @staticmethod
     def from_hypergraph_hypergcn(
@@ -2573,61 +1885,52 @@ class Hypergraph(BaseHypergraph):
         Args:
             ``hypergraph`` (``Hypergraph``): The source hypergraph.
             ``feature`` (``torch.Tensor``): The feature of the vertices.
-            ``with_mediator`` (``str``): Whether to use mediator to transform the hyperedges to edges in the graph. Defaults to ``False``.
-            ``remove_selfloop`` (``bool``): Whether to remove self-loop. Defaults to ``True``.
-            ``device`` (``torch.device``): The device to store the graph. Defaults to ``torch.device("cpu")``.
+            ``with_mediator`` (``bool``): Whether to connect the extrema to each mediator. Defaults to ``False``.
+            ``remove_selfloop`` (``bool``): Whether to remove projected self-loops. Propagation always adds a unit diagonal.
         """
 
         num_v = hypergraph.num_v
         assert (
             num_v == feature.shape[0]
         ), "The number of vertices in hypergraph and feature.shape[0] must be equal!"
-        e_list, new_e_list, new_e_weight = hypergraph.e[0], [], []
-        rv = torch.rand((feature.shape[1], 1), device=feature.device)
-        for e in e_list:
-            num_v_in_e = len(e)
-            # assert (
-            #     num_v_in_e >= 2
-            # ), "The number of vertices in an edge must be greater than or equal to 2!"
-            p = torch.mm(feature[e, :], rv).squeeze()
-            v_a_idx, v_b_idx = torch.argmax(p), torch.argmin(p)
-            if not with_mediator:
-                new_e_list.append((e[v_a_idx], e[v_b_idx]))
-                new_e_weight.append(1.0 / num_v_in_e)
+        graph = _HyperGCNGraph()
+        graph.add_nodes_from(range(num_v))
+
+        def add_pair(u, v, weight):
+            data = graph.get_edge_data(u, v)
+            if data is None:
+                graph.add_edge(u, v, weight=weight)
             else:
-                w = 1.0 / (2 * num_v_in_e - 3)
-                for mid_v_idx in range(num_v_in_e):
-                    if mid_v_idx != v_a_idx and mid_v_idx != v_b_idx:
-                        new_e_list.append([e[v_a_idx], e[mid_v_idx]])
-                        new_e_weight.append(w)
-                        new_e_list.append([e[v_b_idx], e[mid_v_idx]])
-                        new_e_weight.append(w)
-        # remove selfloop
-        if remove_selfloop:
-            new_e_list = torch.tensor(new_e_list, dtype=torch.long)
-            new_e_weight = torch.tensor(new_e_weight, dtype=torch.float)
-            e_mask = (new_e_list[:, 0] != new_e_list[:, 1]).bool()
-            new_e_list = new_e_list[e_mask].numpy().tolist()
-            new_e_weight = new_e_weight[e_mask].numpy().tolist()
+                data["weight"] += weight
 
-        _g = eg.Graph()
+        projection = None
+        for edge in hypergraph.e[0]:
+            size = len(edge)
+            if size < 2:
+                if size and not remove_selfloop:
+                    add_pair(edge[0], edge[0], 1.0)
+                continue
+            if projection is None:
+                rv = torch.rand(
+                    (feature.shape[1], 1), device=feature.device, dtype=feature.dtype
+                )
+                # Transfer one score per vertex once, before selecting endpoints.
+                projection = _numpy_features(feature.detach() @ rv)
+            scores = projection[edge, 0]
+            u, v = edge[scores.argmax()], edge[scores.argmin()]
+            if u == v:
+                if with_mediator:
+                    # The mediator construction needs two distinct extrema.
+                    v = edge[-1]
+                elif remove_selfloop:
+                    continue
+            weight = 1.0 / (2 * size - 3 if with_mediator else size)
+            add_pair(u, v, weight)
+            if with_mediator:
+                for middle in edge:
+                    if middle != u and middle != v:
+                        add_pair(u, middle, weight)
+                        add_pair(v, middle, weight)
 
-        _g.add_nodes(list(range(0, num_v)))
-        for (
-            e,
-            w,
-        ) in zip(new_e_list, new_e_weight):
-            if _g.has_edge(e[0], e[1]):
-                _g.add_edge(e[0], e[1], weight=(w + _g.adj[e[0]][e[1]]["weight"]))
-            else:
-                _g.add_edge(e[0], e[1], weight=w)
-        now_edges = []
-        now_weight = []
-        for e in _g.edges:
-            now_edges.append((e[0], e[1]))
-            now_weight.append(e[2]["weight"])
-        now_edges.extend([(i, i) for i in range(num_v)])
-        now_weight.extend([1.0] * num_v)
-        _g.cache["e_both_side"] = (now_edges, now_weight)
-
-        return _g
+        _ = graph.e_both_side
+        return graph

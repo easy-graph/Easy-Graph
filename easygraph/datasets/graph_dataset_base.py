@@ -3,12 +3,16 @@
 from __future__ import absolute_import
 
 import abc
+import filecmp
 import hashlib
 import os
-import sys
 import traceback
 
-from ..utils import retry_method_with_fix
+from copy import copy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from ._snap import _publish
 from .utils import download
 from .utils import extract_archive
 from .utils import get_download_dir
@@ -17,20 +21,10 @@ from .utils import makedirs
 
 class EasyGraphDataset(object):
     r"""The basic EasyGraph dataset for creating graph datasets.
-    This class defines a basic template class for EasyGraph Dataset.
-    The following steps will be executed automatically:
-
-      1. Check whether there is a dataset cache on disk
-         (already processed and stored on the disk) by
-         invoking ``has_cache()``. If true, goto 5.
-      2. Call ``download()`` to download the data if ``url`` is not None.
-      3. Call ``process()`` to process the data.
-      4. Call ``save()`` to save the processed dataset on disk and goto 6.
-      5. Call ``load()`` to load the processed dataset from disk.
-      6. Done.
-
-    Users can overwrite these functions with their
-    own data processing logic.
+    If ``has_cache()`` succeeds, call ``load()``. Otherwise reuse the raw
+    files or call ``download()`` when required. ``force_reload=True`` bypasses
+    both checks. Run ``process()`` once, then call ``save()`` for a new load.
+    Subclasses can override these methods to customize data processing.
 
     Parameters
     ----------
@@ -56,9 +50,7 @@ class EasyGraphDataset(object):
     verbose : bool
         Whether to print out progress information
     transform : callable, optional
-        A transform that takes in a :class:`~dgl.DGLGraph` object and returns
-        a transformed version. The :class:`~dgl.DGLGraph` object will be
-        transformed before every access.
+        Transform to apply to the graph on each access.
 
     """
 
@@ -96,7 +88,7 @@ class EasyGraphDataset(object):
     def download(self):
         r"""Overwrite to realize your own logic of downloading data.
 
-        It is recommended to download the to the :obj:`self.raw_dir`
+        It is recommended to download to the :obj:`self.raw_dir`
         folder. Can be ignored if the dataset is
         already in :obj:`self.raw_dir`.
         """
@@ -137,57 +129,42 @@ class EasyGraphDataset(object):
         """
         return False
 
-    @retry_method_with_fix(download)
+    def _has_raw_data(self, path):
+        """Subclasses with known inputs can check the individual files."""
+        return os.path.isfile(path) or (os.path.isdir(path) and bool(os.listdir(path)))
+
     def _download(self):
-        """Download dataset by calling ``self.download()``
-        if the dataset does not exists under ``self.raw_path``.
-
-        By default ``self.raw_path = os.path.join(self.raw_dir, self.name)``
-        One can overwrite ``raw_path()`` function to change the path.
-        """
-
-        if os.path.exists(self.raw_path):  # pragma: no cover
+        """Let download errors propagate so an incomplete load cannot succeed."""
+        if not self._force_reload and self._has_raw_data(self.raw_path):
             return
 
         makedirs(self.raw_dir)
         self.download()
 
     def _load(self):
-        """Entry point from __init__ to load the dataset.
-
-        If cache exists:
-
-          - Load the dataset from saved dgl graph and information files.
-          - If loading process fails, re-download and process the dataset.
-
-        else:
-
-          - Download the dataset if needed.
-          - Process the dataset and build the dgl graph.
-          - Save the processed dataset into files.
-        """
-
+        """Recover unreadable caches without retrying errors in user processing."""
         load_flag = not self._force_reload and self.has_cache()
         if load_flag:
             try:
                 self.load()
-                self.process()
-                if self.verbose:
-                    print("Done loading data from cached files.")
-            except KeyboardInterrupt:
-                raise
-            except:
+            except Exception:
                 load_flag = False
                 if self.verbose:
                     print(traceback.format_exc())
                     print("Loading from cache failed, re-processing.")
 
+        self._needs_processing = True
         if not load_flag:
             self._download()
+        if self._needs_processing:
             self.process()
+            self._needs_processing = False
+        if not load_flag:
             self.save()
             if self.verbose:
                 print("Done saving data into cached files.")
+        elif self.verbose:
+            print("Done loading data from cached files.")
 
     def _get_hash(self):
         """Compute the hash of the input tuple
@@ -273,7 +250,7 @@ class EasyGraphBuiltinDataset(EasyGraphDataset):
         Specifying the directory that will store the
         downloaded data or the directory that
         already stores the input data.
-        Default: ~/.dgl/
+        Default: ~/.EasyGraphData/
     hash_key : tuple
         A tuple of values as the input for the hash function.
         Users can distinguish instances (and their caches on the disk)
@@ -281,12 +258,14 @@ class EasyGraphBuiltinDataset(EasyGraphDataset):
     force_reload : bool
         Whether to reload the dataset. Default: False
     verbose : bool
-        Whether to print out progress information. Default: False
+        Whether to print out progress information. Default: True
     transform : callable, optional
-        A transform that takes in a :class:`~dgl.DGLGraph` object and returns
-        a transformed version. The :class:`~dgl.DGLGraph` object will be
-        transformed before every access.
+        Transform to apply to the graph on each access.
     """
+
+    _raw_files = ()
+    _archive_suffix = ".zip"
+    _needs_processing = False
 
     def __init__(
         self,
@@ -310,9 +289,92 @@ class EasyGraphBuiltinDataset(EasyGraphDataset):
             transform=transform,
         )
 
+    def load(self):
+        """Legacy cache markers alone cannot supply inputs to process()."""
+        if not self._has_raw_data(self.raw_path):
+            raise FileNotFoundError(f"Missing raw files for {self.name}")
+
+    def _has_raw_data(self, path):
+        if self._raw_files:
+            files = self._raw_files
+        elif self.name == "cora_binary":
+            files = ("graphs.txt", "labels.txt", "pmpds.pkl")
+        elif self.name in ("cora_v2", "citeseer", "pubmed"):
+            parts = ("x", "y", "tx", "ty", "allx", "ally", "graph", "test.index")
+            files = [f"ind.{self.name}.{part}" for part in parts]
+        elif self.name == "ppi" and hasattr(self, "mode"):
+            parts = ("graph.json", "labels.npy", "feats.npy", "graph_id.npy")
+            files = [f"{self.mode}_{part}" for part in parts]
+        else:
+            return super()._has_raw_data(path)
+        for filename in files:
+            file_path = os.path.join(path, filename)
+            if not os.path.isfile(file_path):
+                return False
+            # A single edgeless Cora graph can have a zero-byte edge list.
+            if filename != "graphs.txt" and not os.path.getsize(file_path):
+                return False
+        return True
+
+    def _fetch_archive(self, archive, extracted):
+        download(self.url, path=archive)
+        extract_archive(archive, extracted)
+
     def download(self):
-        r"""Automatically download data and extract it."""
-        if self.url is not None:
-            zip_file_path = os.path.join(self.raw_dir, self.name + ".zip")
-            download(self.url, path=zip_file_path)
-            extract_archive(zip_file_path, self.raw_path)
+        """Parse the staged inputs once before publishing the new cache."""
+        if self.url is None:
+            return
+        filename = self.name + self._archive_suffix
+        with TemporaryDirectory(dir=self.raw_dir) as tmp:
+            archive = os.path.join(tmp, filename)
+            extracted = os.path.join(tmp, self.name)
+            self._fetch_archive(archive, extracted)
+            if not self._has_raw_data(extracted):
+                raise ValueError(f"Incomplete archive for {self.name}")
+            pending = self._cache_updates(Path(extracted), Path(archive))
+
+            # A direct download() must leave the already loaded graph alone.
+            dataset = self if self._needs_processing else copy(self)
+            raw_dir, save_dir = self._raw_dir, self._save_dir
+            dataset._raw_dir = tmp
+            if save_dir == raw_dir:  # PPI reads its inputs via save_path.
+                dataset._save_dir = tmp
+            try:
+                dataset.process()
+            finally:
+                dataset._raw_dir, dataset._save_dir = raw_dir, save_dir
+
+            for target in pending:
+                target.parent.mkdir(parents=True, exist_ok=True)
+            _publish(pending)
+            self._needs_processing = False
+
+    def _cache_updates(self, extracted, archive):
+        """Check for conflicts before building a graph or moving any files."""
+        raw = Path(self.raw_path)
+        cached = Path(self.raw_dir) / archive.name
+        pending = {}
+        new_directory = not raw.exists()
+        files = () if new_directory else extracted.rglob("*")
+        for source in files:
+            if not source.is_file():
+                continue
+            target = raw / source.relative_to(extracted)
+            if not self._force_reload and target.is_file() and target.stat().st_size:
+                if filecmp.cmp(source, target, shallow=False):
+                    continue
+                if self.name == "reddit" and cached.is_file():
+                    # Reddit falls back here after a failed local ZIP recovery.
+                    # Serve the staged graph without changing either local copy.
+                    return {}
+                raise ValueError(
+                    f"{target} differs from the download. "
+                    "Use force_reload=True to replace existing data."
+                )
+            pending[target] = source
+        if self._force_reload or not cached.exists() or not cached.stat().st_size:
+            pending[cached] = archive
+        if new_directory:
+            # Install the entire new directory last, so only files need rollback.
+            pending[raw] = extracted
+        return pending

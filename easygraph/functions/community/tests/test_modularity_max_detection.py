@@ -55,12 +55,23 @@ class TestGreedyModularityCommunities(unittest.TestCase):
         self.assertSetEqual(flat_nodes, set(self.graph_disconnected.nodes))
 
     def test_communities_single_node(self):
-        with self.assertRaises(SystemExit):
-            eg.functions.community.greedy_modularity_communities(self.graph_single_node)
+        groups = eg.greedy_modularity_communities(self.graph_single_node)
+        self.assertEqual(groups, [{42}])
 
     def test_communities_empty_graph(self):
-        with self.assertRaises(SystemExit):
-            eg.functions.community.greedy_modularity_communities(self.graph_empty)
+        self.assertEqual(eg.greedy_modularity_communities(self.graph_empty), [])
+        self.graph_empty.add_nodes_from(["router", 7, (1, 2)])
+        self.assertEqual(
+            eg.greedy_modularity_communities(self.graph_empty),
+            [{"router"}, {7}, {(1, 2)}],
+        )
+
+    def test_directed_bridge(self):
+        graph = eg.DiGraph()
+        for u, v, w in [(0, 1, 8), (2, 3, 8), (1, 2, 1)]:
+            graph.add_edge(u, v, weight=w)
+        groups = eg.greedy_modularity_communities(graph, weight="weight")
+        self.assertCountEqual(groups, [{0, 1}, {2, 3}])
 
     def test_correct_partition_disjoint(self):
         result = eg.functions.community.greedy_modularity_communities(

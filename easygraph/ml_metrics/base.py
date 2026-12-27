@@ -68,6 +68,13 @@ def format_metric_configs(task: str, metric_configs: List[Union[str, Dict[str, d
     return metric_list
 
 
+def _batch_labels(y_true, y_pred):
+    from .classification import _format_inputs
+
+    # Snapshot labels only. Callers may reuse their input buffers.
+    return tuple(t.clone() for t in _format_inputs(y_true, y_pred))
+
+
 class BaseEvaluator:
     r"""The base class for task-specified metric evaluators.
 
@@ -104,33 +111,25 @@ class BaseEvaluator:
     def validate_add_batch(
         self, batch_y_true: torch.Tensor, batch_y_pred: torch.Tensor
     ):
-        import numpy as np
-
         r"""Add batch data for validation.
 
         Args:
             ``batch_y_true`` (``torch.Tensor``): The ground truth data. Size :math:`(N_{batch}, -)`.
             ``batch_y_pred`` (``torch.Tensor``): The predicted data. Size :math:`(N_{batch}, -)`.
         """
-        batch_res = self.func_list[self.validate_index](
-            batch_y_true, batch_y_pred, ret_batch=True
-        )
-        batch_res = np.array(batch_res)
-        if len(batch_res.shape) == 1:
-            batch_res = batch_res[:, np.newaxis]
-        self.validate_res.append(batch_res)
+        self.validate_res.append(_batch_labels(batch_y_true, batch_y_pred))
 
     def validate_epoch_res(self):
         r"""For all added batch data, return the result of the evaluation on the specified ``validate_index``-th metric.
         """
-        import numpy as np
-
-        if self.validate_res == [] and self.last_validate_res is not None:
+        if not self.validate_res and self.last_validate_res is not None:
             return self.last_validate_res
-        assert self.validate_res != [], "No batch data added for validation."
-        self.last_validate_res = np.vstack(self.validate_res).mean(0).item()
-        # clear batch cache
-        self.validate_res = []
+        assert self.validate_res, "No batch data added for validation."
+        labels, predictions = zip(*self.validate_res)
+        self.last_validate_res = self.validate(
+            torch.cat(labels), torch.cat(predictions)
+        )
+        self.validate_res.clear()
         return self.last_validate_res
 
     def test_add_batch(self, batch_y_true: torch.Tensor, batch_y_pred: torch.Tensor):
@@ -140,44 +139,19 @@ class BaseEvaluator:
             ``batch_y_true`` (``torch.Tensor``): The ground truth data. Size :math:`(N_{batch}, -)`.
             ``batch_y_pred`` (``torch.Tensor``): The predicted data. Size :math:`(N_{batch}, -)`.
         """
-        import numpy as np
-
-        for name, func in zip(self.marker_list, self.func_list):
-            batch_res = func(batch_y_true, batch_y_pred, ret_batch=True)
-            if not isinstance(batch_res, tuple):
-                batch_res = np.array(batch_res)
-                if len(batch_res.shape) == 1:
-                    batch_res = batch_res[:, np.newaxis]
-                self.test_res_dict[name].append(batch_res)
-            else:
-                if self.test_res_dict[name] == []:
-                    self.test_res_dict[name] = [list() for _ in range(len(batch_res))]
-                for idx, batch_sub_res in enumerate(batch_res):
-                    batch_sub_res = np.array(batch_sub_res)
-                    if len(batch_sub_res.shape) == 1:
-                        batch_sub_res = batch_sub_res[:, np.newaxis]
-                    self.test_res_dict[name][idx].append(batch_sub_res)
+        labels, predictions = _batch_labels(batch_y_true, batch_y_pred)
+        self.test_res_dict["labels"].append(labels)
+        self.test_res_dict["predictions"].append(predictions)
 
     def test_epoch_res(self):
         r"""For all added batch data, return results of the evaluation on all the ml_metrics in ``metric_configs``.
         """
-        import numpy as np
-
-        if self.test_res_dict == {} and self.last_test_res is not None:
-            return self.last_test_res
-        assert self.test_res_dict != {}, "No batch data added for testing."
-        for name, res_list in self.test_res_dict.items():
-            if not isinstance(res_list[0], list):
-                self.last_test_res[name] = (
-                    np.vstack(res_list).mean(0).squeeze().tolist()
-                )
-            else:
-                self.last_test_res[name] = [
-                    np.vstack(sub_res_list).mean(0).squeeze().tolist()
-                    for sub_res_list in res_list
-                ]
-        # clear batch cache
-        self.test_res_dict = defaultdict(list)
+        if self.test_res_dict:
+            self.last_test_res = self.test(
+                torch.cat(self.test_res_dict["labels"]),
+                torch.cat(self.test_res_dict["predictions"]),
+            )
+            self.test_res_dict.clear()
         return self.last_test_res
 
     def validate(self, y_true: torch.LongTensor, y_pred: torch.Tensor):

@@ -78,8 +78,9 @@ def default_size(
     _font_size = 20 * np.exp(-num_v / 100)
     v_size = fill_sizes(v_size, _v_size, num_v)
     v_line_width = fill_sizes(v_line_width, _v_line_width, num_v)
-    print("len(e_list):", e_list)
-    e_line_width = fill_sizes(e_line_width, _e_line_width, len(e_list))
+    e_line_width = (
+        fill_sizes(e_line_width, _e_line_width, len(e_list)) if len(e_list) else []
+    )
 
     font_size = _font_size if font_size is None else font_size
 
@@ -212,6 +213,8 @@ def default_hypergraph_strength(
 def fill_color(
     custom_color: Optional[Union[str, list]], default_color: Any, length: int
 ):
+    if length == 0:
+        return []
     if custom_color is None:
         return [default_color] * length
     elif isinstance(custom_color, list):

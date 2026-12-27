@@ -1,3 +1,5 @@
+import os
+
 import easygraph as eg
 
 from .graph_dataset_base import EasyGraphDataset
@@ -21,7 +23,7 @@ class KarateClubDataset(EasyGraphDataset):
     Karate Club dataset statistics:
 
     - Nodes: 34
-    - Edges: 156
+    - Edges: 78 (undirected)
     - Number of Classes: 2
 
     Parameters
@@ -45,7 +47,14 @@ class KarateClubDataset(EasyGraphDataset):
     """
 
     def __init__(self, transform=None):
-        super(KarateClubDataset, self).__init__(name="karate_club", transform=transform)
+        # Keep the usual directory metadata without creating a download directory.
+        raw_dir = os.environ.get(
+            "EG_DOWNLOAD_DIR", os.path.join(os.path.expanduser("~"), ".EasyGraphData")
+        )
+        super().__init__(name="karate_club", raw_dir=raw_dir, transform=transform)
+
+    def _load(self):
+        self.process()
 
     def process(self):
         import numpy as np
@@ -82,7 +91,8 @@ class KarateClubDataset(EasyGraphDataset):
 
             - ``ndata['label']``: ground truth labels
         """
-        assert idx == 0, "This dataset has only one graph"
+        if idx != 0:
+            raise IndexError("This dataset has only one graph")
         if self._transform is None:
             return self._graph
         else:

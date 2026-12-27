@@ -2,10 +2,11 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from torch_geometric.nn.conv import MessagePassing
+
 from easygraph.nn.convs.common import MLP
 from easygraph.nn.convs.pma import PMA
-from torch_geometric.nn.conv import MessagePassing
-from torch_scatter import scatter
+from easygraph.nn.convs.pma import scatter
 
 
 class HalfNLHconv(MessagePassing):
@@ -71,32 +72,35 @@ class HalfNLHconv(MessagePassing):
         if self.attention:
             self.prop.reset_parameters()
         else:
-            if not (self.f_enc.__class__.__name__ is "Identity"):
+            if not isinstance(self.f_enc, nn.Identity):
                 self.f_enc.reset_parameters()
-            if not (self.f_dec.__class__.__name__ is "Identity"):
+            if not isinstance(self.f_dec, nn.Identity):
                 self.f_dec.reset_parameters()
 
     #         self.bn.reset_parameters()
 
-    def forward(self, x, edge_index, norm, aggr="add"):
+    def forward(self, x, edge_index, norm, aggr="add", *, size=None):
         """
         input -> MLP -> Prop
         """
 
         if self.attention:
-            x = self.prop(x, edge_index)
+            x = self.prop(x, edge_index, size=size, norm=norm)
         else:
             x = F.relu(self.f_enc(x))
             x = F.dropout(x, p=self.dropout, training=self.training)
-            x = self.propagate(edge_index, x=x, norm=norm, aggr=aggr)
+            # PyG excludes 'aggr' from the arguments forwarded to aggregate().
+            x = self.propagate(edge_index, x=x, norm=norm, reduction=aggr, size=size)
             x = F.relu(self.f_dec(x))
 
         return x
 
     def message(self, x_j, norm):
-        return norm.view(-1, 1) * x_j
+        return x_j if norm is None else norm.reshape(-1, 1) * x_j
 
-    def aggregate(self, inputs, index, dim_size=None, aggr="sum"):
+    def aggregate(
+        self, inputs, index, dim_size=None, aggr="sum", size=None, *, reduction=None
+    ):
         r"""Aggregates messages from neighbors as
         :math:`\square_{j \in \mathcal{N}(i)}`.
 
@@ -107,6 +111,9 @@ class HalfNLHconv(MessagePassing):
         that support "add", "mean" and "max" operations as specified in
         :meth:`__init__` by the :obj:`aggr` argument.
         """
-        #         ipdb.set_trace()
-
-        return scatter(inputs, index, dim=self.node_dim, reduce=aggr)
+        if reduction is not None:
+            aggr = reduction
+        # PyG can default dim_size to the source count on bipartite inputs.
+        if size is not None:
+            dim_size = size[1]
+        return scatter(inputs, index, dim=self.node_dim, dim_size=dim_size, reduce=aggr)

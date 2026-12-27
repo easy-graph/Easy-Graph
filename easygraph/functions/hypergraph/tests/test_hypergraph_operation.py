@@ -1,14 +1,13 @@
-import math
 import unittest
+
+from importlib.util import find_spec
 
 import easygraph as eg
 
-from easygraph.utils.exception import EasyGraphError
 
-
+@unittest.skipIf(find_spec("torch") is None, "Hypergraph requires PyTorch")
 class test_hypergraph_operation(unittest.TestCase):
     def setUp(self):
-        self.g = eg.get_graph_karateclub()
         self.edges = [(1, 2), (8, 4)]
         self.hg = [
             eg.Hypergraph(num_v=10, e_list=self.edges, e_property=None),
@@ -18,7 +17,8 @@ class test_hypergraph_operation(unittest.TestCase):
 
     def test_hypergraph_operation(self):
         for i in self.hg:
-            print(eg.hypergraph_density(i))
+            expected = len(i.e[0]) / (2**i.num_v - 1)
+            self.assertAlmostEqual(eg.hypergraph_density(i), expected)
             i.draw(v_color="#e6928f", e_color="#4e9595")
 
     def test_basic_density(self):

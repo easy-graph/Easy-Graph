@@ -1,8 +1,11 @@
 import unittest
 
+from importlib.util import find_spec
+
 import easygraph as eg
 
 
+@unittest.skipIf(find_spec("torch") is None, "Hypergraph requires PyTorch")
 class TestHypergraphDegreeCentrality(unittest.TestCase):
     def test_basic_degree_centrality(self):
         hg = eg.Hypergraph(num_v=4, e_list=[(0, 1), (1, 2), (2, 3), (0, 2)])

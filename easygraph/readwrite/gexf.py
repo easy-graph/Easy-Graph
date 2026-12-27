@@ -1,6 +1,7 @@
 import itertools
 import time
 
+from io import BufferedIOBase
 from xml.etree.ElementTree import Element
 from xml.etree.ElementTree import ElementTree
 from xml.etree.ElementTree import SubElement
@@ -13,6 +14,10 @@ from easygraph.utils import *
 
 
 __all__ = ["write_gexf", "relabel_gexf_graph", "generate_gexf", "read_gexf"]
+
+# Keep the multigraph key separate from all user attribute names.
+_EDGE_KEY = object()
+_EDGE_DATA_PREFIX = "easygraph_data_"
 
 
 def write_gexf(G, path, encoding="utf-8", prettyprint=True, version="1.2draft"):
@@ -206,6 +211,13 @@ class GEXF:
         self.xml_type = dict(types)
         self.python_type = dict(reversed(a) for a in types)
 
+    def _infer_time(self, value):
+        for kind in ("long", "double", "string"):
+            try:
+                return kind, self.python_type[kind](value)
+            except ValueError:
+                continue
+
     # http://www.w3.org/TR/xmlschema-2/#boolean
     convert_bool = {
         "true": True,
@@ -284,8 +296,8 @@ class GEXFWriter(GEXF):
 
     def add_graph(self, G):
         # first pass through G collecting edge ids
-        for u, v, dd in G.edges:
-            eid = dd.get("id")
+        for edge in G.edges:
+            eid = edge[-1].get("id")
             if eid is not None:
                 self.all_edge_ids.add(str(eid))
         # set graph attributes
@@ -300,9 +312,29 @@ class GEXFWriter(GEXF):
             default = "undirected"
         name = G.graph.get("name", "")
         graph_element = Element("graph", defaultedgetype=default, mode=mode, name=name)
+        self.infer_timeformat = G.graph.get("timeformat") is None
+        if not self.infer_timeformat:
+            graph_element.set("timeformat", G.graph["timeformat"])
         self.graph_element = graph_element
+        for name in ("start", "end"):
+            value = G.graph.get(name)
+            if value is not None:
+                graph_element.set(name, str(value))
+                # Graph ranges read from XML retain their original text.
+                if self.infer_timeformat and isinstance(value, str):
+                    _, value = self._infer_time(value)
+                self.alter_graph_mode_timeformat(value)
         self.add_nodes(G, graph_element)
         self.add_edges(G, graph_element)
+        # A default may have no explicit values of its type anywhere in G.
+        for kind in ("node", "edge"):
+            defaults = G.graph.get(f"{kind}_default", {})
+            for title, value in defaults.items():
+                if value is None:
+                    continue
+                attr_type = self.xml_type[type(value)]
+                if (title, attr_type) not in self.attr[kind]["dynamic"]:
+                    self.get_attr_id(title, attr_type, kind, defaults, "static")
         self.xml.append(graph_element)
 
     def add_nodes(self, G, graph_element):
@@ -345,21 +377,25 @@ class GEXFWriter(GEXF):
         graph_element.append(nodes_element)
 
     def get_attr_id(self, title, attr_type, edge_or_node, default, mode):
-        # find the id of the attribute or generate a new id
+        # Parallel edges may have both integer and string keys.
+        attributes = self.attr[edge_or_node][mode]
         try:
-            return self.attr[edge_or_node][mode][title]
+            return attributes[title, attr_type]
         except KeyError:
             # generate new id
             new_id = str(next(self.attr_id))
-            self.attr[edge_or_node][mode][title] = new_id
-            attr_kwargs = {"id": new_id, "title": title, "type": attr_type}
-            attribute = Element("attribute", **attr_kwargs)
-            # add subelement for data default value if present
-            default_title = default.get(title)
-            if default_title is not None:
-                default_element = Element("default")
-                default_element.text = str(default_title)
-                attribute.append(default_element)
+            # Earlier files used the title easygraph_key for structural keys.
+            # Mark user data of that name by its GEXF attribute id.
+            if edge_or_node == "edge" and title == "easygraph_key":
+                new_id = _EDGE_DATA_PREFIX + new_id
+            attributes[title, attr_type] = new_id
+            name = "easygraph_key" if title is _EDGE_KEY else str(title)
+            attribute = Element("attribute", id=new_id, title=name, type=attr_type)
+            value = default.get(title)
+            if self.xml_type.get(type(value)) == attr_type:
+                SubElement(attribute, "default").text = (
+                    str(value).lower() if attr_type == "boolean" else str(value)
+                )
             # new insert it into the XML
             attributes_element = None
             for a in self.graph_element.findall("attributes"):
@@ -377,32 +413,20 @@ class GEXFWriter(GEXF):
         return new_id
 
     def add_edges(self, G, graph_element):
-        def edge_key_data(G):
-            if G.is_multigraph():
-                for u, v, key, data in G.edges:
-                    edge_data = data.copy()
-                    edge_data.update(key=key)
-                    edge_id = edge_data.pop("id", None)
-                    if edge_id is None:
-                        edge_id = next(self.edge_id)
-                        while str(edge_id) in self.all_edge_ids:
-                            edge_id = next(self.edge_id)
-                        self.all_edge_ids.add(str(edge_id))
-                    yield u, v, edge_id, edge_data
-            else:
-                for u, v, data in G.edges:
-                    edge_data = data.copy()
-                    edge_id = edge_data.pop("id", None)
-                    if edge_id is None:
-                        edge_id = next(self.edge_id)
-                        while str(edge_id) in self.all_edge_ids:
-                            edge_id = next(self.edge_id)
-                        self.all_edge_ids.add(str(edge_id))
-                    yield u, v, edge_id, edge_data
-
         edges_element = Element("edges")
-        for u, v, key, edge_data in edge_key_data(G):
-            kw = {"id": str(key)}
+        multigraph = G.is_multigraph()
+        for edge in G.edges:
+            u, v = edge[:2]
+            edge_data = edge[-1].copy()
+            if multigraph:
+                edge_data[_EDGE_KEY] = edge[2]
+            edge_id = edge_data.pop("id", None)
+            if edge_id is None:
+                edge_id = next(self.edge_id)
+                while str(edge_id) in self.all_edge_ids:
+                    edge_id = next(self.edge_id)
+                self.all_edge_ids.add(str(edge_id))
+            kw = {"id": str(edge_id)}
             try:
                 edge_label = edge_data.pop("label")
                 kw["label"] = str(edge_label)
@@ -450,8 +474,8 @@ class GEXFWriter(GEXF):
             return data
         mode = "static"
         for k, v in data.items():
-            # rename generic multigraph key to avoid any name conflict
-            if k == "key":
+            # Preserve the historical node alias. Edge data keeps its own key.
+            if node_or_edge == "node" and k == "key" and "easygraph_key" not in data:
                 k = "easygraph_key"
             val_type = type(v)
             if val_type not in self.xml_type:
@@ -462,11 +486,9 @@ class GEXFWriter(GEXF):
                     val_type = type(val)
                     if start is not None or end is not None:
                         mode = "dynamic"
-                        self.alter_graph_mode_timeformat(start)
-                        self.alter_graph_mode_timeformat(end)
                         break
                 attr_id = self.get_attr_id(
-                    str(k), self.xml_type[val_type], node_or_edge, default, mode
+                    k, self.xml_type[val_type], node_or_edge, default, mode
                 )
                 for val, start, end in v:
                     e = Element("attvalue")
@@ -482,14 +504,16 @@ class GEXFWriter(GEXF):
                             e.attrib["value"] = "-INF"
                     if start is not None:
                         e.attrib["start"] = str(start)
+                        self.alter_graph_mode_timeformat(start)
                     if end is not None:
                         e.attrib["end"] = str(end)
+                        self.alter_graph_mode_timeformat(end)
                     attvalues.append(e)
             else:
                 # static data
                 mode = "static"
                 attr_id = self.get_attr_id(
-                    str(k), self.xml_type[val_type], node_or_edge, default, mode
+                    k, self.xml_type[val_type], node_or_edge, default, mode
                 )
                 e = Element("attvalue")
                 e.attrib["for"] = attr_id
@@ -514,21 +538,14 @@ class GEXFWriter(GEXF):
         if viz:
             color = viz.get("color")
             if color is not None:
-                if self.VERSION == "1.1":
-                    e = Element(
-                        f"{{{self.NS_VIZ}}}color",
-                        r=str(color.get("r")),
-                        g=str(color.get("g")),
-                        b=str(color.get("b")),
-                    )
-                else:
-                    e = Element(
-                        f"{{{self.NS_VIZ}}}color",
-                        r=str(color.get("r")),
-                        g=str(color.get("g")),
-                        b=str(color.get("b")),
-                        a=str(color.get("a")),
-                    )
+                e = Element(
+                    f"{{{self.NS_VIZ}}}color",
+                    r=str(color.get("r")),
+                    g=str(color.get("g")),
+                    b=str(color.get("b")),
+                )
+                if self.VERSION != "1.1" and color.get("a") is not None:
+                    e.set("a", str(color["a"]))
                 element.append(e)
 
             size = viz.get("size")
@@ -600,26 +617,41 @@ class GEXFWriter(GEXF):
         return node_or_edge_data
 
     def alter_graph_mode_timeformat(self, start_or_end):
-        if self.graph_element.get("mode") == "static":
-            if start_or_end is not None:
-                if isinstance(start_or_end, str):
-                    timeformat = "date"
-                elif isinstance(start_or_end, float):
-                    timeformat = "double"
-                elif isinstance(start_or_end, int):
-                    timeformat = "long"
-                else:
-                    raise AssertionError(
-                        "timeformat should be of the type int, float or str"
-                    )
-                self.graph_element.set("timeformat", timeformat)
-                self.graph_element.set("mode", "dynamic")
+        if start_or_end is None:
+            return
+        self.graph_element.set("mode", "dynamic")
+        if not self.infer_timeformat:
+            return
+        timeformat = self.graph_element.get("timeformat")
+        if timeformat is None:
+            if isinstance(start_or_end, str):
+                timeformat = "date"
+            elif isinstance(start_or_end, float):
+                timeformat = "double"
+            elif isinstance(start_or_end, int):
+                timeformat = "long"
+            else:
+                raise AssertionError(
+                    "timeformat should be of the type int, float or str"
+                )
+            self.graph_element.set("timeformat", timeformat)
+        elif timeformat == "long" and isinstance(start_or_end, float):
+            self.graph_element.set("timeformat", "double")
 
+    @open_file(1, mode="wb")
     def write(self, fh):
         if self.prettyprint:
             self.indent(self.xml)
         document = ElementTree(self.xml)
-        document.write(fh, encoding=self.encoding, xml_declaration=True)
+        encoding = self.encoding
+        # open_file opens paths (including compressed files) in binary mode.
+        if (
+            encoding
+            and encoding.lower() == "unicode"
+            and isinstance(fh, BufferedIOBase)
+        ):
+            encoding = "utf-8"
+        document.write(fh, encoding=encoding, xml_declaration=True)
 
     def indent(self, elem, level=0):
         i = "\n" + "  " * level
@@ -645,8 +677,6 @@ class GEXFReader(GEXF):
     def __init__(self, node_type=None, version="1.2draft"):
         self.construct_types()
         self.node_type = node_type
-        # assume simple graph and test for multigraph on read
-        self.simple_graph = True
         self.set_version(version)
 
     def __call__(self, stream):
@@ -663,6 +693,7 @@ class GEXFReader(GEXF):
         raise EasyGraphError("No <graph> element in GEXF file.")
 
     def make_graph(self, graph_xml):
+        self.simple_graph = True
         edgedefault = graph_xml.get("defaultedgetype", None)
         if edgedefault == "directed":
             G = eg.MultiDiGraph()
@@ -687,7 +718,9 @@ class GEXFReader(GEXF):
 
         # timeformat
         self.timeformat = graph_xml.get("timeformat")
-        if self.timeformat == "date":
+        if self.timeformat is not None:
+            G.graph["timeformat"] = self.timeformat
+        if self.timeformat in ("date", "dateTime"):
             self.timeformat = "string"
 
         # node and edge attributes
@@ -729,8 +762,53 @@ class GEXFReader(GEXF):
         # add edges
         edges_element = graph_xml.find(f"{{{self.NS_GEXF}}}edges")
         if edges_element is not None:
+            # XML ids are strings. Only structural keys can claim an auto key.
+            has_numeric_keys = any(
+                a["title"] is _EDGE_KEY and self.python_type.get(a["type"]) is not str
+                for a in edge_attr.values()
+            )
+            pending = [] if has_numeric_keys else None
+            reverse_edges = []
             for edge_xml in edges_element.findall(f"{{{self.NS_GEXF}}}edge"):
-                self.add_edge(G, edge_xml, edge_attr)
+                # An automatic mutual key has to be free in both directions
+                # even when the XML declares no numeric structural keys.
+                if pending is None and edge_xml.get("type") == "mutual":
+                    pending = []
+                reverse = self.add_edge(G, edge_xml, edge_attr, pending)
+                if reverse is not None:
+                    reverse_edges.append(reverse)
+
+            # Reserve both directions of mutual edges, including those seen
+            # before the first unkeyed edge. Insert originals in XML order.
+            next_keys = {}
+            if pending:
+                reserved = {
+                    (u, v, k) for u, v, k, _ in reverse_edges if not isinstance(k, str)
+                }
+                directed = G.is_directed()
+                for u, v, key, _, mutual in pending:
+                    if key is not None and not isinstance(key, str):
+                        reserved.add((u, v, key))
+                        if mutual or not directed:
+                            reserved.add((v, u, key))
+                for u, v, key, data, mutual in pending:
+                    assigned = self._insert_edge(
+                        G, u, v, key, data, next_keys, reserved, mutual
+                    )
+                    if mutual:
+                        reverse_edges.append((v, u, assigned, data))
+                        if key is None:
+                            reserved.add((v, u, assigned))
+
+            # Keep every free reverse key before reassigning collisions.
+            conflicts = []
+            for u, v, key, data in reverse_edges:
+                if key is not None and G.has_edge(u, v, key):
+                    conflicts.append((u, v, data))
+                else:
+                    self._insert_edge(G, u, v, key, data, next_keys)
+            for u, v, data in conflicts:
+                self._insert_edge(G, u, v, None, data, next_keys)
 
         # switch to Graph or DiGraph if no parallel edges were found.
         if self.simple_graph:
@@ -775,19 +853,26 @@ class GEXFReader(GEXF):
 
         G.add_node(node_id, **data)
 
+    def _decode_time(self, value):
+        if value is None:
+            return None
+        if self.timeformat is None:
+            # An integer in an older file can still be followed by a fraction.
+            kind, result = self._infer_time(value)
+            if kind != "long":
+                self.timeformat = kind
+            return result
+        return self.python_type[self.timeformat](value)
+
     def add_start_end(self, data, xml):
-        # start and end times
-        ttype = self.timeformat
-        node_start = xml.get("start")
-        if node_start is not None:
-            data["start"] = self.python_type[ttype](node_start)
-        node_end = xml.get("end")
-        if node_end is not None:
-            data["end"] = self.python_type[ttype](node_end)
+        for name in ("start", "end"):
+            if name in xml.attrib:
+                data[name] = self._decode_time(xml.get(name))
         return data
 
     def add_viz(self, data, node_xml):
-        # add viz element for node
+        if len(node_xml) == 0:
+            return data
         viz = {}
         color = node_xml.find(f"{{{self.NS_VIZ}}}color")
         if color is not None:
@@ -815,7 +900,7 @@ class GEXFReader(GEXF):
 
         shape = node_xml.find(f"{{{self.NS_VIZ}}}shape")
         if shape is not None:
-            viz["shape"] = shape.get("shape")
+            viz["shape"] = shape.get("value", shape.get("shape"))
             if viz["shape"] == "image":
                 viz["shape"] = shape.get("uri")
 
@@ -854,14 +939,13 @@ class GEXFReader(GEXF):
         spells_element = node_or_edge_xml.find(f"{{{self.NS_GEXF}}}spells")
         if spells_element is not None:
             data["spells"] = []
-            ttype = self.timeformat
             for s in spells_element.findall(f"{{{self.NS_GEXF}}}spell"):
-                start = self.python_type[ttype](s.get("start"))
-                end = self.python_type[ttype](s.get("end"))
+                start = self._decode_time(s.get("start"))
+                end = self._decode_time(s.get("end"))
                 data["spells"].append((start, end))
         return data
 
-    def add_edge(self, G, edge_element, edge_attr):
+    def add_edge(self, G, edge_element, edge_attr, pending=None):
         # add an edge to the graph
 
         # raise error if we find mixed directed and undirected edges
@@ -880,6 +964,7 @@ class GEXFReader(GEXF):
 
         data = self.decode_attr_elements(edge_attr, edge_element)
         data = self.add_start_end(data, edge_element)
+        data = self.add_viz(data, edge_element)
 
         if self.VERSION == "1.1":
             data = self.add_slices(data, edge_element)  # add slices
@@ -893,8 +978,7 @@ class GEXFReader(GEXF):
         if edge_id is not None:
             data["id"] = edge_id
 
-        # check if there is a 'multigraph_key' and use that as edge_id
-        multigraph_key = data.pop("easygraph_key", None)
+        multigraph_key = data.pop(_EDGE_KEY, None)
         if multigraph_key is not None:
             edge_id = multigraph_key
 
@@ -906,12 +990,35 @@ class GEXFReader(GEXF):
         if edge_label is not None:
             data["label"] = edge_label
 
-        if G.has_edge(source, target):
-            # seen this edge before - this is a multigraph
+        mutual = edge_direction == "mutual" and G.is_directed() and source != target
+        if pending is not None and (pending or edge_id is None):
+            pending.append((source, target, edge_id, data, mutual))
+        else:
+            self._insert_edge(G, source, target, edge_id, data)
+            if mutual:
+                return target, source, edge_id, data
+
+    def _insert_edge(
+        self, G, u, v, key, data, next_keys=None, reserved=(), mutual=False
+    ):
+        parallel = G.get_edge_data(u, v, default=())
+        if parallel:
             self.simple_graph = False
-        G.add_edge(source, target, key=edge_id, **data)
-        if edge_direction == "mutual":
-            G.add_edge(target, source, key=edge_id, **data)
+        if key is None and next_keys is not None:
+            # Match new_edge_key without rescanning occupied integer ranges.
+            cursor = u, v, mutual
+            key = max(len(parallel), next_keys.get(cursor, 0))
+            opposite = G.get_edge_data(v, u, default=()) if mutual else ()
+            while (
+                key in parallel
+                or (u, v, key) in reserved
+                or (mutual and (key in opposite or (v, u, key) in reserved))
+            ):
+                key += 1
+            if key > len(parallel):
+                next_keys[cursor] = key + 1
+        # An ordinary attribute named "key" can coexist with the edge key.
+        return G.add_edges_from([(u, v, key, data)])[0]
 
     def decode_attr_elements(self, gexf_keys, obj_xml):
         # Use the key information to decode the attr XML
@@ -935,9 +1042,8 @@ class GEXFReader(GEXF):
                 if gexf_keys[key]["mode"] == "dynamic":
                     # for dynamic graphs use list of three-tuples
                     # [(value1,start1,end1), (value2,start2,end2), etc]
-                    ttype = self.timeformat
-                    start = self.python_type[ttype](a.get("start"))
-                    end = self.python_type[ttype](a.get("end"))
+                    start = self._decode_time(a.get("start"))
+                    end = self._decode_time(a.get("end"))
                     if title in attr:
                         attr[title].append((value, start, end))
                     else:
@@ -957,13 +1063,19 @@ class GEXFReader(GEXF):
             title = k.get("title")
             atype = k.get("type")
             attrs[attr_id] = {"title": title, "type": atype, "mode": mode}
+            if (
+                title == "easygraph_key"
+                and attributes_element.get("class") == "edge"
+                and not attr_id.startswith(_EDGE_DATA_PREFIX)
+            ):
+                attrs[attr_id]["title"] = _EDGE_KEY
             # check for the 'default' subelement of key element and add
             default = k.find(f"{{{self.NS_GEXF}}}default")
             if default is not None:
                 if atype == "boolean":
                     value = self.convert_bool[default.text]
                 else:
-                    value = self.python_type[atype](default.text)
+                    value = self.python_type[atype](default.text or "")
                 defaults[title] = value
         return attrs, defaults
 

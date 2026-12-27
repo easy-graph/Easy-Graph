@@ -101,7 +101,7 @@ py::object _biconnected_dfs_record_edges(py::object G, py::object need_component
         }
         if (!need_components.cast<bool>()) {
             if (root_children > 1) {
-                ret.append(G_.id_to_node(start_id));
+                ret.append(G_.id_to_node[py::cast(start_id)]);
             }
         }
     }

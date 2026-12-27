@@ -2,9 +2,7 @@ from pathlib import Path
 
 
 def get_eg_cache_root():
-    root = Path.home() / Path(".easygraph/")
-    root.mkdir(parents=True, exist_ok=True)
-    return root
+    return Path.home() / ".easygraph"
 
 
 CACHE_ROOT = get_eg_cache_root()

@@ -15,7 +15,8 @@ using namespace std;
 
 py::object cpp_LPA(py::object G) {
     Graph& G_ = G.cast<Graph&>();
-    Graph_L linkgraph = G_._get_linkgraph_structure();
+    const auto layout = G_.links(G.attr("is_directed")().cast<bool>(), "", false);
+    const auto& linkgraph = *layout;
     int n = linkgraph.n;
     
     py::dict id_to_node = G_.id_to_node;

@@ -41,8 +41,10 @@ http://graphml.graphdrawing.org/primer/graphml-primer.html
 for examples.
 """
 
+import re
 import warnings
 
+from collections import Counter
 from collections import defaultdict
 
 import easygraph as eg
@@ -63,7 +65,85 @@ __all__ = [
 ]
 
 
-@open_file(1, mode="wb")
+def _edge_key(edge_id, data, key_type):
+    if edge_id is None:
+        return data.get("key")
+    try:
+        return key_type(edge_id)
+    except ValueError:
+        return edge_id
+
+
+def _parallel_keys(records, key_type=int):
+    """Reserve explicit keys before assigning automatic keys in insertion order."""
+    keys = [_edge_key(edge_id, data, key_type) for edge_id, data in records]
+    counts = Counter(keys)
+    next_key = 0
+    for index, key in enumerate(keys):
+        edge_id = records[index][0]
+        if key is None:
+            next_key = max(next_key, index)
+            while next_key in counts or str(next_key) in counts:
+                next_key += 1
+            key = next_key
+            next_key += 1
+        elif counts[key] > 1 and edge_id is not None:
+            # Keep distinct XML spellings such as "01" and "1".
+            key = edge_id
+        yield key
+
+
+def _check_edge_ids(G, attribute):
+    """Find parallel keys that must use their existing typed data instead of id."""
+    omit = set()
+    if not G.is_multigraph():
+        return omit
+
+    for u, neighbors in G.adj.items():
+        for v, edges in neighbors.items():
+            if len(edges) < 2:
+                continue
+            ids = {}
+            typed = set()
+            for key, data in edges.items():
+                value = data.get(attribute, key) if attribute is not None else key
+                edge_id = str(value)
+                if edge_id not in ids:
+                    ids[edge_id] = key
+                    continue
+
+                # An id-less edge can already carry its key as GraphML data.
+                # Never synthesize a user attribute or discard a requested id.
+                other = ids[edge_id]
+                candidates = (other, key) if isinstance(key, str) else (key, other)
+                for candidate in candidates:
+                    attrs = edges[candidate]
+                    if attribute is not None and attribute in attrs:
+                        continue
+                    value = attrs.get("key")
+                    if type(value) is type(candidate) and value == candidate:
+                        typed.add(candidate)
+                        if candidate == other:
+                            ids[edge_id] = key
+                        break
+                else:
+                    raise EasyGraphError(
+                        f"Duplicate GraphML edge id {edge_id!r} for {u!r}, {v!r}. "
+                        "Use distinct keys or edge_id_from_attribute."
+                    )
+            if typed:
+                # A second spelling (e.g. "00") can force "0" back to a
+                # string, colliding with a string data key. Check as on read.
+                records = [(edge_id, None) for edge_id in ids]
+                records.extend((None, edges[key]) for key in typed)
+                if len(set(_parallel_keys(records))) != len(edges):
+                    raise EasyGraphError(
+                        f"Ambiguous GraphML edge keys for {u!r}, {v!r}"
+                    )
+                omit.update((u, v, key) for key in typed)
+    return omit
+
+
 def write_graphml_xml(
     G,
     path,
@@ -91,7 +171,7 @@ def write_graphml_xml(
        For example, if edges have both int and float 'weight' attributes,
        we infer in GraphML that both are floats.
     named_key_ids : bool (optional)
-       If True use attr.name as value for key elements' id attribute.
+       Use attr.name as the key id, adding a suffix for duplicate names.
     edge_id_from_attribute : dict key (optional)
         If provided, the graphml edge id is set by looking up the corresponding
         edge data attribute keyed by this parameter. If `None` or the key does not exist in edge data,
@@ -118,7 +198,6 @@ def write_graphml_xml(
     writer.dump(path)
 
 
-@open_file(1, mode="wb")
 def write_graphml_lxml(
     G,
     path,
@@ -149,7 +228,7 @@ def write_graphml_lxml(
        For example, if edges have both int and float 'weight' attributes,
        we infer in GraphML that both are floats.
     named_key_ids : bool (optional)
-       If True use attr.name as value for key elements' id attribute.
+       Use attr.name as the key id, adding a suffix for duplicate names.
     edge_id_from_attribute : dict key (optional)
         If provided, the graphml edge id is set by looking up the corresponding
         edge data attribute keyed by this parameter. If `None` or the key does not exist in edge data,
@@ -180,13 +259,20 @@ def write_graphml_lxml(
 
     writer = GraphMLWriterLxml(
         path,
-        graph=G,
         encoding=encoding,
         prettyprint=prettyprint,
         infer_numeric_types=infer_numeric_types,
         named_key_ids=named_key_ids,
         edge_id_from_attribute=edge_id_from_attribute,
     )
+    # Validate keys before open_file opens the destination for writing.
+    _write_graphml_lxml(path, writer, writer._prepare_graph(G))
+
+
+@open_file(0, mode="wb")
+def _write_graphml_lxml(path, writer, graph):
+    writer._start_document(path)
+    writer._write_graph(writer._xml, graph)
     writer.dump()
 
 
@@ -208,7 +294,7 @@ def generate_graphml(
     prettyprint : bool (optional)
        If True use line breaks and indenting in output XML.
     named_key_ids : bool (optional)
-       If True use attr.name as value for key elements' id attribute.
+       Use attr.name as the key id, adding a suffix for duplicate names.
     edge_id_from_attribute : dict key (optional)
         If provided, the graphml edge id is set by looking up the corresponding
         edge data attribute keyed by this parameter. If `None` or the key does not exist in edge data,
@@ -252,6 +338,7 @@ def read_graphml(path, node_type=str, edge_key_type=int, force_multigraph=False)
 
     edge_key_type: Python type (default: int)
        Convert graphml edge ids to this type. Multigraphs use id as edge key.
+       Parallel IDs that collide after conversion retain their original strings.
        Non-multigraphs add to edge attribute dict with name "id".
 
     force_multigraph : bool (default: False)
@@ -267,6 +354,12 @@ def read_graphml(path, node_type=str, edge_key_type=int, force_multigraph=False)
 
     Notes
     -----
+    The XML graph id is available as ``G.graph["id"]``. When graph data has
+    its own "id", that entry keeps the typed data and ``G.graph["graphml"]["id"]``
+    holds the XML id (or None if absent).
+    Graph data named "node_default" or "edge_default" is kept under
+    ``G.graph["graphml"]`` so the default dictionaries remain available.
+
     Default node and edge attributes are not propagated to each node and edge.
     They can be obtained from `G.graph` and applied to node and edge attributes
     if desired using something like this:
@@ -326,6 +419,7 @@ def parse_graphml(
 
     edge_key_type: Python type (default: int)
        Convert graphml edge ids to this type. Multigraphs use id as edge key.
+       Parallel IDs that collide after conversion retain their original strings.
        Non-multigraphs add to edge attribute dict with name "id".
 
     force_multigraph : bool (default: False)
@@ -348,6 +442,12 @@ def parse_graphml(
 
     Notes
     -----
+    The XML graph id is available as ``G.graph["id"]``. When graph data has
+    its own "id", that entry keeps the typed data and ``G.graph["graphml"]["id"]``
+    holds the XML id (or None if absent).
+    Graph data named "node_default" or "edge_default" is kept under
+    ``G.graph["graphml"]`` so the default dictionaries remain available.
+
     Default node and edge attributes are not propagated to each node and edge.
     They can be obtained from `G.graph` and applied to node and edge attributes
     if desired using something like this:
@@ -416,6 +516,8 @@ class GraphML:
             np_float = getattr(np, "float_", np.float64)
             # prepend so that python types are created upon read (last entry wins)
             types = [
+                (np.bool_, "boolean"),
+                (np.str_, "string"),
                 (np.float64, "float"),
                 (np.float32, "float"),
                 (np.float16, "float"),
@@ -465,6 +567,11 @@ class GraphML:
 
 
 class GraphMLWriter(GraphML):
+    # XML 1.0 allows tab, LF and CR among the C0 controls.
+    _invalid_xml_char = re.compile(
+        r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
+    )
+
     def __init__(
         self,
         graph=None,
@@ -483,6 +590,7 @@ class GraphMLWriter(GraphML):
         self.prettyprint = prettyprint
         self.named_key_ids = named_key_ids
         self.edge_id_from_attribute = edge_id_from_attribute
+        self._omit_ids = set()
         self.encoding = encoding
         self.xml = self.myElement(
             "graphml",
@@ -492,12 +600,18 @@ class GraphMLWriter(GraphML):
                 "xsi:schemaLocation": self.SCHEMALOCATION,
             },
         )
-        self.keys = {}
+        self._reset_keys()
         self.attributes = defaultdict(list)
         self.attribute_types = defaultdict(set)
 
         if graph is not None:
             self.add_graph_element(graph)
+
+    def _reset_keys(self):
+        self.keys = {}
+        self._key_ids = {}
+        self._key_elements = {}
+        self._defaults = {}
 
     def __str__(self):
         from xml.etree.ElementTree import tostring
@@ -516,13 +630,18 @@ class GraphMLWriter(GraphML):
         means edges with data named 'weight' are treated separately from nodes
         with data named 'weight'.
         """
+        # A typed key serving as an edge identifier must not be generalized.
+        if self._omit_ids and scope == "edge" and name == "key":
+            return type(value)
         if self.infer_numeric_types:
-            types = self.attribute_types[(name, scope)]
+            types = self.attribute_types[(str(name), scope)]
 
             if len(types) > 1:
                 types = {self.get_xml_type(t) for t in types}
                 if "string" in types:
                     return str
+                elif self.get_xml_type(type(value)) == "boolean":
+                    return bool
                 elif "float" in types or "double" in types:
                     return float
                 else:
@@ -535,12 +654,23 @@ class GraphMLWriter(GraphML):
     def get_key(self, name, attr_type, scope, default):
         keys_key = (name, attr_type, scope)
         try:
-            return self.keys[keys_key]
+            new_id = self.keys[keys_key]
         except KeyError:
+            if self._key_elements is None:
+                raise EasyGraphError(
+                    f"Cannot declare GraphML key {name!r} after a graph. "
+                    "Use add_graphs to supply all keys together."
+                ) from None
             if self.named_key_ids:
                 new_id = name
+                # Each id is document-wide, even across scopes and types.
+                # Remember the last suffix tried, including user-supplied ids.
+                while new_id in self._key_ids:
+                    self._key_ids[name] += 1
+                    new_id = f"{name}_{self._key_ids[name]}"
+                self._key_ids[new_id] = 0
             else:
-                new_id = f"d{len(list(self.keys))}"
+                new_id = f"d{len(self.keys)}"
 
             self.keys[keys_key] = new_id
             key_kwargs = {
@@ -550,13 +680,77 @@ class GraphMLWriter(GraphML):
                 "attr.type": attr_type,
             }
             key_element = self.myElement("key", **key_kwargs)
-            # add subelement for data default value if present
-            if default is not None:
-                default_element = self.myElement("default")
-                default_element.text = str(default)
-                key_element.append(default_element)
+            self._key_elements[new_id] = key_element
             self.xml.insert(0, key_element)
+
+        # A later graph may supply the default for an existing declaration.
+        if default is not None and self._key_elements is not None:
+            key_element = self._key_elements[new_id]
+            if not len(key_element) and self.get_xml_type(type(default)) == attr_type:
+                default_element = self.myElement("default")
+                default_element.text = (
+                    str(default).lower() if attr_type == "boolean" else str(default)
+                )
+                key_element.append(default_element)
         return new_id
+
+    def _check_defaults(self, G):
+        # Check the whole graph before changing any shared key declarations.
+        defaults = {}
+        for scope in ("node", "edge"):
+            for name, value in G.graph.get(f"{scope}_default", {}).items():
+                if value is None:
+                    continue
+                name = str(name)
+                attr_type = self.get_xml_type(type(value))
+                text = str(value)
+                if self._invalid_xml_char.search(name) or self._invalid_xml_char.search(
+                    text
+                ):
+                    raise ValueError(
+                        f"Invalid XML character in {scope} default {name!r}."
+                    )
+                key = (scope, name)
+                previous = defaults.get(key, self._defaults.get(key))
+                # The reader has one Python default per scope and name.
+                if previous is not None and (
+                    self.python_type[previous[0]] != self.python_type[attr_type]
+                    or str(previous[1]) != text
+                ):
+                    raise EasyGraphError(
+                        f"Conflicting GraphML defaults for {scope} attribute {name!r}."
+                    )
+                defaults[key] = (attr_type, value)
+        return defaults
+
+    def _add_unused_defaults(self, defaults):
+        # Reuse matching keys or declare defaults whose type no data uses.
+        for (scope, name), (attr_type, value) in defaults.items():
+            if self._key_elements is None and (scope, name) not in self._defaults:
+                raise EasyGraphError(
+                    f"GraphML key {name!r} was already written. "
+                    "Use add_graphs to supply defaults together."
+                )
+            self.get_key(name, attr_type, scope, value)
+        self._defaults.update(defaults)
+
+    def _graph_data(self, G):
+        data = {
+            k: v
+            for k, v in G.graph.items()
+            if k not in ("node_default", "edge_default")
+        }
+        metadata = data.get("graphml")
+        if (
+            isinstance(metadata, dict)
+            and metadata
+            and metadata.keys() <= {"id", "node_default", "edge_default"}
+        ):
+            data.pop("graphml")
+            data.update((k, v) for k, v in metadata.items() if k != "id")
+            if "id" in metadata:
+                return metadata["id"], data
+        return data.pop("id", None), data
 
     def add_data(self, name, element_type, value, scope="all", default=None):
         """
@@ -576,86 +770,100 @@ class GraphMLWriter(GraphML):
         """Appends attribute data to edges or nodes, and stores type information
         to be added later. See add_graph_element.
         """
-        for k, v in data.items():
-            self.attribute_types[(str(k), scope)].add(type(v))
-            self.attributes[xml_obj].append([k, v, scope, default.get(k)])
+        self._collect_attributes(scope, data, xml_obj)
+
+    @classmethod
+    def _xml_text(cls, value):
+        text = str(value)
+        if cls._invalid_xml_char.search(text):
+            raise ValueError("Invalid XML character in GraphML input.")
+        return text
+
+    def _collect_attributes(self, scope, data, element=None):
+        # Check each dictionary before the writer opens the output or
+        # commits defaults. Two Python keys can share one XML spelling.
+        checked = False
+        for key, value in data.items():
+            name = self._xml_text(key)
+            if not checked and type(key) is not str and len(data) > 1:
+                if len(set(map(str, data))) != len(data):
+                    raise EasyGraphError(f"Duplicate GraphML {scope} attribute name.")
+                checked = True
+            if isinstance(value, str):
+                self._xml_text(value)
+            if type(value) not in self.xml_type:
+                if element is not None:
+                    raise EasyGraphError(
+                        f"GraphML writer does not support {type(value)} as data values."
+                    )
+                self.get_xml_type(type(value))
+            self.attribute_types[name, scope].add(type(value))
+            if element is not None:
+                self.attributes[element].append((name, value, scope))
 
     def add_nodes(self, G, graph_element):
         default = G.graph.get("node_default", {})
         for node, data in G.nodes.items():
-            node_element = self.myElement("node", id=str(node))
+            node_element = self.myElement("node", id=self._xml_text(node))
             self.add_attributes("node", node_element, data, default)
             graph_element.append(node_element)
 
     def add_edges(self, G, graph_element):
-        if G.is_multigraph():
-            for u, v, key, data in G.edges:
-                edge_element = self.myElement(
-                    "edge",
-                    source=str(u),
-                    target=str(v),
-                    id=str(data.get(self.edge_id_from_attribute))
-                    if self.edge_id_from_attribute
-                    and self.edge_id_from_attribute in data
-                    else str(key),
-                )
-                default = G.graph.get("edge_default", {})
-                self.add_attributes("edge", edge_element, data, default)
-                graph_element.append(edge_element)
-        else:
-            for u, v, data in G.edges:
-                if self.edge_id_from_attribute and self.edge_id_from_attribute in data:
-                    # select attribute to be edge id
-                    edge_element = self.myElement(
-                        "edge",
-                        source=str(u),
-                        target=str(v),
-                        id=str(data.get(self.edge_id_from_attribute)),
-                    )
-                else:
-                    # default: no edge id
-                    edge_element = self.myElement("edge", source=str(u), target=str(v))
-                default = G.graph.get("edge_default", {})
-                self.add_attributes("edge", edge_element, data, default)
-                graph_element.append(edge_element)
+        attribute = self.edge_id_from_attribute
+        default = G.graph.get("edge_default", {})
+        multi = G.is_multigraph()
+        for edge in G.edges:
+            if multi:
+                u, v, key, data = edge
+            else:
+                u, v, data = edge
+            edge_element = self.myElement("edge", source=str(u), target=str(v))
+            if attribute is not None and attribute in data:
+                edge_element.set("id", str(data[attribute]))
+            elif multi and (not self._omit_ids or (u, v, key) not in self._omit_ids):
+                edge_element.set("id", self._xml_text(key))
+            self.add_attributes("edge", edge_element, data, default)
+            graph_element.append(edge_element)
 
     def add_graph_element(self, G):
         """
         Serialize graph G in GraphML to the stream.
         """
+        defaults = self._check_defaults(G)
+        self._omit_ids = _check_edge_ids(G, self.edge_id_from_attribute)
         if G.is_directed():
             default_edge_type = "directed"
         else:
             default_edge_type = "undirected"
 
-        graphid = G.graph.pop("id", None)
+        graphid, data = self._graph_data(G)
         if graphid is None:
             graph_element = self.myElement("graph", edgedefault=default_edge_type)
         else:
             graph_element = self.myElement(
-                "graph", edgedefault=default_edge_type, id=graphid
+                "graph", edgedefault=default_edge_type, id=self._xml_text(graphid)
             )
-        default = {}
-        data = {
-            k: v
-            for (k, v) in G.graph.items()
-            if k not in ["node_default", "edge_default"]
-        }
-        self.add_attributes("graph", graph_element, data, default)
-        self.add_nodes(G, graph_element)
-        self.add_edges(G, graph_element)
+        try:
+            self.add_attributes("graph", graph_element, data, {})
+            self.add_nodes(G, graph_element)
+            self.add_edges(G, graph_element)
+        except Exception:
+            self.attributes.clear()
+            self.attribute_types.clear()
+            raise
 
         # self.attributes contains a mapping from XML Objects to a list of
         # data that needs to be added to them.
         # We postpone processing in order to do type inference/generalization.
         # See self.attr_type
         for xml_obj, data in self.attributes.items():
-            for k, v, scope, default in data:
+            for k, v, scope in data:
                 xml_obj.append(
-                    self.add_data(
-                        str(k), self.attr_type(k, scope, v), str(v), scope, default
-                    )
+                    self.add_data(k, self.attr_type(k, scope, v), str(v), scope)
                 )
+        self._add_unused_defaults(defaults)
+        self.attributes.clear()
+        self.attribute_types.clear()
         self.xml.append(graph_element)
 
     def add_graphs(self, graph_list):
@@ -663,6 +871,7 @@ class GraphMLWriter(GraphML):
         for G in graph_list:
             self.add_graph_element(G)
 
+    @open_file(1, mode="wb")
     def dump(self, stream):
         from xml.etree.ElementTree import ElementTree
 
@@ -719,22 +928,29 @@ class GraphMLWriterLxml(GraphMLWriter):
 
         self.myElement = lxmletree.Element
 
+        self._path = path
         self._encoding = encoding
         self._prettyprint = prettyprint
         self.named_key_ids = named_key_ids
         self.edge_id_from_attribute = edge_id_from_attribute
         self.infer_numeric_types = infer_numeric_types
-
-        self._xml_base = lxmletree.xmlfile(path, encoding=encoding)
-        self._xml = self._xml_base.__enter__()
-        self._xml.write_declaration()
-
-        # We need to have a xml variable that support insertion. This call is
-        # used for adding the keys to the document.
-        # We will store those keys in a plain list, and then after the graph
-        # element is closed we will add them to the main graphml element.
+        self._omit_ids = None
         self.xml = []
         self._keys = self.xml
+        self._reset_keys()
+        self.attribute_types = defaultdict(set)
+
+        if graph is not None:
+            self.add_graph_element(graph)
+
+    def _start_document(self, path):
+        if self._key_elements is None:
+            return
+        import lxml.etree as lxmletree
+
+        self._xml_base = lxmletree.xmlfile(path, encoding=self._encoding)
+        self._xml = self._xml_base.__enter__()
+        self._xml.write_declaration()
         self._graphml = self._xml.element(
             "graphml",
             {
@@ -744,77 +960,117 @@ class GraphMLWriterLxml(GraphMLWriter):
             },
         )
         self._graphml.__enter__()
-        self.keys = {}
-        self.attribute_types = defaultdict(set)
-
-        if graph is not None:
-            self.add_graph_element(graph)
+        for key in self.xml:
+            self._xml.write(key, pretty_print=self._prettyprint)
+        self.xml.clear()
+        # Even a graph with no keys closes the declaration section.
+        self._key_elements = None
 
     def add_graph_element(self, G):
         """
         Serialize graph G in GraphML to the stream.
         """
-        if G.is_directed():
-            default_edge_type = "directed"
-        else:
-            default_edge_type = "undirected"
+        self.add_graphs((G,))
 
-        graphid = G.graph.pop("id", None)
-        if graphid is None:
-            graph_element = self._xml.element("graph", edgedefault=default_edge_type)
-        else:
-            graph_element = self._xml.element(
-                "graph", edgedefault=default_edge_type, id=graphid
-            )
+    def add_graphs(self, graph_list):
+        # All keys must precede the first graph. Keep type inference per graph
+        # while collecting shared declarations, then stream the nodes and edges.
+        try:
+            if type(graph_list) not in (list, tuple):
+                return self._stage_graphs(graph_list)
+            graphs = [self._prepare_graph(G) for G in graph_list]
+            if graphs:
+                self._start_document(self._path)
+                for graph in graphs:
+                    self._write_graph(self._xml, graph)
+        except Exception:
+            # An uncommitted first batch must not supply keys on a retry.
+            if self._key_elements is not None:
+                self.xml.clear()
+                self._reset_keys()
+            raise
+        finally:
+            self._omit_ids = None
 
+    def _stage_graphs(self, graph_list):
+        from tempfile import SpooledTemporaryFile
+
+        import lxml.etree as etree
+
+        # An iterator can mutate and yield the same graph again. Encode each
+        # body before advancing, while later graphs can still supply defaults.
+        with SpooledTemporaryFile(max_size=1024 * 1024) as bodies:
+            with etree.xmlfile(bodies, encoding="utf-8") as xml, xml.element("graphs"):
+                for G in graph_list:
+                    self._write_graph(xml, self._prepare_graph(G))
+                    self._omit_ids = None
+                    del G
+
+            # Replay one node, edge or graph attribute at a time. The final
+            # xmlfile handles the destination encoding and any escaping.
+            bodies.seek(0)
+            events = etree.iterparse(bodies, events=("start", "end"), huge_tree=True)
+            for event, graph in events:
+                if event != "start" or graph.tag != "graph":
+                    continue
+                self._start_document(self._path)
+                with self._xml.element("graph", dict(graph.attrib)):
+                    for event, child in events:
+                        if event == "end" and child is graph:
+                            break
+                        if event == "end" and child.getparent() is graph:
+                            self._xml.write(child)
+                            graph.remove(child)
+                graph.getparent().remove(graph)
+
+    def _prepare_graph(self, G):
+        self._omit_ids = _check_edge_ids(G, self.edge_id_from_attribute)
+        graphid, graphdata = self._graph_data(G)
+        self.attribute_types = defaultdict(set)
         # gather attributes types for the whole graph
         # to find the most general numeric format needed.
         # Then pass through attributes to create key_id for each.
-        graphdata = {
-            k: v
-            for k, v in G.graph.items()
-            if k not in ("node_default", "edge_default")
-        }
-        node_default = G.graph.get("node_default", {})
-        edge_default = G.graph.get("edge_default", {})
-        # Graph attributes
-        for k, v in graphdata.items():
-            self.attribute_types[(str(k), "graph")].add(type(v))
+        defaults = self._check_defaults(G)
+        if graphid is not None:
+            graphid = self._xml_text(graphid)
+        self._collect_attributes("graph", graphdata)
         for k, v in graphdata.items():
             element_type = self.get_xml_type(self.attr_type(k, "graph", v))
             self.get_key(str(k), element_type, "graph", None)
         # Nodes and data
         for node, d in G.nodes.items():
-            for k, v in d.items():
-                self.attribute_types[(str(k), "node")].add(type(v))
+            self._xml_text(node)
+            self._collect_attributes("node", d)
         for node, d in G.nodes.items():
             for k, v in d.items():
                 T = self.get_xml_type(self.attr_type(k, "node", v))
-                self.get_key(str(k), T, "node", node_default.get(k))
+                self.get_key(str(k), T, "node", None)
         # Edges and data
-        if G.is_multigraph():
-            for u, v, ekey, d in G.edges:
-                for k, v in d.items():
-                    self.attribute_types[(str(k), "edge")].add(type(v))
-            for u, v, ekey, d in G.edges:
-                for k, v in d.items():
-                    T = self.get_xml_type(self.attr_type(k, "edge", v))
-                    self.get_key(str(k), T, "edge", edge_default.get(k))
-        else:
-            for u, v, d in G.edges:
-                for k, v in d.items():
-                    self.attribute_types[(str(k), "edge")].add(type(v))
-            for u, v, d in G.edges:
-                for k, v in d.items():
-                    T = self.get_xml_type(self.attr_type(k, "edge", v))
-                    self.get_key(str(k), T, "edge", edge_default.get(k))
+        multi = G.is_multigraph()
+        for edge in G.edges:
+            if multi:
+                self._xml_text(edge[2])
+            self._collect_attributes("edge", edge[-1])
+        for edge in G.edges:
+            for k, v in edge[-1].items():
+                T = self.get_xml_type(self.attr_type(str(k), "edge", v))
+                self.get_key(str(k), T, "edge", None)
 
-        # Now add attribute keys to the xml file
-        for key in self.xml:
-            self._xml.write(key, pretty_print=self._prettyprint)
+        self._add_unused_defaults(defaults)
+        return G, graphid, graphdata, self._omit_ids, self.attribute_types
+
+    def _write_graph(self, xml, graph):
+        G, graphid, graphdata, self._omit_ids, self.attribute_types = graph
+        default_edge_type = "directed" if G.is_directed() else "undirected"
+        if graphid is None:
+            graph_element = xml.element("graph", edgedefault=default_edge_type)
+        else:
+            graph_element = xml.element(
+                "graph", edgedefault=default_edge_type, id=str(graphid)
+            )
 
         # The incremental_writer writes each node/edge as it is created
-        incremental_writer = IncrementalElement(self._xml, self._prettyprint)
+        incremental_writer = IncrementalElement(xml, self._prettyprint)
         with graph_element:
             self.add_attributes("graph", incremental_writer, graphdata, {})
             self.add_nodes(G, incremental_writer)  # adds attributes too
@@ -824,7 +1080,7 @@ class GraphMLWriterLxml(GraphMLWriter):
         """Appends attribute data."""
         for k, v in data.items():
             data_element = self.add_data(
-                str(k), self.attr_type(str(k), scope, v), str(v), scope, default.get(k)
+                str(k), self.attr_type(str(k), scope, v), str(v), scope
             )
             xml_obj.append(data_element)
 
@@ -832,12 +1088,17 @@ class GraphMLWriterLxml(GraphMLWriter):
         return object.__str__(self)
 
     def dump(self):
+        self._start_document(self._path)
         self._graphml.__exit__(None, None, None)
         self._xml_base.__exit__(None, None, None)
 
 
 # default is lxml is present.
 write_graphml = write_graphml_lxml
+
+
+class _GraphMLKeys(dict):
+    """Key declarations with edge records local to one graph and its yEd groups."""
 
 
 class GraphMLReader(GraphML):
@@ -847,31 +1108,42 @@ class GraphMLReader(GraphML):
         self.construct_types()
         self.node_type = node_type
         self.edge_key_type = edge_key_type
-        self.multigraph = force_multigraph  # If False, test for multiedges
-        self.edge_ids = {}  # dict mapping (u,v) tuples to edge id attributes
+        self.multigraph = force_multigraph
 
     def __call__(self, path=None, string=None):
         from xml.etree.ElementTree import ElementTree
         from xml.etree.ElementTree import fromstring
 
         if path is not None:
-            self.xml = ElementTree(file=path)
+            xml = ElementTree(file=path)
         elif string is not None:
-            self.xml = fromstring(string)
+            xml = fromstring(string)
         else:
             raise ValueError("Must specify either 'path' or 'string' as kwarg")
-        (keys, defaults) = self.find_graphml_keys(self.xml)
-        for g in self.xml.findall(f"{{{self.NS_GRAPHML}}}graph"):
+        (keys, defaults) = self.find_graphml_keys(xml)
+        for g in xml.findall(f"{{{self.NS_GRAPHML}}}graph"):
             yield self.make_graph(g, keys, defaults)
 
     def make_graph(self, graph_xml, graphml_keys, defaults, G=None):
-        # set default graph type
-        edgedefault = graph_xml.get("edgedefault", None)
-        if G is None:
-            if edgedefault == "directed":
-                G = eg.MultiDiGraph()
+        outermost = G is None
+        if outermost:
+            # Resolve parallel keys before callbacks, but insert each edge in
+            # add_edge so overrides see the updated graph in document order.
+            directed = graph_xml.get("edgedefault") == "directed"
+            groups = defaultdict(list)
+            for edge in self._graph_edges(graph_xml):
+                u = self.node_type(edge.get("source"))
+                v = self.node_type(edge.get("target"))
+                if not directed and (v, u) in groups:
+                    u, v = v, u
+                groups[u, v].append(edge)
+            graphml_keys = _GraphMLKeys(graphml_keys)
+            if self.multigraph or any(len(group) > 1 for group in groups.values()):
+                G = eg.MultiDiGraph() if directed else eg.MultiGraph()
             else:
-                G = eg.MultiGraph()
+                G = eg.DiGraph() if directed else eg.Graph()
+            graphml_keys.edges = dict(self._edge_records(groups, graphml_keys))
+            del groups
         # set defaults for graph attributes
         G.graph["node_default"] = {}
         G.graph["edge_default"] = {}
@@ -890,21 +1162,37 @@ class GraphMLReader(GraphML):
         # add nodes
         for node_xml in graph_xml.findall(f"{{{self.NS_GRAPHML}}}node"):
             self.add_node(G, node_xml, graphml_keys, defaults)
-        # add edges
         for edge_xml in graph_xml.findall(f"{{{self.NS_GRAPHML}}}edge"):
             self.add_edge(G, edge_xml, graphml_keys)
         # add graph data
         data = self.decode_data_elements(graphml_keys, graph_xml)
+        metadata = {
+            name: data.pop(name)
+            for name in ("node_default", "edge_default")
+            if name in data
+        }
+        if outermost:
+            if "id" in data:
+                metadata["id"] = graph_xml.get("id")
+            elif graph_xml.get("id") is not None:
+                data["id"] = graph_xml.get("id")
+        if metadata:
+            if "graphml" in G.graph or "graphml" in data:
+                conflict = "graph id" if "id" in metadata else "defaults"
+                raise EasyGraphError(
+                    f"Cannot preserve GraphML {conflict} with 'graphml' graph data."
+                )
+            G.graph["graphml"] = metadata
         G.graph.update(data)
-
-        # switch to Graph or DiGraph if no parallel edges were found
-        if self.multigraph:
-            return G
-
-        G = eg.DiGraph(G) if G.is_directed() else eg.Graph(G)
-        # add explicit edge "id" from file as attribute in eg graph.
-        eg.set_edge_attributes(G, values=self.edge_ids, name="id")
         return G
+
+    def _graph_edges(self, graph_xml):
+        # Follow the same yEd groups as add_node, never XML inside <data>.
+        ns = f"{{{self.NS_GRAPHML}}}"
+        group_path = f"{ns}node[@yfiles.foldertype='group']/{ns}graph"
+        for nested in graph_xml.iterfind(group_path):
+            yield from self._graph_edges(nested)
+        yield from graph_xml.iterfind(f"{ns}edge")
 
     def add_node(self, G, node_xml, graphml_keys, defaults):
         """Add a node to the graph."""
@@ -916,7 +1204,9 @@ class GraphMLReader(GraphML):
         node_id = self.node_type(node_xml.get("id"))
         # get data/attributes for node
         data = self.decode_data_elements(graphml_keys, node_xml)
-        G.add_node(node_id, **data)
+        G.add_node(node_id)
+        if data:
+            G.nodes[node_id].update(data)
         # get child nodes
         if node_xml.attrib.get("yfiles.foldertype") == "group":
             graph_xml = node_xml.find(f"{{{self.NS_GRAPHML}}}graph")
@@ -938,30 +1228,44 @@ class GraphMLReader(GraphML):
             msg = "directed=true edge found in undi rected graph."
             raise eg.EasyGraphError(msg)
 
-        source = self.node_type(edge_element.get("source"))
-        target = self.node_type(edge_element.get("target"))
-        data = self.decode_data_elements(graphml_keys, edge_element)
-        # GraphML stores edge ids as an attribute
-        # EasyGraph uses them as keys in multigraphs too if no key
-        # attribute is specified
-        edge_id = edge_element.get("id")
-        if edge_id:
-            # self.edge_ids is used by `make_graph` method for non-multigraphs
-            self.edge_ids[source, target] = edge_id
-            try:
-                edge_id = self.edge_key_type(edge_id)
-            except ValueError:  # Could not convert.
-                pass
+        record = getattr(graphml_keys, "edges", {}).pop(edge_element, None)
+        if record is None:  # Direct calls to add_edge outside make_graph.
+            u = self.node_type(edge_element.get("source"))
+            v = self.node_type(edge_element.get("target"))
+            key = data = None
         else:
-            edge_id = data.get("key")
+            u, v, key, data = record
+        if data is None:
+            data = self.decode_data_elements(graphml_keys, edge_element)
+        edge_id = edge_element.get("id")
+        if not G.is_multigraph():
+            if edge_id is not None:
+                data["id"] = edge_id
+            G.add_edges_from([(u, v, data)])
+            return
+        if key is None:
+            key = _edge_key(edge_id, data, self.edge_key_type)
+        if key is not None and G.has_edge(u, v, key):
+            raise EasyGraphError(f"Duplicate edge key {key!r} for {u!r}, {v!r}")
+        G.add_edges_from([(u, v, key, data)])
 
-        if G.has_edge(source, target):
-            # mark this as a multigraph
-            self.multigraph = True
+    def _edge_records(self, groups, graphml_keys):
+        for (u, v), group in groups.items():
+            if len(group) == 1:
+                yield group[0], (u, v, None, None)
+                continue
 
-        # Use add_edges_from to avoid error with add_edge when `'key' in data`
-        # Note there is only one edge here...
-        G.add_edges_from([(source, target, edge_id, data)])
+            records = []
+            for edge in group:
+                edge_id = edge.get("id")
+                # Only id-less edges may need their data to choose a key.
+                data = None
+                if edge_id is None:
+                    data = self.decode_data_elements(graphml_keys, edge)
+                records.append((edge_id, data))
+            keys = _parallel_keys(records, self.edge_key_type)
+            for edge, key, (_, data) in zip(group, keys, records):
+                yield edge, (u, v, key, data)
 
     def decode_data_elements(self, graphml_keys, obj_xml):
         """Use the key information to decode the data XML if present."""
@@ -975,20 +1279,23 @@ class GraphMLReader(GraphML):
                 raise eg.EasyGraphError(f"Bad GraphML data: no key {key}") from err
             text = data_element.text
             # assume anything with subelements is a yfiles extension
-            if text is not None and len(list(data_element)) == 0:
-                if data_type == bool:
+            if len(data_element) == 0:
+                if text is None:
+                    if data_type is str and not graphml_keys[key].get("yfiles"):
+                        data[data_name] = ""
+                elif data_type == bool:
                     # Ignore cases.
                     # http://docs.oracle.com/javase/6/docs/api/java/lang/
                     # Boolean.html#parseBoolean%28java.lang.String%29
                     data[data_name] = self.convert_bool[text.lower()]
                 else:
                     data[data_name] = data_type(text)
-            elif len(list(data_element)) > 0:
+            else:
                 # Assume yfiles as subelements, try to extract node_label
                 node_label = None
                 # set GenericNode's configuration as shape type
                 gn = data_element.find(f"{{{self.NS_Y}}}GenericNode")
-                if gn:
+                if gn is not None:
                     data["shape_type"] = gn.get("configuration")
                 for node_type in ["GenericNode", "ShapeNode", "SVGNode", "ImageNode"]:
                     pref = f"{{{self.NS_Y}}}{node_type}/{{{self.NS_Y}}}"
@@ -1043,6 +1350,9 @@ class GraphMLReader(GraphML):
                 "type": self.python_type[attr_type],
                 "for": k.get("for"),
             }
+            if attr_type == "yfiles":
+                # yFiles and plain strings both map to str.
+                graphml_keys[attr_id]["yfiles"] = True
             # check for "default" sub-element of key element
             default = k.find(f"{{{self.NS_GRAPHML}}}default")
             if default is not None:
@@ -1052,6 +1362,8 @@ class GraphMLReader(GraphML):
                     graphml_key_defaults[attr_id] = self.convert_bool[
                         default.text.lower()
                     ]
+                elif python_type is str:
+                    graphml_key_defaults[attr_id] = default.text or ""
                 else:
                     graphml_key_defaults[attr_id] = python_type(default.text)
         return graphml_keys, graphml_key_defaults

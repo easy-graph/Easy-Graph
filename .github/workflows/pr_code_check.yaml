@@ -5,9 +5,19 @@ on:
   pull_request:
     branches:
       - pybind11
+      - test/release-1.7
   push:
     branches:
       - pybind11
+      - test/release-1.7
+
+permissions:
+  contents: read
+
+env:
+  CUDA_VISIBLE_DEVICES: ""
+  EASYGRAPH_ENABLE_GPU: "OFF"
+  MPLBACKEND: Agg
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -18,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [windows-latest, ubuntu-latest, macos-15-intel, macos-15]
+        platform: [windows-latest, ubuntu-24.04, macos-15-intel, macos-15]
         python-version: ["3.9", "3.12", "3.14", "3.15"]
 
     runs-on: ${{ matrix.platform }}
@@ -26,7 +36,9 @@ jobs:
     steps:
     - uses: actions/checkout@v4
       with:
-        submodules: true
+        ref: ${{ github.sha }}
+        submodules: recursive
+        persist-credentials: false
 
     - uses: actions/setup-python@v5
       with:
@@ -38,11 +50,27 @@ jobs:
     - name: Add requirements
       run: python -m pip install --upgrade setuptools wheel build packaging
 
-    - name: Build and install
-      run: pip install --verbose .
+    - name: Build the wheel
+      run: python -m build --wheel
 
     - name: Check optional dependency and PyTorch wheel policy logic
       run: python -m unittest discover -s scripts/tests -p "test_*.py"
 
-    - name: Smoke test
-      run: python scripts/wheel_smoke.py
+    - name: Check wheel installation and removal outside the checkout
+      shell: bash
+      run: |
+        root="$PWD"
+        wheels=("$root"/dist/*.whl)
+        [[ ${#wheels[@]} == 1 && -f "${wheels[0]}" ]]
+        cd "$(mktemp -d)"
+        python -m venv env
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          interpreter=env/Scripts/python.exe
+        else
+          interpreter=env/bin/python
+        fi
+        "$interpreter" -m pip install packaging "${wheels[0]}"
+        "$interpreter" -m pip check
+        "$interpreter" -I "$root/scripts/wheel_smoke.py"
+        "$interpreter" -m pip uninstall -y Python-EasyGraph
+        "$interpreter" -I -c 'from importlib.util import find_spec; assert not find_spec("easygraph") and not find_spec("cpp_easygraph")'

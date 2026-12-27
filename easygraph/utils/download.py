@@ -4,8 +4,6 @@ import warnings
 from functools import wraps
 from pathlib import Path
 
-import requests
-
 
 __all__ = [
     "check_file",
@@ -21,6 +19,8 @@ def download_file(url: str, file_path: Path):
         ``url`` (``str``): the url of the file
         ``file_path`` (``str``): the path to the file
     """
+    import requests
+
     file_path.parent.mkdir(parents=True, exist_ok=True)
     r = requests.get(url, stream=True, verify=True)
     if r.status_code != 200:
@@ -50,7 +50,7 @@ def check_file(file_path: Path, md5: str):
         return cur_md5 == md5
 
 
-def _retry(n: int, exception_type=requests.HTTPError):
+def _retry(n: int, exception_type=None):
     r"""A decorator for retrying a function for n times.
 
     Args:
@@ -60,10 +60,15 @@ def _retry(n: int, exception_type=requests.HTTPError):
     def decorator(fetcher):
         @wraps(fetcher)
         def wrapper(*args, **kwargs):
+            retry_errors = exception_type
+            if retry_errors is None:
+                from requests import HTTPError
+
+                retry_errors = HTTPError
             for i in range(n - 1):
                 try:
                     return fetcher(*args, **kwargs)
-                except exception_type as e:
+                except retry_errors as e:
                     warnings.warn(f"Retry downloading({i + 1}/{n}): {str(e)}")
                 except Exception as e:
                     raise e

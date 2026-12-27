@@ -6,7 +6,9 @@ import easygraph as eg
 import easygraph.convert as convert
 
 from easygraph.classes.directed_graph import DiGraph
+from easygraph.classes.graphviews import reverse_view
 from easygraph.classes.multigraph import MultiGraph
+from easygraph.classes.multigraph import _MultiDegree
 from easygraph.utils.exception import EasyGraphError
 
 
@@ -98,7 +100,8 @@ class MultiDiGraph(MultiGraph, DiGraph):
             Used to distinguish multiedges between a pair of nodes.
         attr : keyword arguments, optional
             Edge data (or labels or objects) can be assigned using
-            keyword arguments.
+            keyword arguments. Explicit keywords override entries in an
+            optional ``attr`` mapping.
 
         Returns
         -------
@@ -149,39 +152,10 @@ class MultiDiGraph(MultiGraph, DiGraph):
         >>>
         >>>
         """
-        u, v = u_for_edge, v_for_edge
-        if "attr" in attr:
-            temp = attr.get("attr")
-            attr = temp if temp != None else {}
-        # add nodes
-        if u not in self._adj:
-            if u is None:
-                raise ValueError("None cannot be a node")
-            self._adj[u] = self.adjlist_inner_dict_factory()
-            self._pred[u] = self.adjlist_inner_dict_factory()
-            self._node[u] = self.node_attr_dict_factory()
-        if v not in self._adj:
-            if v is None:
-                raise ValueError("None cannot be a node")
-            self._adj[v] = self.adjlist_inner_dict_factory()
-            self._pred[v] = self.adjlist_inner_dict_factory()
-            self._node[v] = self.node_attr_dict_factory()
-        if key is None:
-            key = self.new_edge_key(u, v)
-        if v in self._adj[u]:
-            keydict = self._adj[u][v]
-            datadict = keydict.get(key, self.edge_key_dict_factory())
-            datadict.update(attr)
-            keydict[key] = datadict
-        else:
-            # selfloops work this way without special treatment
-            datadict = self.edge_attr_dict_factory()
-            datadict.update(attr)
-            keydict = self.edge_key_dict_factory()
-            keydict[key] = datadict
-            self._adj[u][v] = keydict
-            self._pred[v][u] = keydict
-        return key
+        defaults = attr.pop("attr", None)
+        if defaults is not None:
+            attr = dict(defaults, **attr)
+        return self._add_multiedge(u_for_edge, v_for_edge, key, attr)
 
     def remove_edge(self, u, v, key=None):
         """Remove an edge between u and v.
@@ -238,6 +212,7 @@ class MultiDiGraph(MultiGraph, DiGraph):
             # remove the key entries if last edge
             del self._adj[u][v]
             del self._pred[v][u]
+        self._clear_cache()
 
     @property
     def edges(self):
@@ -253,73 +228,21 @@ class MultiDiGraph(MultiGraph, DiGraph):
     @property
     def in_edges(self):
         edges = list()
-        for n, nbrs in self._adj.items():
+        for n, nbrs in self._pred.items():
             for nbr, kd in nbrs.items():
                 for k, dd in kd.items():
                     edges.append((nbr, n, k))
         return edges
 
     @property
-    def degree(self, weight="weight"):
-        degree = dict()
-        if weight is None:
-            for n in self._node:
-                succs = self._adj[n]
-                preds = self._pred[n]
-                deg = sum(len(keys) for keys in succs.values()) + sum(
-                    len(keys) for keys in preds.values()
-                )
-                degree[n] = deg
-        else:
-            for n in self._node:
-                succs = self._adj[n]
-                preds = self._pred[n]
-                deg = sum(
-                    d.get(weight, 1)
-                    for key_dict in succs.values()
-                    for d in key_dict.values()
-                ) + sum(
-                    d.get(weight, 1)
-                    for key_dict in preds.values()
-                    for d in key_dict.values()
-                )
-                degree[n] = deg
+    def in_degree(self):
+        """Incoming degree by node. Call with weight=None to count edges."""
+        return _MultiDegree(self, "in")
 
     @property
-    def in_degree(self, weight="weight"):
-        degree = dict()
-        if weight is None:
-            for n in self._node:
-                preds = self._pred[n]
-                deg = sum(len(keys) for keys in preds.values())
-                degree[n] = deg
-        else:
-            for n in self._node:
-                preds = self._pred[n]
-                deg = sum(
-                    d.get(weight, 1)
-                    for key_dict in preds.values()
-                    for d in key_dict.values()
-                )
-                degree[n] = deg
-
-    @property
-    def out_degree(self, weight="weight"):
-        degree = dict()
-        if weight is None:
-            for n in self._node:
-                succs = self._adj[n]
-                deg = sum(len(keys) for keys in succs.values())
-                degree[n] = deg
-        else:
-            for n in self._node:
-                succs = self._adj[n]
-                deg = sum(
-                    d.get(weight, 1)
-                    for key_dict in succs.values()
-                    for d in key_dict.values()
-                )
-                degree[n] = deg
+    def out_degree(self):
+        """Outgoing degree by node. Call with weight=None to count edges."""
+        return _MultiDegree(self, "out")
 
     def is_multigraph(self):
         """Returns True if graph is a multigraph, False otherwise."""
@@ -417,4 +340,4 @@ class MultiDiGraph(MultiGraph, DiGraph):
             H.add_nodes_from((n, deepcopy(d)) for n, d in self._node.items())
             H.add_edges_from((v, u, k, deepcopy(d)) for u, v, k, d in self.edges)
             return H
-        return eg.graphviews.reverse_view(self)
+        return reverse_view(self)

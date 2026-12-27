@@ -1,22 +1,11 @@
 import unittest
 
+from itertools import permutations
+
 import easygraph as eg
 
 
 class test_classic(unittest.TestCase):
-    def setUp(self):
-        self.G = eg.datasets.get_graph_karateclub()
-
-    def test_empty_graph(self):
-        # print(eg.empty_graph(-1).nodes)
-        print(eg.empty_graph(10).nodes)
-
-    def test_path_graph(self):
-        eg.path_graph(10, eg.DiGraph)
-
-    def test_complete_graph(self):
-        eg.complete_graph(10, eg.DiGraph)
-
     def test_empty_graph_default(self):
         G = eg.empty_graph()
         self.assertEqual(len(G.nodes), 0)
@@ -41,11 +30,12 @@ class test_classic(unittest.TestCase):
         self.assertEqual(len(G.edges), 0)
 
     def test_path_graph_basic(self):
-        G = eg.path_graph(4)
-        self.assertEqual(len(G.nodes), 4)
-        self.assertEqual(len(G.edges), 3)
-        edges = {(u, v) for u, v, _ in G.edges}
-        self.assertTrue((0, 1) in edges and (1, 2) in edges and (2, 3) in edges)
+        for create_using in (None, eg.DiGraph):
+            G = eg.path_graph(4, create_using)
+            self.assertEqual(G.is_directed(), create_using is eg.DiGraph)
+            self.assertEqual(len(G.nodes), 4)
+            self.assertEqual(len(G.edges), 3)
+            self.assertTrue(all(G.has_edge(u, u + 1) for u in range(3)))
 
     def test_path_graph_with_custom_nodes(self):
         G = eg.path_graph(["x", "y", "z"])
@@ -60,10 +50,12 @@ class test_classic(unittest.TestCase):
         self.assertEqual(len(G.edges), 6)  # n*(n-1)/2 for undirected
 
     def test_complete_graph_directed(self):
-        G = eg.complete_graph(3, create_using=eg.DiGraph())
-        self.assertTrue(G.is_directed())
-        self.assertEqual(len(G.nodes), 3)
-        self.assertEqual(len(G.edges), 6)  # n*(n-1) for directed
+        for create_using in (eg.DiGraph, eg.DiGraph()):
+            G = eg.complete_graph(3, create_using=create_using)
+            self.assertTrue(G.is_directed())
+            self.assertEqual(len(G.nodes), 3)
+            edges = {(u, v) for u, v, _ in G.edges}
+            self.assertEqual(edges, set(permutations(range(3), 2)))
 
     def test_complete_graph_custom_nodes(self):
         G = eg.complete_graph(["a", "b", "c"])

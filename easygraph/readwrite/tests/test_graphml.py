@@ -2,8 +2,12 @@ import io
 import os
 import tempfile
 
-import easygraph as eg
+from pathlib import Path
+from xml.etree.ElementTree import fromstring
+
 import pytest
+
+import easygraph as eg
 
 from easygraph.readwrite.graphml import GraphMLWriter
 from easygraph.utils import edges_equal
@@ -62,7 +66,6 @@ class BaseGraphML:
                 ("n8", "n9"),
             ]
         )
-        cls.simple_directed_fh = io.BytesIO(cls.simple_directed_data.encode("UTF-8"))
 
         cls.attribute_data = """<?xml version="1.0" encoding="UTF-8"?>
 <graphml xmlns="http://graphml.graphdrawing.org/xmlns"
@@ -120,7 +123,6 @@ class BaseGraphML:
         cls.attribute_graph.add_edge("n2", "n4", id="e4")
         cls.attribute_graph.add_edge("n3", "n5", id="e5")
         cls.attribute_graph.add_edge("n5", "n4", id="e6", weight=1.1)
-        cls.attribute_fh = io.BytesIO(cls.attribute_data.encode("UTF-8"))
 
         cls.node_attribute_default_data = """<?xml version="1.0" encoding="UTF-8"?>
         <graphml xmlns="http://graphml.graphdrawing.org/xmlns"
@@ -152,9 +154,6 @@ class BaseGraphML:
         cls.node_attribute_default_graph.add_node("n0")
         cls.node_attribute_default_graph.add_node("n1")
         cls.node_attribute_default_graph.add_edge("n0", "n1", id="e0")
-        cls.node_attribute_default_fh = io.BytesIO(
-            cls.node_attribute_default_data.encode("UTF-8")
-        )
 
         cls.attribute_named_key_ids_data = """<?xml version='1.0' encoding='utf-8'?>
 <graphml xmlns="http://graphml.graphdrawing.org/xmlns"
@@ -183,8 +182,6 @@ class BaseGraphML:
         cls.attribute_named_key_ids_graph.add_node("0", prop1="val1", prop2="val2")
         cls.attribute_named_key_ids_graph.add_node("1", prop1="val_one", prop2="val2")
         cls.attribute_named_key_ids_graph.add_edge("0", "1", edge_prop="edge_value")
-        fh = io.BytesIO(cls.attribute_named_key_ids_data.encode("UTF-8"))
-        cls.attribute_named_key_ids_fh = fh
 
         cls.attribute_numeric_type_data = """<?xml version='1.0' encoding='utf-8'?>
 <graphml xmlns="http://graphml.graphdrawing.org/xmlns"
@@ -217,8 +214,6 @@ class BaseGraphML:
         cls.attribute_numeric_type_graph.add_node("n1", weight=2.0)
         cls.attribute_numeric_type_graph.add_edge("n0", "n1", weight=1)
         cls.attribute_numeric_type_graph.add_edge("n1", "n1", weight=1.0)
-        fh = io.BytesIO(cls.attribute_numeric_type_data.encode("UTF-8"))
-        cls.attribute_numeric_type_fh = fh
 
         cls.simple_undirected_data = """<?xml version="1.0" encoding="UTF-8"?>
 <graphml xmlns="http://graphml.graphdrawing.org/xmlns"
@@ -240,8 +235,6 @@ class BaseGraphML:
         cls.simple_undirected_graph.add_node("n10")
         cls.simple_undirected_graph.add_edge("n0", "n2", id="foo")
         cls.simple_undirected_graph.add_edges_from([("n1", "n2"), ("n2", "n3")])
-        fh = io.BytesIO(cls.simple_undirected_data.encode("UTF-8"))
-        cls.simple_undirected_fh = fh
 
         cls.undirected_multigraph_data = """<?xml version="1.0" encoding="UTF-8"?>
 <graphml xmlns="http://graphml.graphdrawing.org/xmlns"
@@ -263,8 +256,6 @@ class BaseGraphML:
         cls.undirected_multigraph.add_edge("n0", "n2", id="e0")
         cls.undirected_multigraph.add_edge("n1", "n2", id="e1")
         cls.undirected_multigraph.add_edge("n2", "n1", id="e2")
-        fh = io.BytesIO(cls.undirected_multigraph_data.encode("UTF-8"))
-        cls.undirected_multigraph_fh = fh
 
         cls.undirected_multigraph_no_multiedge_data = """<?xml version="1.0" encoding="UTF-8"?>
 <graphml xmlns="http://graphml.graphdrawing.org/xmlns"
@@ -286,8 +277,6 @@ class BaseGraphML:
         cls.undirected_multigraph_no_multiedge.add_edge("n0", "n2", id="e0")
         cls.undirected_multigraph_no_multiedge.add_edge("n1", "n2", id="e1")
         cls.undirected_multigraph_no_multiedge.add_edge("n2", "n3", id="e2")
-        fh = io.BytesIO(cls.undirected_multigraph_no_multiedge_data.encode("UTF-8"))
-        cls.undirected_multigraph_no_multiedge_fh = fh
 
         cls.multigraph_only_ids_for_multiedges_data = """<?xml version="1.0" encoding="UTF-8"?>
 <graphml xmlns="http://graphml.graphdrawing.org/xmlns"
@@ -304,94 +293,225 @@ class BaseGraphML:
     <edge id="e2" source="n2" target="n1"/>
   </graph>
 </graphml>"""
-        cls.multigraph_only_ids_for_multiedges = eg.MultiGraph()
-        cls.multigraph_only_ids_for_multiedges.add_node("n10")
-        cls.multigraph_only_ids_for_multiedges.add_edge("n0", "n2")
-        cls.multigraph_only_ids_for_multiedges.add_edge("n1", "n2", id="e1")
-        cls.multigraph_only_ids_for_multiedges.add_edge("n2", "n1", id="e2")
-        fh = io.BytesIO(cls.multigraph_only_ids_for_multiedges_data.encode("UTF-8"))
-        cls.multigraph_only_ids_for_multiedges_fh = fh
 
 
 class TestReadGraphML(BaseGraphML):
     def test_read_simple_directed_graphml(self):
         G = self.simple_directed_graph
-        H = eg.read_graphml(self.simple_directed_fh)
+        H = eg.read_graphml(io.BytesIO(self.simple_directed_data.encode()))
         assert sorted(G.nodes) == sorted(H.nodes)
         assert sorted(G.edges) == sorted(H.edges)
-        assert sorted(G.edges) == sorted(H.edges)
-        self.simple_directed_fh.seek(0)
+        assert H.graph["id"] == "G"
 
         PG = eg.parse_graphml(self.simple_directed_data)
         assert sorted(G.nodes) == sorted(PG.nodes)
         assert sorted(G.edges) == sorted(PG.edges)
-        assert sorted(G.edges) == sorted(PG.edges)
+        assert PG.graph == H.graph
 
     def test_read_simple_undirected_graphml(self):
         G = self.simple_undirected_graph
-        H = eg.read_graphml(self.simple_undirected_fh)
+        H = eg.read_graphml(io.BytesIO(self.simple_undirected_data.encode()))
         assert nodes_equal(G.nodes, H.nodes)
         assert edges_equal(G.edges, H.edges)
-        self.simple_undirected_fh.seek(0)
 
         PG = eg.parse_graphml(self.simple_undirected_data)
         assert nodes_equal(G.nodes, PG.nodes)
         assert edges_equal(G.edges, PG.edges)
 
-    def test_read_undirected_multigraph_graphml(self):
-        G = self.undirected_multigraph
-        H = eg.read_graphml(self.undirected_multigraph_fh)
-        assert nodes_equal(G.nodes, H.nodes)
-        # assert edges_equal(G.edges, H.edges)
-        self.undirected_multigraph_fh.seek(0)
-
-        PG = eg.parse_graphml(self.undirected_multigraph_data)
-        assert nodes_equal(G.nodes, PG.nodes)
-        # assert edges_equal(G.edges, PG.edges)
+    @pytest.mark.parametrize("mixed", [False, True])
+    def test_read_undirected_multigraph_graphml(self, mixed):
+        if mixed:
+            xml = self.multigraph_only_ids_for_multiedges_data
+        else:
+            xml = self.undirected_multigraph_data
+        expected = [
+            ("n0", "n2", 0 if mixed else "e0", {}),
+            ("n1", "n2", "e1", {}),
+            ("n1", "n2", "e2", {}),
+        ]
+        for G in (eg.read_graphml(io.BytesIO(xml.encode())), eg.parse_graphml(xml)):
+            assert type(G) is eg.MultiGraph
+            assert G.nodes == self.undirected_multigraph.nodes
+            assert G.number_of_edges() == 3
+            assert [(*sorted((u, v)), k, d) for u, v, k, d in G.edges] == expected
 
     def test_read_undirected_multigraph_no_multiedge_graphml(self):
-        G = self.undirected_multigraph_no_multiedge
-        H = eg.read_graphml(self.undirected_multigraph_no_multiedge_fh)
-        assert nodes_equal(G.nodes, H.nodes)
-        # assert edges_equal(G.edges, H.edges)
-        self.undirected_multigraph_no_multiedge_fh.seek(0)
-
-        PG = eg.parse_graphml(self.undirected_multigraph_no_multiedge_data)
-        assert nodes_equal(G.nodes, PG.nodes)
-        # assert edges_equal(G.edges, PG.edges)
-
-    def test_read_undirected_multigraph_only_ids_for_multiedges_graphml(self):
-        G = self.multigraph_only_ids_for_multiedges
-        H = eg.read_graphml(self.multigraph_only_ids_for_multiedges_fh)
-        assert nodes_equal(G.nodes, H.nodes)
-        # assert edges_equal(G.edges, H.edges)
-        self.multigraph_only_ids_for_multiedges_fh.seek(0)
-
-        PG = eg.parse_graphml(self.multigraph_only_ids_for_multiedges_data)
-        assert nodes_equal(G.nodes, PG.nodes)
-        # assert edges_equal(G.edges, PG.edges)
+        xml = self.undirected_multigraph_no_multiedge_data
+        for G in (eg.read_graphml(io.BytesIO(xml.encode())), eg.parse_graphml(xml)):
+            assert type(G) is eg.Graph
+            assert G.nodes == self.undirected_multigraph_no_multiedge.nodes
+            assert G.number_of_edges() == 3
+            assert [(*sorted((u, v)), d) for u, v, d in G.edges] == [
+                ("n0", "n2", {"id": "e0"}),
+                ("n1", "n2", {"id": "e1"}),
+                ("n2", "n3", {"id": "e2"}),
+            ]
 
     def test_read_attribute_graphml(self):
         G = self.attribute_graph
-        H = eg.read_graphml(self.attribute_fh)
-        assert nodes_equal(sorted(G.nodes), sorted(H.nodes))
-        ge = sorted(G.edges)
-        he = sorted(H.edges)
-        for a, b in zip(ge, he):
-            assert a == b
-        self.attribute_fh.seek(0)
+        xml = self.attribute_data
+        for H in (eg.read_graphml(io.BytesIO(xml.encode())), eg.parse_graphml(xml)):
+            assert H.nodes == G.nodes
+            assert sorted(H.edges) == sorted(G.edges)
+            assert H.graph == dict(G.graph, edge_default={})
 
-        PG = eg.parse_graphml(self.attribute_data)
-        assert sorted(G.nodes) == sorted(PG.nodes)
-        ge = sorted(G.edges)
-        he = sorted(PG.edges)
-        for a, b in zip(ge, he):
-            assert a == b
-
-    def test_node_default_attribute_graphml(self):
+    @pytest.mark.parametrize("writer", [eg.write_graphml_xml, eg.write_graphml_lxml])
+    def test_node_default_attribute_graphml(self, writer):
         G = self.node_attribute_default_graph
-        H = eg.read_graphml(self.node_attribute_default_fh)
+        H = eg.read_graphml(io.BytesIO(self.node_attribute_default_data.encode()))
         assert G.graph["node_default"] == H.graph["node_default"]
+        H.graph["edge_default"] = {"weight": 2, "label": ""}
+        fh = io.BytesIO()
+        writer(H, fh)
+        fh.seek(0)
+        result = eg.read_graphml(fh)
+        assert result.graph == H.graph
+        assert result.graph["node_default"]["boolean_attribute"] is False
+        assert type(result.graph["node_default"]["double_attribute"]) is float
+        assert type(result.graph["edge_default"]["weight"]) is int
+        assert result.nodes == H.nodes
+        assert result.edges == H.edges
+
+    @pytest.mark.parametrize("writer", [eg.write_graphml_xml, eg.write_graphml_lxml])
+    def test_defaults_keep_their_own_types(self, writer):
+        G = eg.Graph(node_default={"code": "NA"}, edge_default={"code": 0})
+        G.add_node("a", code=1)
+        G.add_edge("a", "b", code=1)
+        G.add_edge("b", "c", code=2.5)
+        fh = io.BytesIO()
+        writer(G, fh, infer_numeric_types=True, named_key_ids=True)
+        fh.seek(0)
+        H = eg.read_graphml(fh)
+        assert H.graph == G.graph
+        assert type(H.graph["edge_default"]["code"]) is int
+        assert H.nodes == G.nodes
+        assert H.edges == G.edges
+        assert type(H["a"]["b"]["code"]) is float
+
+    @pytest.mark.parametrize("writer", [eg.write_graphml_xml, eg.write_graphml_lxml])
+    @pytest.mark.parametrize("infer", [False, True])
+    def test_numpy_defaults_with_python_overrides(self, writer, infer):
+        np = pytest.importorskip("numpy")
+        G = eg.Graph(node_default={"flag": np.bool_(False), "code": np.str_("NA")})
+        G.add_node("a", flag=True, code="ok")
+        if infer:
+            G.add_node("b", flag=np.bool_(True))
+        fh = io.BytesIO()
+        writer(G, fh, infer_numeric_types=infer)
+        fh.seek(0)
+        H = eg.read_graphml(fh)
+        assert H.nodes == G.nodes
+        assert H.nodes["a"]["flag"] is True
+        defaults = H.graph["node_default"]
+        assert defaults["flag"] is False
+        assert defaults["code"] == "NA" and type(defaults["code"]) is str
+
+    @pytest.mark.parametrize("writer", [eg.write_graphml_xml, eg.write_graphml_lxml])
+    def test_infer_numeric_types_keeps_booleans(self, writer):
+        np = pytest.importorskip("numpy")
+        G = eg.Graph()
+        G.add_node("a", count=np.bool_(True), weight=np.bool_(False))
+        G.add_node("b", count=0, weight=2.5)
+        fh = io.BytesIO()
+        writer(G, fh, infer_numeric_types=True)
+        fh.seek(0)
+        H = eg.read_graphml(fh)
+        assert H.nodes["a"]["count"] is True
+        assert H.nodes["a"]["weight"] is False
+        assert type(H.nodes["b"]["count"]) is int
+        assert H.nodes["b"] == {"count": 0, "weight": 2.5}
+
+    @pytest.mark.parametrize("writer", [eg.write_graphml_xml, eg.write_graphml_lxml])
+    @pytest.mark.parametrize(
+        "defaults, error",
+        [
+            ({"weight": []}, TypeError),
+            ({1: 0, "1": 1}, eg.EasyGraphError),
+            ({"bad\x01name": 1}, ValueError),
+            ({"weight": "a\x01b"}, ValueError),
+        ],
+    )
+    def test_invalid_default_preserves_destination(self, writer, defaults, error):
+        if isinstance(defaults.get("weight"), str):
+            np = pytest.importorskip("numpy")
+            defaults = {"weight": np.str_(defaults["weight"])}
+        G = eg.Graph()
+        G.add_edge("a", "b", weight=2)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "graph.graphml.gz"
+            writer(G, path)
+            original = path.read_bytes()
+            G.graph["edge_default"] = defaults
+            with pytest.raises(error):
+                writer(G, path)
+            assert path.read_bytes() == original
+            assert eg.read_graphml(path).edges == G.edges
+
+    @pytest.mark.parametrize("writer", [eg.write_graphml_xml, eg.write_graphml_lxml])
+    @pytest.mark.parametrize(
+        "attrs, error",
+        [({"code": "a\x01b"}, ValueError), ({1: 10, "1": 20}, eg.EasyGraphError)],
+    )
+    def test_invalid_data_preserves_destination(self, writer, attrs, error):
+        graph = eg.Graph(node_default={"code": "ok"})
+        graph.add_nodes_from([("a", attrs)])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "existing.graphml.gz"
+            path.write_bytes(b"original")
+            with pytest.raises(error):
+                writer(graph, path, infer_numeric_types=True)
+            assert path.read_bytes() == b"original"
+
+    @pytest.mark.parametrize("writer", [eg.write_graphml_xml, eg.write_graphml_lxml])
+    def test_defaults_match_serialized_attribute_names(self, writer):
+        graph = eg.Graph(node_default={1.0: 7, "1": 9})
+        graph.add_nodes_from([("a", {1: 2})])
+        buf = io.BytesIO()
+        writer(graph, buf, infer_numeric_types=True)
+        buf.seek(0)
+        assert eg.read_graphml(buf).graph["node_default"] == {"1.0": 7, "1": 9}
+
+    def test_writer_ignores_failed_graph(self):
+        first = eg.Graph()
+        first.add_node("a", code=1)
+        writer = eg.GraphMLWriter(first)
+        bad = eg.Graph(node_default={"code": 0})
+        bad.add_node("b", code=2, invalid=[])
+        with pytest.raises((TypeError, eg.EasyGraphError)):
+            writer.add_graph_element(bad)
+        writer.add_graph_element(first)
+        graphs = list(eg.GraphMLReader()(string=str(writer)))
+        assert len(graphs) == 2
+        assert all(not g.graph["node_default"] for g in graphs)
+
+    @pytest.mark.parametrize("writer", [eg.write_graphml_xml, eg.write_graphml_lxml])
+    def test_node_attributes_named_like_parameters(self, writer):
+        G = eg.Graph()
+        G.add_nodes_from(
+            [
+                ("a", {"node_attr": "", "score": 7}),
+                ("b", {"self": "", "node_for_adding": "b"}),
+            ]
+        )
+        fh = io.BytesIO()
+        writer(G, fh)
+        fh.seek(0)
+        assert eg.read_graphml(fh).nodes == G.nodes
+
+    @pytest.mark.parametrize("writer", [eg.write_graphml_xml, eg.write_graphml_lxml])
+    def test_empty_strings_override_defaults(self, writer):
+        G = eg.Graph(node_default={"code": "x"}, edge_default={"code": False})
+        G.add_node("a", code="")
+        G.add_edge("a", "b", code="")
+        G.add_edge("b", "c")
+        fh = io.BytesIO()
+        writer(G, fh)
+        fh.seek(0)
+        H = eg.read_graphml(fh)
+        assert H.nodes == G.nodes
+        assert H.edges == G.edges
+        assert H.graph["node_default"] == {"code": "x"}
+        assert H.graph["edge_default"]["code"] is False
 
     def test_directed_edge_in_undirected(self):
         s = """<?xml version="1.0" encoding="UTF-8"?>
@@ -503,12 +623,106 @@ class TestReadGraphML(BaseGraphML):
 </graphml>
 """
         fh = io.BytesIO(s.encode("UTF-8"))
-        G = eg.read_graphml(fh)
-        expected = [("n0", "n1", "e0"), ("n0", "n1", "e1")]
-        # assert sorted(G.edges) == expected
-        fh.seek(0)
-        H = eg.parse_graphml(s)
-        # assert sorted(H.edges) == expected
+        for G in (eg.read_graphml(fh), eg.parse_graphml(s)):
+            assert type(G) is eg.MultiDiGraph
+            assert G.number_of_edges() == 2
+            assert G.edges == [("n0", "n1", "e0", {}), ("n0", "n1", "e1", {})]
+
+    @pytest.mark.parametrize("direction", ["directed", "undirected"])
+    @pytest.mark.parametrize("reverse", [False, True])
+    @pytest.mark.parametrize("force", [False, True])
+    def test_parallel_key_collisions(self, direction, reverse, force):
+        u, v = ("b", "a") if direction == "undirected" else ("a", "b")
+        edges = [
+            '<edge source="a" target="b"><data key="w">2</data></edge>',
+            f'<edge source="{u}" target="{v}" id="0"><data key="w">3</data></edge>',
+            '<edge source="a" target="b" id="01"><data key="w">5</data></edge>',
+            f'<edge source="{u}" target="{v}" id="1"><data key="w">7</data></edge>',
+        ]
+        expected = [(2, 2), (0, 3), ("01", 5), ("1", 7)]
+        if reverse:
+            edges.reverse()
+            expected = [("1", 7), ("01", 5), (0, 3), (3, 2)]
+        xml = f"""<graphml>
+          <key id="w" for="edge" attr.name="weight" attr.type="int"/>
+          <graph edgedefault="{direction}">
+            <node id="a"/><node id="b"/><node id="iso"/>
+            {''.join(edges)}
+          </graph>
+        </graphml>"""
+        for G in (
+            eg.read_graphml(io.BytesIO(xml.encode()), force_multigraph=force),
+            eg.parse_graphml(xml, force_multigraph=force),
+        ):
+            assert type(G) is (
+                eg.MultiDiGraph if direction == "directed" else eg.MultiGraph
+            )
+            assert list(G) == ["a", "b", "iso"]
+            assert G.edges == [("a", "b", k, {"weight": w}) for k, w in expected]
+            H = eg.parse_graphml("\n".join(eg.generate_graphml(G)))
+            assert H.edges == G.edges
+
+    def test_parallel_data_keys(self):
+        xml = """<graphml>
+          <key id="k" for="edge" attr.name="key" attr.type="int"/>
+          <graph edgedefault="directed">
+            <edge source="a" target="b"/>
+            <edge source="a" target="b"><data key="k">0</data></edge>
+            <edge source="b" target="a"/>
+          </graph>
+        </graphml>"""
+        assert eg.parse_graphml(xml).edges == [
+            ("a", "b", 1, {}),
+            ("a", "b", 0, {"key": 0}),
+            ("b", "a", 0, {}),
+        ]
+        edge = '<edge source="a" target="b" id="same"/>'
+        with pytest.raises(eg.EasyGraphError, match="Duplicate edge key"):
+            eg.parse_graphml(f"<graphml><graph>{edge}{edge}</graph></graphml>")
+
+    def test_graph_ids_are_local(self):
+        xml = """<graphml xmlns="http://graphml.graphdrawing.org/xmlns">
+          <graph id="multi"><edge source="a" target="b" id="0"/>
+            <edge source="a" target="b" id="1"/></graph>
+          <graph id="single"><edge source="a" target="b" id="01"/></graph>
+          <graph id="plain"><edge source="a" target="b"/></graph>
+        </graphml>"""
+        reader = eg.GraphMLReader()
+        multi, single, plain = reader(string=xml)
+        ids = [G.graph["id"] for G in (multi, single, plain)]
+        assert ids == ["multi", "single", "plain"]
+        assert multi.edges == [("a", "b", 0, {}), ("a", "b", 1, {})]
+        assert single.edges == [("a", "b", {"id": "01"})]
+        assert plain.edges == [("a", "b", {})]
+
+    def test_reader_callbacks_see_inserted_edges(self):
+        class Reader(eg.GraphMLReader):
+            count = 0
+
+            def add_edge(self, G, edge, keys):
+                super().add_edge(G, edge, keys)
+                self.count += 1
+                u, v = edge.get("source"), edge.get("target")
+                assert G[u][v] is not None
+
+        reader = Reader()
+        xml = """<graphml xmlns="http://graphml.graphdrawing.org/xmlns">
+          <graph edgedefault="undirected">
+            <node id="group" yfiles.foldertype="group">
+              <graph edgedefault="undirected"><edge source="a" target="b"/></graph>
+            </node>
+            <edge source="b" target="a" id="0"/>
+          </graph>
+          <graph edgedefault="directed"><edge source="a" target="b" id="1"/></graph>
+        </graphml>"""
+        first = reader(string=xml)
+        second = reader(string=xml)
+        assert next(first).edges == [("a", "b", 1, {}), ("a", "b", 0, {})]
+        assert reader.count == 2
+        assert next(second).is_multigraph()
+        assert next(first).edges == [("a", "b", {"id": "1"})]
+        assert not next(second).is_multigraph()
+        assert reader.count == 6
 
     def test_preserve_multi_edge_data(self):
         """
@@ -630,6 +844,7 @@ line2]]></data>
         </y:GenericNode>
       </data>
     </node>
+    <node id="n3"><data key="d3"/></node>
     <edge id="e0" source="n0" target="n1">
       <data key="d7">
         <y:PolyLineEdge>
@@ -657,6 +872,7 @@ line2]]></data>
         assert G.nodes["n1"]["shape_type"] == "rectangle"
         assert G.nodes["n2"]["shape_type"] == "com.yworks.flowchart.terminator"
         assert G.nodes["n2"]["description"] == "description\nline1\nline2"
+        assert G.nodes["n3"] == {}
         fh.seek(0)
         G = eg.read_graphml(fh)
         # assert list(G.edges) == [("n0", "n1")]
@@ -1093,6 +1309,266 @@ line2]]></data>
         assert sorted(H.nodes.items()) == expected
 
 
+@pytest.mark.parametrize("writer", [eg.write_graphml_xml, eg.write_graphml_lxml])
+def test_graphml_id_is_preserved(writer):
+    G = eg.DiGraph(id="1", hi="there", node_default={"color": "red"}, edge_default={})
+    G.add_node("a", color="blue")
+    G.add_edge("a", "b", weight=0.5)
+    G.add_node("iso")
+    for _ in range(2):
+        fh = io.BytesIO()
+        writer(G, fh, prettyprint=False)
+        xml = fromstring(fh.getvalue())
+        assert xml.find("{*}graph").get("id") == "1"
+        assert all(key.get("attr.name") != "id" for key in xml.findall("{*}key"))
+        fh.seek(0)
+        H = eg.read_graphml(fh)
+        assert (
+            H.graph
+            == G.graph
+            == {
+                "id": "1",
+                "hi": "there",
+                "node_default": {"color": "red"},
+                "edge_default": {},
+            }
+        )
+        assert H.nodes == G.nodes == {"a": {"color": "blue"}, "b": {}, "iso": {}}
+        assert H.edges == G.edges == [("a", "b", {"weight": 0.5})]
+    assert eg.parse_graphml("\n".join(eg.generate_graphml(G))).graph == G.graph
+    G.nodes["b"]["invalid"] = []
+    with pytest.raises((eg.EasyGraphError, TypeError)):
+        writer(G, io.BytesIO())
+    assert G.graph["id"] == "1"
+    assert G.nodes["b"]["invalid"] == []
+
+
+@pytest.mark.parametrize("writer", [eg.write_graphml_xml, eg.write_graphml_lxml])
+def test_graph_id_and_typed_data_id(writer):
+    xml = """<graphml xmlns="http://graphml.graphdrawing.org/xmlns">
+      <key for="graph" id="i" attr.name="id" attr.type="int"/>
+      <graph id="G" edgedefault="directed"><data key="i">42</data></graph>
+    </graphml>"""
+    G = eg.parse_graphml(xml)
+    assert G.graph["id"] == 42
+    fh = io.BytesIO()
+    writer(G.copy(), fh)
+    root = fromstring(fh.getvalue())
+    assert root.find("{*}graph").get("id") == "G"
+    assert root.find("{*}key").get("attr.name") == "id"
+    assert root.find("{*}graph/{*}data").text == "42"
+    fh.seek(0)
+    H = eg.read_graphml(fh)
+    assert H.graph["graphml"]["id"] == "G"
+    assert H.graph["id"] == 42
+
+
+def test_graph_id_metadata_conflict():
+    xml = """<graphml xmlns="http://graphml.graphdrawing.org/xmlns">
+      <key for="graph" id="i" attr.name="id" attr.type="int"/>
+      <key for="graph" id="m" attr.name="graphml" attr.type="string"/>
+      <graph id="G" edgedefault="directed">
+        <data key="i">42</data><data key="m">user data</data>
+      </graph>
+    </graphml>"""
+    with pytest.raises(eg.EasyGraphError, match="Cannot preserve GraphML graph id"):
+        eg.parse_graphml(xml)
+
+
+@pytest.mark.parametrize("writer", [eg.write_graphml_xml, eg.write_graphml_lxml])
+def test_graph_data_named_like_defaults(writer):
+    xml = """<graphml xmlns="http://graphml.graphdrawing.org/xmlns">
+      <key for="node" id="n" attr.name="code" attr.type="string"><default>NA</default></key>
+      <key for="edge" id="e" attr.name="weight" attr.type="int"><default>0</default></key>
+      <key for="graph" id="gn" attr.name="node_default" attr.type="string"/>
+      <key for="graph" id="ge" attr.name="edge_default" attr.type="string"/>
+      <graph id="G" edgedefault="directed"><data key="gn"/><data key="ge"/></graph>
+    </graphml>"""
+    G = eg.parse_graphml(xml)
+    assert G.graph["node_default"] == {"code": "NA"}
+    assert G.graph["edge_default"] == {"weight": 0}
+    assert G.graph["graphml"] == {"node_default": "", "edge_default": ""}
+    fh = io.BytesIO()
+    writer(G, fh)
+    fh.seek(0)
+    assert eg.read_graphml(fh).graph == G.graph
+
+
+@pytest.mark.parametrize("writer", [eg.write_graphml_xml, eg.write_graphml_lxml])
+def test_parallel_id_and_typed_data_key(writer):
+    xml = """<graphml xmlns="http://graphml.graphdrawing.org/xmlns">
+      <key id="k" for="edge" attr.name="key" attr.type="int"/>
+      <graph edgedefault="undirected">
+        <node id="a"/><node id="b"/>
+        <edge source="a" target="b" id="0"/>
+        <edge source="b" target="a"><data key="k">0</data></edge>
+      </graph>
+    </graphml>"""
+    G = eg.parse_graphml(xml)
+    expected = [("a", "b", "0", {}), ("a", "b", 0, {"key": 0})]
+    assert G.edges == expected
+    # A string key attribute on another pair must not change the integer key.
+    G.add_edges_from([("b", "c", 0, {"key": "other"})])
+    expected.append(("b", "c", 0, {"key": "other"}))
+    for infer in (True, False):
+        fh = io.BytesIO()
+        writer(G, fh, infer_numeric_types=infer)
+        edges = fromstring(fh.getvalue()).findall(".//{*}edge")
+        assert [edge.get("id") for edge in edges] == ["0", None, "0"]
+        fh.seek(0)
+        G = eg.read_graphml(fh)
+        assert G.edges == expected
+
+
+@pytest.mark.parametrize("writer", [eg.write_graphml_xml, eg.write_graphml_lxml])
+def test_ambiguous_parallel_edge_ids_fail_before_write(writer):
+    G = eg.MultiDiGraph()
+    G.add_edge("a", "b", key=7, eid="first")
+    G.add_edge("a", "b", key="7", eid="second")
+    fh = io.BytesIO()
+    with pytest.raises(eg.EasyGraphError, match="Duplicate GraphML edge id"):
+        writer(G, fh)
+    assert fh.getvalue() == b""
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, "edges.graphml.gz")
+        writer(G, path, edge_id_from_attribute="eid")
+        G["a"]["b"]["7"]["eid"] = "first"
+        with pytest.raises(eg.EasyGraphError, match="Duplicate GraphML edge id"):
+            writer(G, path, edge_id_from_attribute="eid")
+        assert set(eg.read_graphml(path)["a"]["b"]) == {"first", "second"}
+
+
+def test_GraphMLWriter_add_graphs():
+    writer = GraphMLWriter()
+    G = eg.DiGraph()
+    G.add_edge("a", "b", weight=3)
+    writer.add_graphs([G, G.copy()])
+    graphs = fromstring(str(writer)).findall("{*}graph")
+    assert [len(graph.findall(".//{*}data")) for graph in graphs] == [1, 1]
+
+
+@pytest.mark.parametrize("use_lxml", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_shared_graphml_defaults(use_lxml, reverse):
+    A = eg.Graph()
+    A.add_node("a", code=1)
+    B = eg.Graph(node_default={"code": 0})
+    B.add_node("b", code=2.5)
+    B.add_node("c")
+    graphs = [B, A] if reverse else [A, B]
+    if use_lxml:
+        pytest.importorskip("lxml.etree")
+        from easygraph.readwrite.graphml import GraphMLWriterLxml
+
+        fh = io.BytesIO()
+        writer = GraphMLWriterLxml(fh)
+        writer.add_graphs(graphs)
+        writer.dump()
+        xml = fh.getvalue()
+    else:
+        writer = GraphMLWriter()
+        writer.add_graphs(graphs)
+        xml = str(writer)
+    result = list(eg.GraphMLReader()(string=xml))
+    assert [G.nodes for G in result] == [G.nodes for G in graphs]
+    assert [G.graph["node_default"] for G in result] == [{"code": 0}] * 2
+    assert len(fromstring(xml).findall("{*}key")) == 2
+
+
+@pytest.mark.parametrize("other", [1, "0"])
+def test_conflicting_graphml_defaults(other):
+    writer = GraphMLWriter(eg.Graph(node_default={"code": 0}))
+    rejected = eg.Graph(node_default={"extra": 1, "code": other})
+    rejected.add_node("b", extra=2)
+    with pytest.raises(eg.EasyGraphError, match="code"):
+        writer.add_graph_element(rejected)
+    (accepted,) = eg.GraphMLReader()(string=str(writer))
+    assert accepted.graph["node_default"] == {"code": 0}
+
+
+def test_lxml_generator_snapshots():
+    pytest.importorskip("lxml.etree")
+    from easygraph.readwrite.graphml import GraphMLWriterLxml
+
+    def graphs():
+        G = eg.Graph()
+        G.add_node("a", code=1)
+        yield G
+        G.graph["node_default"] = {"code": 0}
+        G.add_edge("a", "b", weight=2.5)
+        yield G
+
+    fh = io.BytesIO()
+    writer = GraphMLWriterLxml(fh)
+    writer.add_graphs(graphs())
+    writer.dump()
+    xml = fh.getvalue()
+    tags = [child.tag.split("}")[-1] for child in fromstring(xml)]
+    assert tags == ["key", "key", "graph", "graph"]
+    first, second = eg.GraphMLReader()(string=xml)
+    assert [list(first), list(second)] == [["a"], ["a", "b"]]
+    assert first.edges == []
+    assert second.edges == [("a", "b", {"weight": 2.5})]
+    assert first.graph["node_default"] == second.graph["node_default"] == {"code": 0}
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_lxml_cannot_add_keys_or_defaults_after_graph(empty):
+    pytest.importorskip("lxml.etree")
+    from easygraph.readwrite.graphml import GraphMLWriterLxml
+
+    G = eg.Graph()
+    if not empty:
+        G.add_node("a", code=1)
+    fh = io.BytesIO()
+    writer = GraphMLWriterLxml(fh, G)
+    with pytest.raises(eg.EasyGraphError, match="add_graphs"):
+        writer.add_graph_element(eg.Graph(node_default={"code": 0}))
+    other = eg.Graph()
+    other.add_node("b", code=1.5)
+    with pytest.raises(eg.EasyGraphError, match="add_graphs"):
+        writer.add_graph_element(other)
+    writer.add_graph_element(G)
+    writer.dump()
+    tags = [child.tag.split("}")[-1] for child in fromstring(fh.getvalue())]
+    assert tags == ([] if empty else ["key"]) + ["graph", "graph"]
+
+
+def test_lxml_rejected_batch_preserves_destination_and_allows_retry():
+    pytest.importorskip("lxml.etree")
+    from easygraph.readwrite.graphml import GraphMLWriterLxml
+
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "graph.graphml"
+        eg.write_graphml(eg.Graph(id="original"), path)
+        original = path.read_bytes()
+        writer = GraphMLWriterLxml(str(path))
+        with pytest.raises(eg.EasyGraphError, match="code"):
+            writer.add_graphs(eg.Graph(node_default={"code": v}) for v in (1, 2))
+        assert path.read_bytes() == original
+        writer.add_graph_element(eg.Graph())
+        writer.dump()
+        assert eg.read_graphml(path).graph["node_default"] == {}
+
+
+@pytest.mark.parametrize("writer", [eg.write_graphml_xml, eg.write_graphml_lxml])
+def test_named_key_ids_across_scopes_and_types(writer):
+    G = eg.Graph(x="graph")
+    G.add_node("a", x=1, x_1="reserved")
+    G.add_node("b", x="blue")
+    G.add_edge("a", "b", x="active")
+    fh = io.BytesIO()
+    writer(G, fh, named_key_ids=True)
+    keys = fromstring(fh.getvalue()).findall("{*}key")
+    assert len({k.get("id") for k in keys}) == len(keys) == 5
+    assert [k.get("attr.name") for k in keys].count("x") == 4
+    fh.seek(0)
+    H = eg.read_graphml(fh)
+    assert H.graph["x"] == "graph"
+    assert H.nodes == G.nodes
+    assert H.edges == G.edges
+
+
 class TestWriteGraphML(BaseGraphML):
     writer = staticmethod(eg.write_graphml_lxml)
 
@@ -1108,35 +1584,27 @@ class TestWriteGraphML(BaseGraphML):
             assert eg.write_graphml == eg.write_graphml_xml
 
     def test_write_read_simple_directed_graphml(self):
-        G = self.simple_directed_graph
+        G = self.simple_directed_graph.copy()
         G.graph["hi"] = "there"
         fh = io.BytesIO()
         self.writer(G, fh)
         fh.seek(0)
         H = eg.read_graphml(fh)
-        assert sorted(G.nodes) == sorted(H.nodes)
+        assert G.nodes == H.nodes
         assert sorted(G.edges) == sorted(H.edges)
-        assert sorted(G.edges) == sorted(H.edges)
-        self.simple_directed_fh.seek(0)
-
-    def test_GraphMLWriter_add_graphs(self):
-        gmlw = GraphMLWriter()
-        G = self.simple_directed_graph
-        H = G.copy()
-        gmlw.add_graphs([G, H])
+        assert H.graph["hi"] == "there"
 
     def test_write_read_simple_no_prettyprint(self):
-        G = self.simple_directed_graph
+        G = self.simple_directed_graph.copy()
         G.graph["hi"] = "there"
         G.graph["id"] = "1"
         fh = io.BytesIO()
         self.writer(G, fh, prettyprint=False)
         fh.seek(0)
         H = eg.read_graphml(fh)
-        assert sorted(G.nodes) == sorted(H.nodes)
+        assert G.nodes == H.nodes
         assert sorted(G.edges) == sorted(H.edges)
-        assert sorted(G.edges) == sorted(H.edges)
-        self.simple_directed_fh.seek(0)
+        assert H.graph == dict(G.graph, node_default={}, edge_default={})
 
     def test_write_read_attribute_named_key_ids_graphml(self):
         from xml.etree.ElementTree import parse
@@ -1150,8 +1618,6 @@ class TestWriteGraphML(BaseGraphML):
 
         assert nodes_equal(G.nodes, H.nodes)
         assert edges_equal(G.edges, H.edges)
-        assert edges_equal(G.edges, H.edges)
-        self.attribute_named_key_ids_fh.seek(0)
 
         xml = parse(fh)
         # Children are the key elements, and the graph element
@@ -1180,8 +1646,8 @@ class TestWriteGraphML(BaseGraphML):
         named_key_ids_behavior_fh.seek(0)
         J = eg.read_graphml(named_key_ids_behavior_fh)
 
-        assert all(n1 == n2 for (n1, n2) in zip(H.nodes, J.nodes))
-        assert all(e1 == e2 for (e1, e2) in zip(H.edges, J.edges))
+        assert list(H.nodes.items()) == list(J.nodes.items())
+        assert H.edges == J.edges
 
     def test_write_read_attribute_numeric_type_graphml(self):
         from xml.etree.ElementTree import parse
@@ -1195,8 +1661,6 @@ class TestWriteGraphML(BaseGraphML):
 
         assert nodes_equal(G.nodes, H.nodes)
         assert edges_equal(G.edges, H.edges)
-        assert edges_equal(G.edges, H.edges)
-        self.attribute_numeric_type_fh.seek(0)
 
         xml = parse(fh)
         # Children are the key elements, and the graph element

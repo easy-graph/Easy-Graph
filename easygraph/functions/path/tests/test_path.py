@@ -78,59 +78,54 @@ class test_path(unittest.TestCase):
         )
 
     def test_Dijkstra(self):
-        print("Dijkstra tested:")
-        print(eg.Dijkstra(self.g2, node=1))
-        print(eg.Dijkstra(self.g3, node=0))
-        print()
+        self.assertEqual(
+            eg.Dijkstra(self.g2, node=1), {1: 0, 2: 7, 3: 9, 4: 20, 5: 20, 6: 11}
+        )
+        self.assertEqual(eg.Dijkstra(self.g3, node=0)[6], 4)
 
     def test_Floyd(self):
-        print("Floyd tested:")
-        print(eg.Floyd(self.g2))
-        print(eg.Floyd(self.g3))
-        print(eg.Floyd(self.g4))
-        # probably need a negative circle detection for input graphs
-        print()
+        for g in (self.g2, self.g3):
+            rows = eg.Floyd(g)
+            for source in g:
+                self.assertEqual(rows[source], eg.single_source_dijkstra(g, source))
 
-    def test_Prim(self):
-        print("Prim tested:")
-        print(eg.Prim(self.g2))
-        print(eg.Prim(self.g3))
-        print(eg.Prim(self.g4))
-        print()
-
-    def test_Kruskal(self):
-        print("Krusal tested:")
-        print(eg.Kruskal(self.g2))
-        print(eg.Kruskal(self.g3))
-        print(eg.Kruskal(self.g4))
-        print()
-
-    def test_Spfa(self):
-        try:
-            print(eg.Spfa(self.g2, 1))
-        except eg.EasyGraphError as e:
-            print(e)
+    def test_spanning_tree_costs(self):
+        for g, total in ((self.g2, 33), (self.g3, 30), (self.g4, -15)):
+            for fn in (eg.Prim, eg.Kruskal):
+                with self.subTest(algorithm=fn.__name__, total=total):
+                    tree = fn(g)
+                    self.assertEqual(sum(map(len, tree.values())), len(g) - 1)
+                    self.assertEqual(
+                        sum(sum(row.values()) for row in tree.values()), total
+                    )
 
     def test_single_source_bfs(self):
-        print("single_source_bfs tested:")
-        print(eg.single_source_bfs(self.g2, 1, target=5))
-        print(eg.single_source_bfs(self.g3, 0, target=6))
-        print(eg.single_source_bfs(self.g4, 0, target=3))
-        print()
+        self.assertEqual(
+            eg.single_source_bfs(self.g2, 1, target=5),
+            {1: 0, 2: 1, 3: 1, 6: 1, 4: 2, 5: 2},
+        )
+        self.assertEqual(eg.single_source_bfs(self.g3, 0, target=6)[6], 3)
+        self.assertEqual(eg.single_source_bfs(self.g4, 0, target=3), {0: 0, 1: 1, 3: 1})
+
+    def test_missing_source_from_text_input(self):
+        # Reading an identifier from input() produces text, even for a digit.
+        with self.assertWarnsRegex(UserWarning, "Source node '1' is not in the graph"):
+            self.assertEqual(eg.single_source_bfs(self.g2, "1"), {})
+        self.assertNotIn("1", self.g2)
+        self.assertEqual(eg.single_source_bfs(self.g2, 1)[5], 2)
 
     def test_single_source_dijkstra(self):
-        # identical to Dijkstra method
-        pass
+        self.assertEqual(
+            eg.single_source_dijkstra(self.g3, 0, target=6),
+            {0: 0, 4: 1, 5: 2, 1: 4, 6: 4},
+        )
 
     def test_multi_source_dijkstra(self):
-        print("multi_source_dijkstra tested")
-        print(eg.multi_source_dijkstra(self.g2, sources=list(self.g2.nodes.keys())))
-        print(eg.multi_source_dijkstra(self.g3, sources=list(self.g2.nodes.keys())))
-        try:
-            print(eg.multi_source_dijkstra(self.g4, sources=list(self.g2.nodes.keys())))
-        except ValueError as e:
-            print(e)
-        print()
+        self.assertEqual(
+            eg.multi_source_dijkstra(self.g2, list(self.g2)), eg.Floyd(self.g2)
+        )
+        with self.assertRaises(ValueError):
+            eg.multi_source_dijkstra(self.g4, list(self.g4))
 
     def test_dijkstra_negative_weights_raises(self):
         with self.assertRaises(ValueError):
@@ -168,7 +163,7 @@ class test_path(unittest.TestCase):
         count = sum(len(v) for v in result.values())
         self.assertLess(count, len(g.nodes) - 1)
 
-    def test_spfa_always_errors(self):
+    def test_spfa_requires_native_graph(self):
         with self.assertRaises(eg.EasyGraphError):
             eg.Spfa(self.g2, 0)
 
@@ -177,12 +172,17 @@ class test_path(unittest.TestCase):
         self.assertIn(0, result.values())  # BFS level exists
         self.assertIsInstance(result, dict)
 
-    def test_single_source_bfs_target_not_found(self):
+    def test_single_source_bfs_unreachable_target(self):
         g = eg.Graph()
         g.add_edges([(1, 2)], edges_attr=[{"weight": 1}])
         g.add_node(99)
         result = eg.single_source_bfs(g, 1, target=99)
-        self.assertNotIn(99, result)
+        self.assertEqual(result, {1: 0, 2: 1})
+
+    def test_single_source_bfs_missing_target(self):
+        with self.assertWarnsRegex(UserWarning, "Target node 99"):
+            result = eg.single_source_bfs(self.g2, 1, target=99)
+        self.assertEqual(result, eg.single_source_bfs(self.g2, 1))
 
     def test_multi_source_dijkstra_empty_sources(self):
         result = eg.multi_source_dijkstra(self.g2, sources=[])

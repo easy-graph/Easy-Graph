@@ -4,42 +4,77 @@ import sys
 import warnings
 
 from contextlib import contextmanager
+from functools import lru_cache as _lru_cache
+
+
+__all__ = [
+    "HAS_TORCH",
+    "PYTORCH_INSTALL_URL",
+    "contextmanager",
+    "optional_torch_modules",
+    "require_torch",
+    "warn_missing_torch",
+]
 
 
 PYTORCH_INSTALL_URL = "https://pytorch.org/get-started/locally/"
 
-try:
-    import torch as _torch
-except ModuleNotFoundError as error:
-    if error.name != "torch":
-        raise
-    _torch = None
 
-HAS_TORCH = _torch is not None
+def _emit_notice(*, stacklevel=2):
+    warnings.warn(
+        "EasyGraph: PyTorch is not installed for Python"
+        f" {sys.version_info.major}.{sys.version_info.minor}. Core graph algorithms and"
+        " the C++ backend remain available. For PyTorch-based features, install a"
+        f" compatible build using {PYTORCH_INSTALL_URL} and restart Python.",
+        UserWarning,
+        stacklevel=stacklevel,
+    )
+
+
+@_lru_cache(maxsize=1)
+def _load_torch():
+    """Keep dependency checks out of ordinary graph construction."""
+    try:
+        import torch
+    except ModuleNotFoundError as error:
+        if error.name != "torch":
+            raise
+        return None
+    return torch
+
+
+# A probe loaded directly by filename checks the environment immediately.
+# Importing the package keeps Torch lazy until a feature asks for it.
+if not __package__:
+    _torch = _load_torch()
+    HAS_TORCH = _torch is not None
+
+
+def __getattr__(name):
+    if name in {"HAS_TORCH", "_torch"}:
+        module = _load_torch()
+        globals().update(_torch=module, HAS_TORCH=module is not None)
+        return globals()[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(set(globals()) | {"HAS_TORCH", "_torch"})
 
 
 def require_torch(feature="This feature"):
-    if _torch is None:
+    module = _load_torch()
+    if module is None:
         raise ImportError(
-            "{} requires PyTorch. Install a build for your Python version and "
-            "platform using {}, then restart Python.".format(
-                feature, PYTORCH_INSTALL_URL
-            )
+            f"{feature} requires PyTorch. Install a build for your Python version and "
+            f"platform using {PYTORCH_INSTALL_URL}, then restart Python."
         )
-    return _torch
+    return module
 
 
 def warn_missing_torch():
-    if not HAS_TORCH:
-        warnings.warn(
-            "EasyGraph: PyTorch is not installed for Python {}.{}. Core graph "
-            "algorithms and the C++ backend remain available. For PyTorch-based "
-            "features, install a compatible build using {} and restart Python.".format(
-                sys.version_info.major, sys.version_info.minor, PYTORCH_INSTALL_URL
-            ),
-            UserWarning,
-            stacklevel=2,
-        )
+    if _load_torch() is None:
+        _emit_notice(stacklevel=3)
 
 
 @contextmanager

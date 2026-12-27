@@ -1,36 +1,49 @@
 import unittest
 
 import easygraph as eg
-import pytest
 
 
 class Test(unittest.TestCase):
     def setUp(self):
         edges = [(1, 2), (2, 3), ("String", "Bool"), (2, 1), ((1, 2), (3, 4))]
+        self.expected = [(u, v, 0, {}) for u, v in edges]
         self.g = eg.MultiDiGraph(edges)
 
     def test_add_edge(self):
         self.g.add_edge("from_Beijing", "to_California", key=3, attr=None)
-        print(self.g.edges)
+        self.assertCountEqual(
+            self.g.edges, self.expected + [("from_Beijing", "to_California", 3, {})]
+        )
 
     def test_remove_edge(self):
         self.g.add_edge("from_Beijing", "to_California", key=3, attr=None)
         self.g.remove_edge("from_Beijing", "to_California")
-        print(self.g.edges)
+        self.assertCountEqual(self.g.edges, self.expected)
+        self.assertEqual(self.g.out_degree["from_Beijing"], 0)
+        self.assertEqual(self.g.in_degree["to_California"], 0)
 
     def test_degree(self):
-        print(self.g.degree)
-        print(self.g.in_degree)
-        print(self.g.out_degree)
+        self.g.add_node("isolated")
+        expected = {1: 2, 2: 3, 3: 1, "String": 1, "Bool": 1, (1, 2): 1, (3, 4): 1}
+        expected["isolated"] = 0
+        self.assertEqual(self.g.degree(), expected)
+        self.g.add_edge(2, 2, weight=4)
+        self.assertEqual(self.g.in_degree[2], 5)
+        self.assertEqual(self.g.out_degree[2], 6)
+        self.assertEqual(self.g.degree[2], 11)
 
     def test_reverse(self):
-        # error with _succ
-        print(self.g.reverse(copy=True).edges)
-        # print(self.g.reverse(copy=False).edges)
+        reverse = self.g.reverse(copy=True)
+        self.assertCountEqual(
+            reverse.edges, [(v, u, k, d) for u, v, k, d in self.expected]
+        )
+        self.assertCountEqual(self.g.edges, self.expected)
 
     def test_attributes(self):
-        print(self.g.edges)
-        print(self.g.in_edges)
+        self.assertCountEqual(self.g.edges, self.expected)
+        self.assertCountEqual(
+            self.g.in_edges, [(u, v, k) for u, v, k, _ in self.expected]
+        )
 
 
 class TestMultiDiGraph(unittest.TestCase):
@@ -80,17 +93,18 @@ class TestMultiDiGraph(unittest.TestCase):
     def test_in_out_degree(self):
         self.G.add_edge("A", "B", weight=3)
         self.G.add_edge("C", "B", weight=2)
+        incoming = self.G.in_degree
+        outgoing = self.G.out_degree
+        self.assertEqual(incoming["B"], 5)
+        self.assertEqual(outgoing["A"], 3)
 
-        in_deg = {}
-        for n in self.G._node:
-            preds = self.G._pred[n]
-            in_deg[n] = sum(
-                d.get("weight", 1)
-                for key_dict in preds.values()
-                for d in key_dict.values()
-            )
-
-        self.assertEqual(in_deg["B"], 5)
+        self.G.add_edge("A", "B", weight=4)
+        self.assertEqual(incoming["B"], 9)
+        self.assertEqual(outgoing["A"], 7)
+        self.assertEqual(self.G.in_degree(), {"A": 0, "B": 9, "C": 0})
+        self.assertEqual(self.G.out_degree(), {"A": 7, "B": 0, "C": 2})
+        self.assertEqual(self.G.in_degree(weight=None)["B"], 3)
+        self.assertEqual(self.G.out_degree(weight=None)["A"], 2)
 
     def test_to_undirected(self):
         self.G.add_edge("A", "B", key="k", weight=10)

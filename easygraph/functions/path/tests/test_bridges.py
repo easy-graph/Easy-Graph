@@ -132,6 +132,14 @@ class test_bridges(unittest.TestCase):
         self.assertFalse(eg.has_bridges(g))
         self.assertEqual(list(eg.bridges(g)), [])
 
+    def test_component_filter_handles_loops_and_disconnected_vertices(self):
+        graph = eg.Graph()
+        graph.add_edges_from([(1, 2), (2, 3), (3, 1), (4, 4), (4, 5), (6, 7)])
+        self.assertFalse(eg.has_bridges(graph, root=1))
+        self.assertEqual(list(eg.bridges(graph, root=1)), [])
+        self.assertEqual(list(eg.bridges(graph, root=5)), [(4, 5)])
+        self.assertEqual(list(eg.bridges(graph)), [(4, 5), (6, 7)])
+
     def test_graph_with_invalid_root(self):
         g = eg.path_graph(3)
         with self.assertRaises(eg.NodeNotFound):

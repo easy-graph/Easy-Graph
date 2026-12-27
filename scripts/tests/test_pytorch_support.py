@@ -1,9 +1,16 @@
 """Offline tests of PyPI wheel selection; no EasyGraph imports or network."""
 
 import importlib.util
+import io
+import json
+import os
+import tempfile
 import unittest
 
+from contextlib import redirect_stderr
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -239,6 +246,97 @@ class PyTorchSupportTests(unittest.TestCase):
         self.assertEqual(policy["official_install_url"], checker.INSTALL_URL)
         with self.assertRaises(ValueError):
             checker.build_policy({"releases": {}}, ["3.15.0"])
+
+
+class PolicyWriteTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.policy = self.root / "policy.json"
+        self.metadata = {"releases": {"2.16.0": [wheel("2.16.0")]}}
+        initial = checker.build_policy(self.metadata, checker.DEFAULT_PYTHONS)
+        self.original = json.dumps(initial).encode("utf-8")
+        self.policy.write_bytes(self.original)
+
+    def check(self, metadata, *args):
+        source = self.root / "torch.json"
+        source.write_text(json.dumps(metadata), encoding="utf-8")
+        self.stderr = io.StringIO()
+        with patch.object(checker, "POLICY_PATH", self.policy):
+            with redirect_stdout(io.StringIO()), redirect_stderr(self.stderr):
+                return checker.main(["--pypi-json", str(source), *args])
+
+    def test_incomplete_refresh_preserves_packaged_policy(self):
+        alias = self.root / ".." / self.root.name / self.policy.name
+        for destination in (["--write-policy"], ["--output", str(alias)]):
+            for metadata, options in (
+                ({}, []),
+                ({"releases": {}}, []),
+                ({"releases": []}, []),
+                ({"releases": {"2.0.0": []}}, []),
+                (self.metadata, ["--python-versions", "3.15"]),
+            ):
+                with self.subTest(destination=destination, metadata=metadata):
+                    with self.assertRaises(SystemExit) as caught:
+                        self.check(metadata, *options, *destination)
+                    self.assertEqual(caught.exception.code, 1)
+                    self.assertEqual(self.policy.read_bytes(), self.original)
+
+    def test_full_version_list_cannot_drop_existing_support(self):
+        linux = wheel("2.0.0", "cp311", "cp311", "manylinux2014_x86_64")
+        with self.assertRaises(SystemExit) as caught:
+            self.check({"releases": {"2.0.0": [linux]}}, "--write-policy")
+        self.assertEqual(caught.exception.code, 1)
+        self.assertIn("3.15/macos_arm64", self.stderr.getvalue())
+        self.assertEqual(self.policy.read_bytes(), self.original)
+
+    def test_missing_directory_cannot_hide_hard_link_to_policy(self):
+        alias = self.root / "alias.json"
+        os.link(self.policy, alias)
+        output = self.root / "new" / ".." / alias.name
+        with self.assertRaises(SystemExit) as caught:
+            self.check(
+                self.metadata, "--python-versions", "3.15", "--output", str(output)
+            )
+        self.assertEqual(caught.exception.code, 1)
+        self.assertEqual(self.policy.read_bytes(), self.original)
+
+    def test_partial_report_is_allowed_in_a_separate_file(self):
+        report = self.root / "report.json"
+        self.check(self.metadata, "--python-versions", "3.15", "--output", str(report))
+        result = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual(result["python_versions"], ["3.15"])
+        self.assertEqual(len(result["support"]), len(checker.TARGETS))
+        self.assertEqual(self.policy.read_bytes(), self.original)
+
+    def test_missing_releases_preserves_report_but_empty_mapping_is_valid(self):
+        report = self.root / "report.json"
+        options = ("--python-versions", "3.15", "--output", str(report))
+        report.write_bytes(b"previous report\n")
+        with self.assertRaises(SystemExit) as caught:
+            self.check({"info": {}, "urls": [wheel("2.16.0")]}, *options)
+        self.assertEqual(caught.exception.code, 1)
+        self.assertIn("releases", self.stderr.getvalue())
+        self.assertEqual(report.read_bytes(), b"previous report\n")
+        self.check({"releases": {}}, *options)
+        rows = json.loads(report.read_text(encoding="utf-8"))["support"]
+        self.assertEqual(len(rows), len(checker.TARGETS))
+        self.assertTrue(all(row["torch_version"] is None for row in rows))
+
+    def test_full_refresh_includes_targets_without_wheels(self):
+        linux = wheel("2.5.1", "cp311", "cp311", "manylinux2014_x86_64")
+        self.metadata["releases"]["2.5.1"] = [linux]
+        self.check(self.metadata, "--write-policy")
+        result = json.loads(self.policy.read_text(encoding="utf-8"))
+        rows = {(r["python_version"], r["target_id"]): r for r in result["support"]}
+        self.assertEqual(
+            set(rows),
+            {(v, t["id"]) for v in checker.DEFAULT_PYTHONS for t in checker.TARGETS},
+        )
+        self.assertEqual(rows["3.11", "linux_x86_64"]["minimum_torch_version"], "2.5.1")
+        self.assertEqual(rows["3.15", "macos_arm64"]["torch_version"], "2.16.0")
+        self.assertIsNone(rows["3.15", "linux_x86_64"]["torch_version"])
 
 
 if __name__ == "__main__":

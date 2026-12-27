@@ -6,6 +6,10 @@ from easygraph.classes.multigraph import MultiGraph
 from easygraph.functions.centrality import closeness_centrality
 
 
+class PlainDiGraph(eg.DiGraph):
+    """Exercise Python traversal even with the optional host extension."""
+
+
 class Test_closeness(unittest.TestCase):
     def setUp(self):
         self.edges = [
@@ -57,6 +61,22 @@ class Test_closeness(unittest.TestCase):
     def test_weighted_graph(self):
         result = closeness_centrality(self.weighted_graph, weight="weight")
         self.assertEqual(len(result), len(self.weighted_graph))
+
+    def test_finite_distances_with_overflowing_sum_or_denominator(self):
+        graph = PlainDiGraph()
+        graph.add_weighted_edges_from(
+            [("u", 1, 1e308), ("u", 2, 1e308), ("x", 2, 1e308)]
+        )
+        for workers in (None, 2):
+            scores = eg.closeness_centrality(
+                graph, weight="weight", sources=["x", "u", 2, "u"], n_workers=workers
+            )
+            self.assertEqual(len(scores), 4)
+            for actual, expected in zip(scores, [1 / 3, 2 / 3, 0, 2 / 3]):
+                self.assertAlmostEqual(actual * 1e308, expected, places=14)
+        graph["u"][1]["weight"] = graph["u"][2]["weight"] = 10**308
+        (score,) = eg.closeness_centrality(graph, weight="weight", sources=["u"])
+        self.assertAlmostEqual(score * 1e308, 2 / 3, places=14)
 
     def test_disconnected_graph(self):
         result = closeness_centrality(self.disconnected_graph)

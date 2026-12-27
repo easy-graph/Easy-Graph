@@ -83,11 +83,71 @@ class Test_laplacian(unittest.TestCase):
 
     def test_directed_graph(self):
         result = eg.functions.laplacian(self.directed_graph)
-        self.assertEqual(set(result.keys()), set(self.directed_graph.nodes))
+        self.assertEqual(result, {0: 26 / 28, 1: 10 / 28, 2: 20 / 28})
 
     def test_self_loop_graph(self):
-        result = eg.functions.laplacian(self.self_loop_graph)
-        self.assertEqual(set(result.keys()), set(self.self_loop_graph.nodes))
+        edge = eg.DiGraph()
+        edge.add_edge(0, 1)
+        for workers in (None, 2):
+            self.assertEqual(eg.laplacian(edge, n_workers=workers), {0: 1, 1: 1})
+            result = eg.laplacian(self.self_loop_graph, n_workers=workers)
+            self.assertEqual(result, {0: 1, 1: 0.5})
+
+    def test_object_label(self):
+        node = object()
+        graph = eg.DiGraph()
+        graph.add_edge(0, node)
+        for workers in (None, 1, 2):
+            self.assertEqual(eg.laplacian(graph, n_workers=workers), {0: 1, node: 1})
+
+    def test_nan_self_loop(self):
+        node = float("nan")
+        graph = eg.DiGraph()
+        graph.add_edge(node, node, weight=1)
+        graph.add_node("isolate")
+        for workers in (None, 2):
+            result = eg.laplacian(graph, n_workers=workers)
+            self.assertEqual(result, {node: 1, "isolate": 0})
+
+    def test_extreme_weights(self):
+        for weight in (1e200, 1e-200, 0):
+            graph = eg.DiGraph()
+            graph.add_edge(0, 1, weight=weight)
+            for workers in (None, 2):
+                with self.subTest(weight=weight, workers=workers):
+                    result = eg.laplacian(graph, n_workers=workers)
+                    self.assertEqual(result, {0: 1, 1: 1} if weight else {})
+
+    def test_common_scale_across_workers(self):
+        graph = eg.DiGraph()
+        graph.add_edge(0, 1, weight=1e200)
+        graph.add_edge(2, 3, weight=2e200)
+        # The two disconnected edges contribute energy in a 1:4 ratio.
+        for workers in (None, 2):
+            result = eg.laplacian(graph, n_workers=workers)
+            for node, score in enumerate((0.2, 0.2, 0.8, 0.8)):
+                self.assertAlmostEqual(result[node], score)
+
+    def test_energy_after_deleting_each_vertex(self):
+        graph = self.directed_graph
+        graph.add_node("isolate")
+        graph.add_edge(1, 1, weight=4)
+        graph.add_edge(0, 2)
+
+        def energy(g):
+            total = 0
+            for row in g.adj.values():
+                weights = [edge.get("weight", 1) for edge in row.values()]
+                total += sum(weights) ** 2 + sum(w**2 for w in weights)
+            return total
+
+        original = energy(graph)
+        result = eg.laplacian(graph)
+        self.assertEqual(list(result), list(graph))
+        for node in graph:
+            smaller = graph.copy()
+            smaller.remove_node(node)
+            self.assertEqual(result[node], (original - energy(smaller)) / original)
 
     def test_mixed_node_types(self):
         result = eg.functions.laplacian(self.mixed_type_graph)

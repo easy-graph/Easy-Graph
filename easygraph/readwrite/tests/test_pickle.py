@@ -3,13 +3,9 @@
 pickle read / write tests
 """
 
-import os
 import pickle
-import tempfile
 
 import easygraph as eg
-
-from easygraph.utils import edges_equal
 
 
 class TestPickle:
@@ -31,23 +27,21 @@ class TestPickle:
         )
 
         cls.G.graph["name"] = "Tralala"
-        (fd, cls.fname) = tempfile.mkstemp()
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(pickle.dumps(cls.G))
 
-    @classmethod
-    def teardown_class(cls):
-        os.unlink(cls.fname)
-
-    def test_read_pickle(self):
-        G = eg.read_pickle(self.fname)
+    def test_read_pickle(self, tmp_path):
+        path = tmp_path / "stdlib.pkl"
+        path.write_bytes(pickle.dumps(self.G))
+        G = eg.read_pickle(path)
+        assert G.graph == self.G.graph
         assert G.nodes == self.G.nodes
         assert G.edges == self.G.edges
 
-    def test_write_pickle(self):
+    def test_write_pickle(self, tmp_path):
         G = eg.parse_pajek(self.data)
-        eg.write_pickle(self.fname, G)
-        Gin = eg.read_pickle(self.fname)
-        assert sorted(G.nodes) == sorted(Gin.nodes)
-        assert edges_equal(G.edges, Gin.edges)
-        assert self.G.graph == Gin.graph
+        path = tmp_path / "pajek.pkl"
+        eg.write_pickle(path, G)
+        Gin = eg.read_pickle(path)
+        assert type(Gin) is eg.MultiDiGraph
+        assert Gin.graph == G.graph == self.G.graph
+        assert Gin.nodes == G.nodes
+        assert Gin.edges == G.edges

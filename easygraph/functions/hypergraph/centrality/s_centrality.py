@@ -68,7 +68,7 @@ def s_eccentricity(H, s=1, edges=True, source=None):
     edges : bool, optional
         Indicates if method should compute edge linegraph (default) or node linegraph.
 
-    source : str, optional
+    source : int, optional
         Identifier of node or edge of interest for computing centrality
 
     Returns
@@ -76,14 +76,11 @@ def s_eccentricity(H, s=1, edges=True, source=None):
     dict or float
         returns the s-eccentricity value of the edges(nodes).
         If source=None a dictionary of values for each s-edge in H is returned.
-        If source then a single value is returned.
-        If the s-linegraph is disconnected, np.inf is returned.
+        A missing source warns and returns NaN. A vertex that cannot reach
+        the entire projection has infinite eccentricity.
 
     """
 
-    g = H.get_linegraph(s=s)
-    result = eg.eccentricity(g)
-    if source:
-        return result[source]
-    else:
-        return result
+    from easygraph.classes._hypergraph_views import eccentricity
+
+    return eccentricity(H, s, edges, source)

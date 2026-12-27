@@ -8,12 +8,14 @@ Each ego network is centered on a user and includes their friend connections
 and friend-to-friend connections. The `.circles` files contain labeled groups
 (i.e., communities) of friends identified by the ego user.
 
-This version processes all ego-nets as a single undirected graph. Node features
-are not provided. Labels (circles) are optional and not included by default.
+This version merges all ego networks into a single undirected graph. The
+`.edges` files list friendships between friends. Each row of `.feat` also
+identifies a friend of the ego user named by the file. Feature values and
+circle labels are not attached to the graph.
 
 Statistics (based on merged graph):
-- Nodes: ~4,000+
-- Edges: ~88,000+
+- Nodes: 4,039
+- Edges: 88,234
 - Features: None
 - Classes: None
 
@@ -22,15 +24,11 @@ J. McAuley and J. Leskovec, “Learning to Discover Social Circles in Ego Networ
 in NIPS, 2012. [https://snap.stanford.edu/data/egonets-Facebook.html]
 """
 
-import os
+from pathlib import Path
 
 import easygraph as eg
 
-from easygraph.classes.graph import Graph
-
 from .graph_dataset_base import EasyGraphBuiltinDataset
-from .utils import download
-from .utils import extract_archive
 
 
 class FacebookEgoNetDataset(EasyGraphBuiltinDataset):
@@ -59,6 +57,8 @@ class FacebookEgoNetDataset(EasyGraphBuiltinDataset):
     >>> print("Edges:", g.number_of_edges())
     """
 
+    _archive_suffix = ".tar.gz"
+
     def __init__(self, raw_dir=None, force_reload=False, verbose=True, transform=None):
         name = "facebook"
         url = "https://snap.stanford.edu/data/facebook.tar.gz"
@@ -71,19 +71,59 @@ class FacebookEgoNetDataset(EasyGraphBuiltinDataset):
             transform=transform,
         )
 
+    def _fetch_archive(self, archive, extracted):
+        super()._fetch_archive(archive, extracted)
+        # Pin the current archive's egos without deleting older or user files.
+        stems = {file.stem for file in self._ego_files(extracted)}
+        if stems:
+            (Path(extracted) / ".easygraph-egos").write_text("\n".join(sorted(stems)))
+
+    def _ego_files(self, path):
+        folder = Path(path) / "facebook"
+        if not folder.is_dir():
+            return []
+        manifest = Path(path) / ".easygraph-egos"
+        suffixes = (".edges", ".feat")
+        if manifest.is_file():
+            # Every archived ego needs both files, either of which may be empty.
+            stems = manifest.read_text().split()
+            if not all(stem.isdecimal() for stem in stems):
+                return []
+            return [folder / (stem + ext) for stem in stems for ext in suffixes]
+        # Legacy local inputs can describe an ego with only one of the files.
+        return [
+            file
+            for file in folder.iterdir()
+            if file.suffix in suffixes and file.stem.isdecimal() and file.is_file()
+        ]
+
+    def _has_raw_data(self, path):
+        files = self._ego_files(path)
+        return bool(files) and all(file.is_file() for file in files)
+
     def process(self):
-        parent_dir = os.path.join(self.raw_path, "facebook")
         g = eg.Graph()
-
-        # Iterate over all .edges files in the subdirectory
-        for filename in os.listdir(parent_dir):
-            if filename.endswith(".edges"):
-                edge_file = os.path.join(parent_dir, filename)
-
-                with open(edge_file, "r") as f:
-                    for line in f:
-                        u, v = map(int, line.strip().split())
+        friends = {}
+        for file in self._ego_files(self.raw_path):
+            neighbors = friends.setdefault(int(file.stem), {})
+            edges = file.suffix == ".edges"
+            with file.open() as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    if edges:
+                        u, v = map(int, line.split())
                         g.add_edge(u, v)
+                        neighbors[u] = neighbors[v] = None
+                    else:
+                        neighbors[int(line.split(maxsplit=1)[0])] = None
+
+        # Both endpoints are friends, even when local feature rows are missing.
+        for ego, neighbors in friends.items():
+            g.add_node(ego)
+            for friend in neighbors:
+                if friend != ego:
+                    g.add_edge(ego, friend)
 
         self._g = g
         self._num_nodes = g.number_of_nodes()
@@ -95,15 +135,9 @@ class FacebookEgoNetDataset(EasyGraphBuiltinDataset):
             print(f"  NumEdges: {self._num_edges}")
 
     def __getitem__(self, idx):
-        assert idx == 0, "FacebookEgoNetDataset only contains one merged graph"
+        if idx != 0:
+            raise IndexError("FacebookEgoNetDataset only contains one merged graph")
         return self._g if self._transform is None else self._transform(self._g)
 
     def __len__(self):
         return 1
-
-    def download(self):
-        r"""Automatically download data and extract it."""
-        if self.url is not None:
-            archive_path = os.path.join(self.raw_dir, self.name + ".tar.gz")
-            download(self.url, path=archive_path)
-            extract_archive(archive_path, self.raw_path)

@@ -64,7 +64,4 @@ def hypergraph_density(hg, ignore_singletons=False):
     denom = 2**n - 1
     if ignore_singletons:
         denom -= n
-    try:
-        return numer / float(denom)
-    except ZeroDivisionError:
-        return 0.0
+    return numer / denom if denom else 0.0
