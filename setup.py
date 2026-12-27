@@ -151,7 +151,7 @@ setuptools.setup(
     version=VERSION,
     author="Fudan DataNET Group",
     author_email="mgao21@m.fudan.edu.cn",
-    description="Graph and hypergraph analysis with Python, C++ and GPU acceleration",
+    description="Easy Graph",
     long_description=(ROOT / "README.md").read_text(encoding="utf-8"),
     long_description_content_type="text/markdown",
     url="https://github.com/easy-graph/Easy-Graph",
