@@ -1,6 +1,7 @@
 import pytest
 
 import easygraph as eg
+
 from easygraph.tests import require_cpp
 
 
@@ -112,6 +113,8 @@ def test_invalid_attribute_does_not_leave_an_empty_parallel_edge(convert):
 def test_neighbor_lists_respect_constructor_selfloop_option(rows):
     g = eg.Graph(rows, extra_selfloop=True)
     reference = eg.Graph([(0, 1)], extra_selfloop=True)
-    assert g.adj == reference.adj and g.extra_selfloop == reference.extra_selfloop is True
+    assert (
+        g.adj == reference.adj and g.extra_selfloop == reference.extra_selfloop is True
+    )
     assert eg.to_easygraph_graph({2: [3]}, create_using=g) is g
     assert not g.extra_selfloop and g.edges == [(2, 3, {})]

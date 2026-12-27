@@ -6,8 +6,9 @@ import os
 import tempfile
 import textwrap
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 from easygraph.utils import edges_equal
 from easygraph.utils import graphs_equal

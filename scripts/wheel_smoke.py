@@ -151,7 +151,8 @@ def check_dependencies(policy, requires, env, libc, installed_torch):
     (row,) = (
         item
         for item in policy["support"]
-        if item["target_id"] == target and item["python_version"] == env["python_version"]
+        if item["target_id"] == target
+        and item["python_version"] == env["python_version"]
     )
     expected = row["torch_version"] is not None and (
         env["sys_platform"] != "linux" or libc == "glibc"
@@ -173,7 +174,9 @@ def check_dependencies(policy, requires, env, libc, installed_torch):
         return
 
     minimum = Version(row["minimum_torch_version"])
-    if env["sys_platform"] == "linux" and Version(env["python_version"]) >= Version("3.10"):
+    if env["sys_platform"] == "linux" and Version(env["python_version"]) >= Version(
+        "3.10"
+    ):
         minimum = max(minimum, Version("2.5.1"))
     interval = SpecifierSet(f">={minimum},<={row['torch_version']}")
     if len(torch) != 1 or torch[0].specifier != interval:
@@ -261,6 +264,7 @@ def main():
 
     # Exercise the compiled result projection in each installed CPython ABI.
     import numpy as np
+
     from easygraph.gpu._prepared_graph import PreparedGraph
     from easygraph.utils.gpu_eggpu_backend import _ordered_path_mapping
 
@@ -269,13 +273,15 @@ def main():
     graph.add_edge(0, 2, cost=1)
     graph.add_edge(0, 1, cost=1)
     prepared = PreparedGraph(graph, None)
-    offsets, targets = cpp_easygraph._graph_topology_csr(graph.adj, prepared.index, True)
+    offsets, targets = cpp_easygraph._graph_topology_csr(
+        graph.adj, prepared.index, True
+    )
     assert offsets.tolist() == [0, 2, 2, 2] and targets.tolist() == [1, 2]
     prepared.csr("cost")
     costs = np.array([0, 1, 1], dtype=np.float32)
     first = _ordered_path_mapping(prepared, 0, costs, "cost")
     assert list(first.items()) == [(0, 0.0), (2, 1.0), (1, 1.0)]
-    order, = prepared._path_orders.values()
+    (order,) = prepared._path_orders.values()
     first.clear()
     assert list(_ordered_path_mapping(prepared, 0, costs, "cost")) == [0, 2, 1]
     assert next(iter(prepared._path_orders.values())) is order

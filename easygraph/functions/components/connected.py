@@ -2,10 +2,11 @@ from operator import index
 
 import easygraph as eg
 
-from .weakly_connected import _plain_bfs as _weak_bfs
 from easygraph.functions._node_checks import warn_missing as _warn_missing
 from easygraph.utils.decorators import *
 from easygraph.utils.gpu_runtime import *
+
+from .weakly_connected import _plain_bfs as _weak_bfs
 
 
 __all__ = [

@@ -4,7 +4,8 @@ from collections import OrderedDict
 from statistics import median
 
 from . import _width_policy
-from ._decision import recent, summarize
+from ._decision import recent
+from ._decision import summarize
 
 
 def _trial_bytes(profile, operation):
@@ -142,7 +143,10 @@ class PlacementHistory:
                 if width == 1 and timings[ids] < 0.002:
                     break
             limit = (1 + max_slowdown) * min(timings.values())
-            return min((ids for ids in timings if timings[ids] <= limit), key=len), samples
+            return (
+                min((ids for ids in timings if timings[ids] <= limit), key=len),
+                samples,
+            )
 
         record, sizing = self._record(operation, graph, params, devices, dense)
         scope = count, layout_calls, preload_weights, capture, max_slowdown

@@ -1,6 +1,7 @@
 """A bad query label does not turn into a vertex or shift any score."""
 
 import warnings
+
 from pathlib import Path
 
 import numpy as np
@@ -33,7 +34,9 @@ def test_tuple_and_numpy_labels_in_target_paths_and_mutations(kind):
     graph.add_edge(via, target, weight=2)
     assert eg.single_source_bfs(graph, source, target=target)[target] == 1
     assert eg.single_source_dijkstra(graph, source, target=target) == {
-        source: 0, via: 2, target: 4,
+        source: 0,
+        via: 2,
+        target: 4,
     }
 
     copy = graph.copy()
@@ -49,7 +52,9 @@ def test_tuple_and_numpy_labels_in_target_paths_and_mutations(kind):
 def test_raw_native_graph_retains_dense_rows_with_missing_sources(kind):
     cpp = _require_native(kind, "cpp_dijkstra_rows", "cpp_bfs_distances")
     graph = getattr(cpp, kind)()
-    graph.add_edges_from([(0, 1, {"cost": 2}), (0, 2, {"cost": 99}), (1, 2, {"cost": 2})])
+    graph.add_edges_from(
+        [(0, 1, {"cost": 2}), (0, 2, {"cost": 99}), (1, 2, {"cost": 2})]
+    )
     graph.add_node(3)
     with pytest.warns(UserWarning, match="Source node '0'") as caught:
         rows = eg.multi_source_dijkstra(graph, [0, "0", 1], weight="cost", target=1)
@@ -80,7 +85,9 @@ def backend(monkeypatch):
     return backend
 
 
-def test_direct_path_backend_rejects_missing_labels_before_cuda(graph, backend, monkeypatch):
+def test_direct_path_backend_rejects_missing_labels_before_cuda(
+    graph, backend, monkeypatch
+):
     # The compatibility adapter returns mappings even with native graphs.
     # Do not enter a kernel or reuse its last time for a wholly invalid batch.
     with monkeypatch.context() as m:
@@ -121,7 +128,10 @@ def test_path_adapter_keeps_hop_and_named_weight_rows_separate(backend, monkeypa
     monkeypatch.setattr(backend.adaptive_policy, "prefer_sssp_host", lambda _: False)
     monkeypatch.setattr(backend, "_cpp_gpu_multi_source_dijkstra", query)
     with pytest.warns(UserWarning, match="Source node"):
-        assert backend.multi_source_bfs(graph, [1, "bad"]) == {1: {1: 0, 2: 1}, "bad": {}}
+        assert backend.multi_source_bfs(graph, [1, "bad"]) == {
+            1: {1: 0, 2: 1},
+            "bad": {},
+        }
     for _ in range(2):
         assert backend.single_source_dijkstra(graph, 1, weight="None") == {1: 0, 2: 3}
         assert backend.single_source_bfs(graph, 1, target=2) == {1: 0, 2: 1}
@@ -268,7 +278,8 @@ def test_pair_count_is_zero_for_either_missing_endpoint(kind):
 
 
 def test_missing_dfs_root_yields_no_phantom_event():
-    from easygraph.functions.path.bridges import chain_decomposition, dfs_labeled_edges
+    from easygraph.functions.path.bridges import chain_decomposition
+    from easygraph.functions.path.bridges import dfs_labeled_edges
 
     graph = eg.Graph()
     graph.add_edges_from([(0, 1), (1, 2), (2, 0)])
@@ -490,13 +501,36 @@ def test_shortest_path_sums_do_not_wrap_at_numpy_storage_width(a, b, expected):
 def test_stable_zero_cost_ties_and_wrapping_distance_buckets():
     g = eg.DiGraph()
     g.add_nodes_from(range(258))
-    g.add_weighted_edges_from([
-        (0, 5, 255), (0, 2, 1), (0, 1, 1), (0, 6, 5), (2, 4, 1),
-        (2, 3, 0), (1, 6, 0), (1, 8, 1), (3, 7, 1), (3, 5, 1),
-        (4, 90, 255), (90, 9, 255), (6, 1, 0),
-    ])
-    expected = [(0, 0), (2, 1), (1, 1), (3, 1), (6, 1), (4, 2), (8, 2),
-                (7, 2), (5, 2), (90, 257), (9, 512)]
+    g.add_weighted_edges_from(
+        [
+            (0, 5, 255),
+            (0, 2, 1),
+            (0, 1, 1),
+            (0, 6, 5),
+            (2, 4, 1),
+            (2, 3, 0),
+            (1, 6, 0),
+            (1, 8, 1),
+            (3, 7, 1),
+            (3, 5, 1),
+            (4, 90, 255),
+            (90, 9, 255),
+            (6, 1, 0),
+        ]
+    )
+    expected = [
+        (0, 0),
+        (2, 1),
+        (1, 1),
+        (3, 1),
+        (6, 1),
+        (4, 2),
+        (8, 2),
+        (7, 2),
+        (5, 2),
+        (90, 257),
+        (9, 512),
+    ]
     assert list(eg.Dijkstra(g, 0).items()) == expected
     for i, (target, _) in enumerate(expected):
         answer = eg.single_source_dijkstra(g, 0, target=target)
@@ -586,7 +620,11 @@ def test_numbered_view_checks_every_row_and_label_before_using_integer_ids():
     assert build(adj, (0, 1, 2), None, dict, True) is not None
     for labels in [(0, 2), (0, 2, 1), (0, True, 2), (0, 1 << 90, 2), (0, "1", 2)]:
         assert build(adj, labels, None, dict, True) is None
-    for rows in [{1: {}, 0: {}, 2: {}}, {0: {}, 1: [], 2: {}}, {0: {3: {}}, 1: {}, 2: {}}]:
+    for rows in [
+        {1: {}, 0: {}, 2: {}},
+        {0: {}, 1: [], 2: {}},
+        {0: {3: {}}, 1: {}, 2: {}},
+    ]:
         assert build(rows, (0, 1, 2), None, dict, True) is None
 
 
@@ -669,7 +707,9 @@ def test_dijkstra_returns_only_settled_labels(graph):
         for row, source in enumerate((0, 1)):
             settled = eg.single_source_dijkstra(g, source, "cost", target)
             if g.cflag:
-                np.testing.assert_equal(partial[row], [settled.get(v, np.inf) for v in g])
+                np.testing.assert_equal(
+                    partial[row], [settled.get(v, np.inf) for v in g]
+                )
             else:
                 assert partial[source] == settled
 
@@ -688,7 +728,10 @@ def test_native_distance_ties_and_mutations(graph):
         order = list(g.adj["s"])
         first = next(v for v in order if v != "s")
         if new_cost is None:
-            assert list(eg.single_source_dijkstra(g, "s", "cost", first)) == ["s", first]
+            assert list(eg.single_source_dijkstra(g, "s", "cost", first)) == [
+                "s",
+                first,
+            ]
         length = eg.single_source_dijkstra(g, "s", "cost")["t"]
         assert length == (1 if new_cost is None else min(new_cost, 2))
         assert eg.single_source_dijkstra(g, "s", None)["t"] == 2
@@ -723,7 +766,8 @@ def test_reciprocal_triangle_with_opposite_signs(graph):
 
 
 def test_small_batches_preserve_every_label_in_order():
-    from easygraph.utils.misc import split, split_len
+    from easygraph.utils.misc import split
+    from easygraph.utils.misc import split_len
 
     assert split_len([]) == []
     assert split_len([1]) == [[1]]
@@ -756,7 +800,9 @@ def test_batch_selector_never_becomes_a_tuple_vertex(graph, monkeypatch):
     assert expected[1] > 0
     for items in (iter([1, 2]), np.array([1, 2]), range(1, 3)):
         assert eg.clustering(graph, items) == expected
-    assert eg.eccentricity(graph, pair) == max(eg.single_source_bfs(graph, pair).values())
+    assert eg.eccentricity(graph, pair) == max(
+        eg.single_source_bfs(graph, pair).values()
+    )
     assert eg.eccentricity(graph, iter([1, 2])) == eg.eccentricity(graph, [1, 2])
     assert eg.average_clustering(graph, iter([1, 2])) == sum(expected.values()) / 2
     for missing in ([9], iter([9]), "missing"):
@@ -848,14 +894,25 @@ def test_native_bfs_uses_public_row_order_after_deletion(graph):
 
 @pytest.mark.parametrize(
     "kind",
-    ["Graph", "DiGraph", "MultiGraph", "MultiDiGraph", "GraphC", "DiGraphC", "compact", "bulk"],
+    [
+        "Graph",
+        "DiGraph",
+        "MultiGraph",
+        "MultiDiGraph",
+        "GraphC",
+        "DiGraphC",
+        "compact",
+        "bulk",
+    ],
 )
 def test_missing_endpoint_queries_agree_across_graph_types(kind):
     if kind in ("compact", "bulk"):
         rows = np.array([0, 2, 2, 2], dtype="i4")
         if kind == "bulk":
             cpp = _require_native("cpp_graph_from_csr_arrays")
-            g = cpp.cpp_graph_from_csr_arrays(rows, np.array([2, 1], dtype="i4"), directed=True)
+            g = cpp.cpp_graph_from_csr_arrays(
+                rows, np.array([2, 1], dtype="i4"), directed=True
+            )
         else:
             g = eg.gpu.from_csr(rows, [1, 2], directed=True)
     else:
@@ -869,7 +926,9 @@ def test_missing_endpoint_queries_agree_across_graph_types(kind):
             assert not g.has_edge(u, v)
             assert g.number_of_edges(u, v) == 0
             assert g.get_edge_data(u, v, default=sentinel) is sentinel
-        for fn in [g.neighbors, g.all_neighbors] + ([g.predecessors] if g.is_directed() else []):
+        for fn in [g.neighbors, g.all_neighbors] + (
+            [g.predecessors] if g.is_directed() else []
+        ):
             with pytest.warns(UserWarning, match="is not in the graph") as caught:
                 assert list(fn(bad)) == []
             assert len(caught) == 1

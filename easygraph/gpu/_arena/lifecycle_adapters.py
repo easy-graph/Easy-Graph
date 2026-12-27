@@ -27,8 +27,12 @@ class DeferredKernel:
                     start = time.perf_counter()
                     self.kernel = self.module.get_function(self.name)
                     if self.record:
-                        self.record('deferred_kernel_resolution', time.perf_counter()-start,
-                                    function=self.name, kernel_id=id(self.kernel))
+                        self.record(
+                            "deferred_kernel_resolution",
+                            time.perf_counter() - start,
+                            function=self.name,
+                            kernel_id=id(self.kernel),
+                        )
         return self.kernel(*args, **kwargs)
 
 
@@ -49,10 +53,11 @@ class SequentialArenaBackend:
     through the existing session lock/queue. A caller creating a second session
     before closing the first receives an error, never an unbudgeted allocation.
     """
+
     def __init__(self, budget_bytes, memory_factory=None, record=None):
         self.budget_bytes = int(budget_bytes)
         if self.budget_bytes < 256 or self.budget_bytes % 256:
-            raise ValueError('budget must be a positive multiple of 256 bytes')
+            raise ValueError("budget must be a positive multiple of 256 bytes")
         self.memory_factory = memory_factory or cp.cuda.memory.Memory
         self.record = record
         self.memory = None
@@ -68,11 +73,11 @@ class SequentialArenaBackend:
     def borrow(self, size):
         with self.lock:
             if self.closed:
-                raise RuntimeError('backend is closed')
+                raise RuntimeError("backend is closed")
             if self.active:
-                raise RuntimeError('backend budget already leased to an active session')
+                raise RuntimeError("backend budget already leased to an active session")
             if int(size) != self.budget_bytes:
-                raise ValueError('session budget must equal backend fixed reservation')
+                raise ValueError("session budget must equal backend fixed reservation")
             start = time.perf_counter()
             reused = self.memory is not None
             if self.memory is None:
@@ -80,25 +85,32 @@ class SequentialArenaBackend:
             self.active = True
             self.borrow_count += 1
             if self.record:
-                self.record('backend_borrow', time.perf_counter()-start,
-                            reused=reused, reserved_bytes=self.reserved_bytes)
+                self.record(
+                    "backend_borrow",
+                    time.perf_counter() - start,
+                    reused=reused,
+                    reserved_bytes=self.reserved_bytes,
+                )
             return self.memory
 
     def release(self):
         with self.lock:
             if not self.active:
-                raise RuntimeError('no active backend lease')
+                raise RuntimeError("no active backend lease")
             # Existing Arena.close synchronizes before clearing its references.
             self.active = False
 
     def close(self):
         with self.lock:
             if self.active:
-                raise RuntimeError('close the active session before its backend')
+                raise RuntimeError("close the active session before its backend")
             start = time.perf_counter()
             cp.cuda.runtime.deviceSynchronize()
             self.memory = None
             self.closed = True
             if self.record:
-                self.record('backend_final_release', time.perf_counter()-start,
-                            reserved_bytes=self.reserved_bytes)
+                self.record(
+                    "backend_final_release",
+                    time.perf_counter() - start,
+                    reserved_bytes=self.reserved_bytes,
+                )

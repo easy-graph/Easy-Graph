@@ -2,6 +2,7 @@
 
 import csv
 import itertools
+
 from array import array
 
 import numpy as np
@@ -60,7 +61,8 @@ def _label(value):
 
 
 def _read(rows, positions, offset):
-    from ._edgelist import _LIMIT, _cost
+    from ._edgelist import _LIMIT
+    from ._edgelist import _cost
 
     if isinstance(rows, np.ndarray) and (
         rows.ndim != 2
@@ -131,7 +133,8 @@ def _update_rank(positions, labels):
 
 
 def _file_blocks(stream, delimiter, labels):
-    from ._edgelist import _LIMIT, _TEXT_BLOCK
+    from ._edgelist import _LIMIT
+    from ._edgelist import _TEXT_BLOCK
     from ._prepared_graph import _native
 
     decoder = getattr(_native(), "_graph_text_block", None)

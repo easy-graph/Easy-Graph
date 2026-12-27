@@ -2,11 +2,13 @@
 import argparse
 import gc
 import json
+
 from unittest.mock import patch
 
 import numpy as np
 
 import easygraph as eg
+
 from easygraph.gpu import _native_run as native
 
 
@@ -15,8 +17,16 @@ def graph(directed, compact, extra):
     g = constructor()
     labels = list(range(9)) if compact else ["row-" + str(i) for i in range(9)]
     g.add_nodes_from(labels)
-    arcs = [(0, 2, 4), (1, 3, 7), (2, 1, 2), (0, 1, 11),
-            (3, 4, 5), (4, 5, 1), (5, 2, 3), (6, 7, 2)]
+    arcs = [
+        (0, 2, 4),
+        (1, 3, 7),
+        (2, 1, 2),
+        (0, 1, 11),
+        (3, 4, 5),
+        (4, 5, 1),
+        (5, 2, 3),
+        (6, 7, 2),
+    ]
     arcs[0] = (0, 2, 4 + extra)
     if extra:
         arcs.append((7, 0, 1))
@@ -29,8 +39,10 @@ def graph(directed, compact, extra):
                 data.append(g[u][v]["weight"])
             rows.append(len(dst))
         g = eg.gpu.from_csr(
-            np.array(rows, dtype=np.int32), np.array(dst, dtype=np.int32),
-            np.array(data, dtype=np.uint8), directed=directed,
+            np.array(rows, dtype=np.int32),
+            np.array(dst, dtype=np.int32),
+            np.array(data, dtype=np.uint8),
+            directed=directed,
         )
     return g, labels
 
@@ -60,7 +72,9 @@ def checked(ids, sequence, directed, compact, partition):
     # No replay of host partitioning or access to the original graph.
     del graphs, datasets
     gc.collect()
-    with patch.object(native, "_prepare_projections", side_effect=AssertionError("rebuilt")):
+    with patch.object(
+        native, "_prepare_projections", side_effect=AssertionError("rebuilt")
+    ):
         first = eg.gpu.run(snapshots, sequence, **options)
         second = eg.gpu.run(snapshots, sequence, **options)
     assert before == [s.document for s in snapshots]
@@ -74,16 +88,26 @@ def checked(ids, sequence, directed, compact, partition):
         for key in ("new_input_bytes", "reused_input_bytes"):
             assert sum(getattr(s, key) for s in run.steps) == run.cache[key], key
         for key in (
-            "weight_full_h2d_bytes", "patch_h2d_bytes", "cow_d2d_bytes",
-            "staged_payload_bytes", "peer_payload_bytes", "collective_delivery_bytes",
+            "weight_full_h2d_bytes",
+            "patch_h2d_bytes",
+            "cow_d2d_bytes",
+            "staged_payload_bytes",
+            "peer_payload_bytes",
+            "collective_delivery_bytes",
         ):
             amounts = (getattr(s, key) for s in run.steps)
-            assert sum(n for n in amounts if n is not None) == run.cache.get(key, 0), key
+            assert sum(n for n in amounts if n is not None) == run.cache.get(
+                key, 0
+            ), key
     for actual in (first, second):
         assert len(actual.steps) == len(expected.steps)
         assert actual.cache["prepared_inputs"] == arity
         for a, b in zip(actual.steps, expected.steps):
-            assert (a.operation, a.graph_index, a.cycle) == (b.operation, b.graph_index, b.cycle)
+            assert (a.operation, a.graph_index, a.cycle) == (
+                b.operation,
+                b.graph_index,
+                b.cycle,
+            )
             assert a.backend == b.backend == "native" and a.devices == b.devices == ids
             assert a.value.dtype == b.value.dtype and a.value.shape == b.value.shape
             if a.operation == "pr":
@@ -98,8 +122,13 @@ def checked(ids, sequence, directed, compact, partition):
         plain = snapshots[0].topology().run("sssp", source=source)
         assert plain.steps[0].value[source][labels[1]] == 1
     return dict(
-        sequence=sequence, directed=directed, compact=compact, devices=ids,
-        partition=partition, comparisons=2 * len(expected.steps), snapshots=arity,
+        sequence=sequence,
+        directed=directed,
+        compact=compact,
+        devices=ids,
+        partition=partition,
+        comparisons=2 * len(expected.steps),
+        snapshots=arity,
     )
 
 

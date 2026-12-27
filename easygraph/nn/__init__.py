@@ -20,5 +20,5 @@ if _HAS_TORCH:
         from .convs.hypergraphs import UniGINConv
         from .convs.hypergraphs import UniSAGEConv
     with _torch_imports():
-        from .convs.pma import PMA
         from .convs.hypergraphs.halfnlh_conv import HalfNLHconv
+        from .convs.pma import PMA

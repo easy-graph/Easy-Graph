@@ -1,17 +1,20 @@
 """Verify page-locked output accounting on real, non-default CUDA streams."""
 
 import argparse
-from contextlib import ExitStack
 import gc
 import hashlib
 import json
+
+from contextlib import ExitStack
 from unittest.mock import patch
 
 import numpy as np
+
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
 import easygraph as eg
+
 from easygraph.gpu import _cooperative_cuda as buffers
 
 
@@ -134,7 +137,9 @@ def check_stream_transfers(devices):
                     np.testing.assert_array_equal(copy.get(), np.arange(src.size))
                     for dt in ("f8", "i8", "u1", "bool"):
                         host = np.arange(160001, dtype=np.int64).astype(dt)
-                        np.testing.assert_array_equal(buffers.upload_vector(host).get(), host)
+                        np.testing.assert_array_equal(
+                            buffers.upload_vector(host).get(), host
+                        )
                     # Neither a strided host view nor a cast can be copied
                     # by blindly treating the source as a flat byte array.
                     src[:] = np.arange(src.size)

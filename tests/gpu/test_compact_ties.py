@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _cooperative_metrics as engine
 from easygraph.gpu import _prepared_graph
 from easygraph.gpu._planner import _memory
@@ -95,8 +96,10 @@ def test_reciprocal_max_and_weight_update(monkeypatch, compiled, directed):
     if not compiled:
         monkeypatch.setattr(_prepared_graph, "_native", lambda: None)
     g = eg.gpu.from_csr(
-        [0, 2, 3, 4, 4], [1, 2, 0, 0],
-        np.array([255, 1, 255, 1], dtype="u1"), directed=directed,
+        [0, 2, 3, 4, 4],
+        [1, 2, 0, 0],
+        np.array([255, 1, 255, 1], dtype="u1"),
+        directed=directed,
     )
     p = _prepared_graph.PreparedGraph(g, None)
     _, _, ties, total, peak = engine._mutual_view(p, "weight")
@@ -122,8 +125,10 @@ def test_native_byte_admission():
         pytest.skip("native byte projection unavailable")
     rows, cols = np.array([0, 1, 2], "i4"), np.array([1, 0], "i4")
     for w in (
-        np.array([255], "u1"), np.array([1, 0], "u1"),
-        np.array([1, 2], "u2"), np.array([255, 255], "u1")[::-1],
+        np.array([255], "u1"),
+        np.array([1, 0], "u1"),
+        np.array([1, 2], "u2"),
+        np.array([255, 255], "u1")[::-1],
     ):
         with pytest.raises(ValueError):
             build(rows, cols, w)
@@ -201,12 +206,16 @@ def test_unit_hub_index_reuses_only_full_neighborhoods(monkeypatch, width):
     choice = [1, 0, len(a) - 1, 17]
     kw = {"metrics": ("effective_size", "constraint")}
     with eg.gpu.use(devices=tuple(range(width))):
-        run = g.run([("ego_metrics", kw)] * 2 + [("ego_metrics", dict(kw, nodes=choice))])
+        run = g.run(
+            [("ego_metrics", kw)] * 2 + [("ego_metrics", dict(kw, nodes=choice))]
+        )
     assert set(pointers) == set(range(width))
     assert all(len(v) == 2 and v[0] == v[1] for v in pointers.values())
     for step in run.steps[:2]:
         np.testing.assert_allclose(step.value, expected, rtol=2e-12, atol=2e-12)
-    np.testing.assert_allclose(run.steps[2].value, expected[:, choice], rtol=2e-12, atol=2e-12)
+    np.testing.assert_allclose(
+        run.steps[2].value, expected[:, choice], rtol=2e-12, atol=2e-12
+    )
 
 
 @pytest.mark.gpu
@@ -264,15 +273,21 @@ def test_cuda_directed_projection_and_sparse_subset(monkeypatch, width, wide, we
     with eg.gpu.use(devices=devices):
         if weighted:
             requests = [
-                (r, {"weight": "weight"}) if isinstance(r, str)
-                else (r[0], dict(r[1], weight="weight")) for r in requests
+                (r, {"weight": "weight"})
+                if isinstance(r, str)
+                else (r[0], dict(r[1], weight="weight"))
+                for r in requests
             ]
         result = eg.gpu.run(graph, requests, output="array")
     assert len(result.steps) == len(requests)
     for i, step in enumerate(result.steps):
         assert step.backend == "cooperative", step.reason
         assert step.devices == devices
-        target = expected[step.operation] if i < 4 else np.array(list(expected.values()))
+        target = (
+            expected[step.operation] if i < 4 else np.array(list(expected.values()))
+        )
         if i == 5:
             target = target[:, subset]
-        np.testing.assert_allclose(step.value, target, rtol=2e-12, atol=2e-12, equal_nan=True)
+        np.testing.assert_allclose(
+            step.value, target, rtol=2e-12, atol=2e-12, equal_nan=True
+        )

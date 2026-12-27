@@ -1,6 +1,8 @@
 """Probe the optional CuPy in-place scan without importing CUDA on CPU CI."""
 import sys
-from types import ModuleType, SimpleNamespace
+
+from types import ModuleType
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -23,8 +25,11 @@ def test_scan_obeys_routine_preference(monkeypatch, case):
         get_routine_accelerators=lambda: chosen, ACCELERATOR_CUB=1
     )
     source = SimpleNamespace(
-        size=256, ndim=1, dtype=np.dtype("int32"),
-        flags=SimpleNamespace(c_contiguous=True), data=SimpleNamespace(ptr=512),
+        size=256,
+        ndim=1,
+        dtype=np.dtype("int32"),
+        flags=SimpleNamespace(c_contiguous=True),
+        data=SimpleNamespace(ptr=512),
         device=SimpleNamespace(id=1),
     )
     calls = []
@@ -55,6 +60,6 @@ def test_scan_obeys_routine_preference(monkeypatch, case):
         assert calls == ["native"]
     else:
         assert inclusive(source) is source
-        assert calls == {
-            "native": ["native"], "unsupported": ["native", "public"]
-        }.get(case, ["public"])
+        assert calls == {"native": ["native"], "unsupported": ["native", "public"]}.get(
+            case, ["public"]
+        )

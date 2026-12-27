@@ -92,7 +92,9 @@ def test_spanning_tree_copies_attributes_from_selected_edges(monkeypatch):
     numeric.add_weighted_edges_from(selected, weight="cost")
     monkeypatch.setattr(mst, "gpu_runtime_enabled", lambda: True)
     monkeypatch.setattr(backend, "eggpu_backend_enabled", lambda: True)
-    monkeypatch.setattr(backend, "minimum_spanning_tree_edges", lambda G, weight: selected)
+    monkeypatch.setattr(
+        backend, "minimum_spanning_tree_edges", lambda G, weight: selected
+    )
     for result in (numeric, None):
         monkeypatch.setattr(backend, "minimum_spanning_tree", lambda G, weight: result)
         tree = mst.minimum_spanning_tree(graph, weight="cost")
@@ -131,7 +133,8 @@ def test_callbacks_keep_partial_rows_and_check_hidden_edges(convert):
     assert eg.average_shortest_path_length(graph, price) == 6
     if graph.cflag:
         np.testing.assert_equal(
-            eg.multi_source_dijkstra(graph, None, price), [[0, 2, 6], [10, 0, 4], [6, 8, 0]]
+            eg.multi_source_dijkstra(graph, None, price),
+            [[0, 2, 6], [10, 0, 4], [6, 8, 0]],
         )
     with pytest.raises(ValueError, match="method"):
         eg.average_shortest_path_length(graph, method="unknown")
@@ -141,7 +144,9 @@ def test_callbacks_keep_partial_rows_and_check_hidden_edges(convert):
         assert len(caught) == 1
         if graph.cflag and query is eg.multi_source_dijkstra:
             first = [0, 2, np.inf]
-            np.testing.assert_equal(rows, [first, [np.nan] * 3, first, [np.inf, 0, np.inf]])
+            np.testing.assert_equal(
+                rows, [first, [np.nan] * 3, first, [np.inf, 0, np.inf]]
+            )
         else:
             assert list(rows) == [0, "x", 1]
             first = {0: 0, 1: 2} if query is eg.multi_source_dijkstra else {1: 2}
@@ -224,7 +229,9 @@ def test_bellman_ford_only_rechecks_reachable_signed_paths():
 def test_signed_distances_preserve_user_fractions():
     graph = eg.DiGraph()
     exact = Fraction(2**53 + 1)
-    graph.add_weighted_edges_from([(0, 1, exact), (1, 2, 1), (0, 3, -1.0), (3, 4, 1e20)])
+    graph.add_weighted_edges_from(
+        [(0, 1, exact), (1, 2, 1), (0, 3, -1.0), (3, 4, 1e20)]
+    )
     for row in (eg.BellmanFord(graph, 0), eg.Floyd(graph)[0]):
         assert type(row[1]) is Fraction and row[1] == exact
         assert type(row[2]) is Fraction and row[2] == exact + 1
@@ -233,7 +240,9 @@ def test_signed_distances_preserve_user_fractions():
 
 def test_floyd_average_keeps_small_terms_across_rows(convert):
     graph = eg.DiGraph()
-    graph.add_weighted_edges_from((u, v, 0) for u in range(6) for v in range(6) if u != v)
+    graph.add_weighted_edges_from(
+        (u, v, 0) for u in range(6) for v in range(6) if u != v
+    )
     graph = convert(graph)
     order = list(eg.Floyd(graph))
     for u in order[:3]:

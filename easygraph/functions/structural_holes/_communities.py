@@ -18,7 +18,9 @@ def known_communities(G, groups, *, require_nonempty=False):
                 warned = True
         if require_nonempty and not valid:
             if not warned:
-                warnings.warn("MaxD requires at least two nonempty communities.", stacklevel=4)
+                warnings.warn(
+                    "MaxD requires at least two nonempty communities.", stacklevel=4
+                )
             return []
         result.append(valid)
     return result

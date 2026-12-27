@@ -35,8 +35,11 @@ class CMakeBuild(build_ext):
         extdir = output.parent
         # setuptools reuses build/lib.* across CUDA and CPU builds. Only
         # invalidate generated files inside its own unsymlinked staging tree.
-        if (sys.platform.startswith("linux") and extdir.parent == ROOT / "build"
-                and extdir.name.startswith("lib.")):
+        if (
+            sys.platform.startswith("linux")
+            and extdir.parent == ROOT / "build"
+            and extdir.name.startswith("lib.")
+        ):
             gpu_dir = extdir / "easygraph" / "gpu"
             outputs = [gpu_dir / "_frontiers.fatbin"]
             for name in ("libeggpu_native_bfs.so", "libdevice_delta_ieee_v3.so"):
@@ -65,16 +68,18 @@ class CMakeBuild(build_ext):
             import sysconfig
 
             # Match the interpreter's minimum OS on newer build machines.
-            target = os.environ.get("MACOSX_DEPLOYMENT_TARGET") or sysconfig.get_config_var(
+            target = os.environ.get(
                 "MACOSX_DEPLOYMENT_TARGET"
-            )
+            ) or sysconfig.get_config_var("MACOSX_DEPLOYMENT_TARGET")
             if target:
                 cmake_args += [f"-DCMAKE_OSX_DEPLOYMENT_TARGET={target}"]
             archs = re.findall(r"-arch (\S+)", os.environ.get("ARCHFLAGS", ""))
             if archs:
                 cmake_args += ["-DCMAKE_OSX_ARCHITECTURES={}".format(";".join(archs))]
 
-        cmake_args += shlex.split(os.environ.get("CMAKE_ARGS", ""), posix=os.name != "nt")
+        cmake_args += shlex.split(
+            os.environ.get("CMAKE_ARGS", ""), posix=os.name != "nt"
+        )
         build_args = ["--config", "Release"]
         if "CMAKE_BUILD_PARALLEL_LEVEL" not in os.environ and self.parallel:
             build_args += [f"-j{self.parallel}"]
@@ -103,8 +108,11 @@ def default_torch_requirements():
             continue
         target = targets[row["target_id"]]
         # PyPI's Linux torch wheels target glibc, not musl/Alpine.
-        if (target["sys_platform"] == "linux" and sys.platform == "linux"
-                and platform.libc_ver()[0] != "glibc"):
+        if (
+            target["sys_platform"] == "linux"
+            and sys.platform == "linux"
+            and platform.libc_ver()[0] != "glibc"
+        ):
             continue
         machines = " or ".join(
             "platform_machine == '{}'".format(machine)
@@ -114,21 +122,24 @@ def default_torch_requirements():
             "python_version == '{}' and sys_platform == '{}' and "
             "platform_system == '{}' and platform_python_implementation == 'CPython' "
             "and ({})"
-        ).format(row["python_version"], target["sys_platform"],
-                 target["platform_system"], machines)
+        ).format(
+            row["python_version"],
+            target["sys_platform"],
+            target["platform_system"],
+            machines,
+        )
         # Pip selects compatible OS versions from wheel platform tags. Do not
         # compare platform_release: older marker parsers evaluate every branch
         # and reject Linux kernel strings such as "6.8.0-1064-azure" as versions.
         minimum = Version(row["minimum_torch_version"])
         # On Linux, CuPy 14 requires NumPy 2 and a compatible Torch ABI.
-        if (
-            target["sys_platform"] == "linux"
-            and Version(row["python_version"]) >= Version("3.10")
-        ):
+        if target["sys_platform"] == "linux" and Version(
+            row["python_version"]
+        ) >= Version("3.10"):
             minimum = max(minimum, Version("2.5.1"))
-        requirements.append("torch>={},<={}; {}".format(
-            minimum, row["torch_version"], marker
-        ))
+        requirements.append(
+            "torch>={},<={}; {}".format(minimum, row["torch_version"], marker)
+        )
         # Older macOS torch binaries use NumPy 1's C ABI.
         if minimum < Version("2.3"):
             requirements.append("numpy<2; {}".format(marker))
@@ -180,16 +191,26 @@ setuptools.setup(
         "requests",
         "optuna",
         "fastjsonschema",
-    ] + default_torch_requirements(),
+    ]
+    + default_torch_requirements(),
     extras_require={
         "test": [
-            "pytest>=7", "networkx>=2.8", "packaging", "pyyaml",
+            "pytest>=7",
+            "networkx>=2.8",
+            "packaging",
+            "pyyaml",
             "lxml<6; python_version < '3.9'",
             "lxml; python_version >= '3.9'",
             "scikit-learn>=0.24; python_version >= '3.14'",
         ],
-        "cuda12": ["cupy-cuda12x>=13; python_version >= '3.10'", "nvidia-ml-py>=12.535.77"],
-        "cuda13": ["cupy-cuda13x>=13.6; python_version >= '3.10'", "nvidia-ml-py>=12.535.77"],
+        "cuda12": [
+            "cupy-cuda12x>=13; python_version >= '3.10'",
+            "nvidia-ml-py>=12.535.77",
+        ],
+        "cuda13": [
+            "cupy-cuda13x>=13.6; python_version >= '3.10'",
+            "nvidia-ml-py>=12.535.77",
+        ],
         "torch": [
             # PyG 2.8.1 imports torch.jit.script, which is absent in torch 2.16.
             "torch>=2.0,<2.16",

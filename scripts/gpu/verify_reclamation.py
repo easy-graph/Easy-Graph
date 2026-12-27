@@ -3,10 +3,17 @@
 import argparse
 import json
 import tempfile
+
 from pathlib import Path
 
 import numpy as np
-from verify_lifecycle import check, distances, graph, require, residual, traffic
+
+from verify_lifecycle import check
+from verify_lifecycle import distances
+from verify_lifecycle import graph
+from verify_lifecycle import require
+from verify_lifecycle import residual
+from verify_lifecycle import traffic
 
 import easygraph as eg
 
@@ -68,8 +75,7 @@ def measure(s, *keys):
     before = checked_size(s)
     plan = s.free_memory(*keys, dry_run=True)
     require(
-        "released_bytes" not in plan
-        and before == checked_size(s),
+        "released_bytes" not in plan and before == checked_size(s),
         "Preview changed the registry",
     )
     result = s.free_memory(*keys)
@@ -78,7 +84,9 @@ def measure(s, *keys):
     )
     require(
         result["before_bytes"] == before
-        and before - result["released_bytes"] == result["after_bytes"] == checked_size(s),
+        and before - result["released_bytes"]
+        == result["after_bytes"]
+        == checked_size(s),
         "Release accounting",
     )
     require(

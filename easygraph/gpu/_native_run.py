@@ -1,6 +1,7 @@
 """Run the usual graph sequences through one versioned native session."""
 
 import os
+
 from bisect import bisect_right
 from dataclasses import replace
 from functools import lru_cache
@@ -15,11 +16,22 @@ from . import _lazy_exports
 from . import _width_policy
 from ._components import component_groups
 from ._frozen_run import FrozenGraph
-from ._pipeline import Run, StepResult
-from ._planner import _count, _eligible, _ids, _memory, _NoPlacement, _rank, _work
+from ._pipeline import Run
+from ._pipeline import StepResult
+from ._planner import _count
+from ._planner import _eligible
+from ._planner import _ids
+from ._planner import _memory
+from ._planner import _NoPlacement
+from ._planner import _rank
+from ._planner import _work
 from ._planner import graph_profile
-from ._prepared_graph import _native, result_mapping
-from ._preview import PlannedStep, WorkflowPlan, _array_size
+from ._prepared_graph import _native
+from ._prepared_graph import result_mapping
+from ._preview import PlannedStep
+from ._preview import WorkflowPlan
+from ._preview import _array_size
+
 
 __getattr__, __dir__ = _lazy_exports(globals(), {"Session": ".session"})
 
@@ -128,9 +140,17 @@ def _profiles(graphs, work, transfer_cache_bytes=0, *, live=False):
 
 
 def _placement(
-    graphs, work, devices, count, *, profiles=None, offline=None,
-    max_slowdown=_width_policy.DEFAULT, transfer_cache_bytes=0,
-    partition="vertices", layouts=None,
+    graphs,
+    work,
+    devices,
+    count,
+    *,
+    profiles=None,
+    offline=None,
+    max_slowdown=_width_policy.DEFAULT,
+    transfer_cache_bytes=0,
+    partition="vertices",
+    layouts=None,
 ):
     """Select a common device group for the entire resident workflow."""
     config = engine.current() if offline is None else None
@@ -150,7 +170,11 @@ def _placement(
         scope = engine._reservation.get()
         if scope is not None:
             pool = scope[0]
-    if fixed and pool is not None and not set(fixed).issubset(d.id for d in pool.devices):
+    if (
+        fixed
+        and pool is not None
+        and not set(fixed).issubset(d.id for d in pool.devices)
+    ):
         raise ValueError("Requested device is absent from the GPU snapshot")
     rows = [r for r in work if r is not None]
     ceiling = min(len(graphs[r[0]]) for r in rows)
@@ -164,9 +188,11 @@ def _placement(
         if profiles is None:
             profiles = {}
         if not profiles:
-            profiles.update(_profiles(
-                graphs, work, transfer_cache_bytes, live=pool is None and not fixed
-            ))
+            profiles.update(
+                _profiles(
+                    graphs, work, transfer_cache_bytes, live=pool is None and not fixed
+                )
+            )
         for i, op, _, _, _ in rows:
             if op == "wcc" and i not in layouts:
                 from ._native_wcc import Layout
@@ -191,7 +217,12 @@ def _placement(
         else:
             try:
                 plan = _rank(
-                    p, op, kw, inventory, count=width, dense=True,
+                    p,
+                    op,
+                    kw,
+                    inventory,
+                    count=width,
+                    dense=True,
                     common_limit=None if width else ceiling,
                     max_slowdown=max_slowdown,
                     eligible=eligible,
@@ -212,14 +243,15 @@ def _placement(
     # Retain only bounded, immutable arithmetic. Long sequences and wide
     # systems still use the same intersection, without retaining the inputs.
     choose = (
-        _common if len(steps) <= 8 and inventory.count <= 8
-        else _common.__wrapped__
+        _common if len(steps) <= 8 and inventory.count <= 8 else _common.__wrapped__
     )
     selected = choose(tuple(steps), max_slowdown)
     return selected, "Common native placement from graph and link estimates"
 
 
-_NO_GROUP = "No common compatible GPU group. Check eg.gpu.info() or select allocated devices"
+_NO_GROUP = (
+    "No common compatible GPU group. Check eg.gpu.info() or select allocated devices"
+)
 
 
 @lru_cache(maxsize=16)
@@ -250,8 +282,21 @@ def _common(steps, max_slowdown=_width_policy.DEFAULT):
     return selected
 
 
-def _preview(graphs, work, devices, cycles, changes, dense, keep, reason, limit,
-             profiles, offline, layouts, shared=()):
+def _preview(
+    graphs,
+    work,
+    devices,
+    cycles,
+    changes,
+    dense,
+    keep,
+    reason,
+    limit,
+    profiles,
+    offline,
+    layouts,
+    shared=(),
+):
     steps = []
     for position, request in enumerate(work):
         if request is None:
@@ -261,7 +306,8 @@ def _preview(graphs, work, devices, cycles, changes, dense, keep, reason, limit,
         if position in shared:
             steps.append(
                 replace(
-                    steps[-1], operation=op,
+                    steps[-1],
+                    operation=op,
                     array_bytes=_array_size(op, len(graph), kw) if dense else None,
                     reason="Can share the preceding BFS traversal on unit costs",
                 )
@@ -289,7 +335,9 @@ def _preview(graphs, work, devices, cycles, changes, dense, keep, reason, limit,
         else (
             sum(step.array_bytes for step in steps) * cycles
             if keep == "all"
-            else steps[-1].array_bytes if keep == "last" else 0
+            else steps[-1].array_bytes
+            if keep == "last"
+            else 0
         )
     )
     compact = getattr(graphs[0], "_compact_csr", False)
@@ -320,7 +368,9 @@ def _prepare(graphs, work, devices, weight, partition="vertices"):
             weak_id = key + "-weak"
         if isinstance(graph, FrozenGraph):
             if weak_id is not None:
-                raise RuntimeError("Rebuild the CUDA extension for directed WCC on prepared inputs")
+                raise RuntimeError(
+                    "Rebuild the CUDA extension for directed WCC on prepared inputs"
+                )
             base = graph.snapshot
             if not weighted and base._native.weighted:
                 base = base.topology(graph_id=key)
@@ -361,7 +411,8 @@ def _compact_sequence(work, pool, changes, transfer_cache_bytes, *, planning=Fal
     # Explicit mutable routes, single-owner requests and other certificate
     # policies must keep the supplied execution contract.
     if (
-        os.environ.get("EGGPU_DYNAMIC_WEIGHT_ROUTE", "persistent_full") != "persistent_full"
+        os.environ.get("EGGPU_DYNAMIC_WEIGHT_ROUTE", "persistent_full")
+        != "persistent_full"
         or os.environ.get("EGGPU_SSSP_WEIGHT_CERTIFICATION", "full") != "full"
         or os.environ.get("EGGPU_SINGLE_OWNER_SSSP", "0") != "0"
     ):
@@ -469,15 +520,25 @@ def _shared_paths(work):
     for pos in range(1, len(work)):
         a, b = work[pos - 1], work[pos]
         if (
-            a is None or b is None or a[0] != b[0] or a[1] != "bfs"
-            or b[1] != "sssp" or b[3] != "bfs"
+            a is None
+            or b is None
+            or a[0] != b[0]
+            or a[1] != "bfs"
+            or b[1] != "sssp"
+            or b[3] != "bfs"
         ):
             continue
         # Do not call arbitrary node comparison methods during planning.
         x, y = a[2]["source"], b[2]["sources"][0]
-        if x is y or (
-            type(x) is type(y) and type(x) in (int, str, bytes) and x == y
-        ) or (isinstance(x, np.integer) and isinstance(y, np.integer) and int(x) == int(y)):
+        if (
+            x is y
+            or (type(x) is type(y) and type(x) in (int, str, bytes) and x == y)
+            or (
+                isinstance(x, np.integer)
+                and isinstance(y, np.integer)
+                and int(x) == int(y)
+            )
+        ):
             shared.add(pos)
     return shared
 
@@ -500,9 +561,14 @@ def _path_result(answer, base, kw, dense, previous, generation, keep):
         "reused_input_bytes": 0,
         "elapsed_ms": ms,
     }
-    engine._last.set(dict(
-        operation="sssp", graph_index=previous.graph_index, cycle=previous.cycle, **fields
-    ))
+    engine._last.set(
+        dict(
+            operation="sssp",
+            graph_index=previous.graph_index,
+            cycle=previous.cycle,
+            **fields,
+        )
+    )
     return StepResult(
         "sssp", previous.cycle, previous.graph_index, value if keep else None, **fields
     )
@@ -557,10 +623,15 @@ def native_run(
         from ._budgets import _fraction
 
         _fraction(beta)
-    if changes is not None and len(graphs) > 1 and (
-        graphs[0] is graphs[1] or (
-            isinstance(graphs[0], FrozenGraph)
-            and graphs[0].snapshot._native is graphs[1].snapshot._native
+    if (
+        changes is not None
+        and len(graphs) > 1
+        and (
+            graphs[0] is graphs[1]
+            or (
+                isinstance(graphs[0], FrozenGraph)
+                and graphs[0].snapshot._native is graphs[1].snapshot._native
+            )
         )
     ):
         raise ValueError("Native W2 needs distinct graphs for G and H")
@@ -579,9 +650,16 @@ def native_run(
     layouts = {}
     profiles = {} if dry_run else None
     group, reason = _placement(
-        graphs, physical, devices, count, profiles=profiles, offline=offline,
-        max_slowdown=max_slowdown, transfer_cache_bytes=transfer_cache_bytes,
-        partition=partition, layouts=layouts,
+        graphs,
+        physical,
+        devices,
+        count,
+        profiles=profiles,
+        offline=offline,
+        max_slowdown=max_slowdown,
+        transfer_cache_bytes=transfer_cache_bytes,
+        partition=partition,
+        layouts=layouts,
     )
     dense = output == "array"
     outer = engine.current() if offline is None else None
@@ -620,7 +698,9 @@ def native_run(
     if rank_start == "previous" and getattr(_native(), "_eggpu_pagerank_start", 0) != 1:
         raise NotImplementedError("Rebuild the CUDA extension for PageRank nstart")
     if rank_start == "resident" and not hasattr(_native(), "_ResidentRank"):
-        raise NotImplementedError("Rebuild the CUDA extension for resident PageRank starts")
+        raise NotImplementedError(
+            "Rebuild the CUDA extension for resident PageRank starts"
+        )
     options = {"output_mode": "owned", "policy": retention or "closure"}
     if changes is not None:
         from ._native import _owned_output_enabled
@@ -669,7 +749,9 @@ def native_run(
         "patch_positions": 0,
     }
     compact = _compact_sequence(work, pool, changes, transfer_cache_bytes)
-    from ._transfers import _digest_traffic, _exchange, _transfer_stats
+    from ._transfers import _digest_traffic
+    from ._transfers import _exchange
+    from ._transfers import _transfer_stats
     from .session import Session
 
     session = Session.native_static if compact else Session.native
@@ -705,7 +787,11 @@ def native_run(
                     retained = keep == "all" or (keep == "last" and final)
                     history.append(
                         _path_result(
-                            previous_path, pool[i], kw, dense, history[-1],
+                            previous_path,
+                            pool[i],
+                            kw,
+                            dense,
+                            history[-1],
                             getattr(graphs[i], "_mutation_generation", 0),
                             retained or consumer is not None,
                         )
@@ -725,16 +811,29 @@ def native_run(
                 if method == "weighted_pr" and previous_rank is not None:
                     args["nstart"] = previous_rank
                 if planned or (changes is not None and i == 0):
-                    future = _upcoming(
-                        physical, offsets[j] if offsets else j, cycles - cycle, routes
-                    ) if planned else None
+                    future = (
+                        _upcoming(
+                            physical,
+                            offsets[j] if offsets else j,
+                            cycles - cycle,
+                            routes,
+                        )
+                        if planned
+                        else None
+                    )
                     if changes is not None and i == 0:
                         answer = planned_query(
-                            s, routes[i][method], method, args, future,
+                            s,
+                            routes[i][method],
+                            method,
+                            args,
+                            future,
                             version=("graph-0", routes[0]["sssp"]),
                         )
                     else:
-                        answer = planned_query(s, routes[i][method], method, args, future)
+                        answer = planned_query(
+                            s, routes[i][method], method, args, future
+                        )
                 else:
                     answer = s.query(routes[i][method], method, args)
                 if method == "weighted_pr" and rank_start == "previous":
@@ -757,7 +856,9 @@ def native_run(
                             misses += 1
                 patch = metrics.get("native_dynamic_patch")
                 if compact:
-                    payload["weight_full_h2d_bytes"] = metrics["static_weight_h2d_bytes"]
+                    payload["weight_full_h2d_bytes"] = metrics[
+                        "static_weight_h2d_bytes"
+                    ]
                 if patch:
                     for row in patch["per_device_delta"].values():
                         for key in transfers:
@@ -806,22 +907,24 @@ def native_run(
                         **payload,
                     )
                 )
-                engine._last.set({
-                    "backend": "native",
-                    "operation": op,
-                    "graph_index": i,
-                    "cycle": cycle,
-                    "generation": history[-1].generation,
-                    "solver": method,
-                    "devices": group,
-                    "elapsed_ms": ms,
-                    "retained_bytes": state["managed_resident_bytes"],
-                    "new_input_bytes": management["new_input_bytes"],
-                    "reused_input_bytes": management["reused_input_bytes"],
-                    **payload,
-                    "placement": "partitioned",
-                    "reason": reason,
-                })
+                engine._last.set(
+                    {
+                        "backend": "native",
+                        "operation": op,
+                        "graph_index": i,
+                        "cycle": cycle,
+                        "generation": history[-1].generation,
+                        "solver": method,
+                        "devices": group,
+                        "elapsed_ms": ms,
+                        "retained_bytes": state["managed_resident_bytes"],
+                        "new_input_bytes": management["new_input_bytes"],
+                        "reused_input_bytes": management["reused_input_bytes"],
+                        **payload,
+                        "placement": "partitioned",
+                        "reason": reason,
+                    }
+                )
                 if j + 1 in shared:
                     previous_path = answer
                 del value, answer, metrics, patch
@@ -840,7 +943,8 @@ def native_run(
             per_device_limit=limit,
             policy=options["policy"],
             sssp_encoding=("u8_exact_u32_exact" if compact else "f64")
-            if any(q is not None and q[3] == "sssp" for q in work) else None,
+            if any(q is not None and q[3] == "sssp" for q in work)
+            else None,
             released_bytes=released,
             adopted_bytes=adopted,
             peak_retained_bytes=peak_retained,
@@ -860,14 +964,17 @@ def native_run(
         ):
             from ._allocation_report import _native as _native_memory
 
-            stats["allocation_summary"] = _native_memory(registers, completed=True).to_dict()
+            stats["allocation_summary"] = _native_memory(
+                registers, completed=True
+            ).to_dict()
         if shared:
             stats["shared_traversals"] = cycles * len(shared)
         if isinstance(graphs[0], FrozenGraph):
             stats["prepared_inputs"] = len(pool)
         if planned:
             stats.update(
-                policy="planned", planned_queries=announced,
+                policy="planned",
+                planned_queries=announced,
                 max_declared_lookahead=longest,
             )
     return Run(tuple(history), (perf_counter() - start) * 1000, stats)

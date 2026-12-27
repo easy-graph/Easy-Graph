@@ -6,14 +6,26 @@ import numpy as np
 import pytest
 
 import easygraph as eg
-from easygraph.gpu import _cooperative, _planner, _tuning
+
+from easygraph.gpu import _cooperative
+from easygraph.gpu import _planner
+from easygraph.gpu import _tuning
 
 
 def _inventory(*sizes):
     cards = tuple(
         eg.gpu.Device(
-            i, "GPU", str(i), "", (8, 0), 64, size, free_bytes=size,
-            supported=True, utilization=0, compute_processes=0,
+            i,
+            "GPU",
+            str(i),
+            "",
+            (8, 0),
+            64,
+            size,
+            free_bytes=size,
+            supported=True,
+            utilization=0,
+            compute_processes=0,
         )
         for i, size in enumerate(sizes)
     )
@@ -27,7 +39,9 @@ def sparse_graph():
 
 
 @pytest.mark.parametrize("size", [8, 9, 10])
-def test_ordered_subsets_start_at_a_capable_result_owner(sparse_graph, size, monkeypatch):
+def test_ordered_subsets_start_at_a_capable_result_owner(
+    sparse_graph, size, monkeypatch
+):
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", ",".join(map(str, range(size))))
     sizes = [4 << 30] + [12 << 30] * (size - 1)
     if size == 10:
@@ -47,8 +61,8 @@ def test_device_paths_split_rows_above_host_matrix_limit(sparse_graph, op):
     inv = _inventory(12 << 30, 12 << 30)
     inv = replace(inv, devices=(replace(inv.devices[0], sm_count=128), inv.devices[1]))
     options = dict(snapshot=inv, sources=range(300), weight=None, count=2)
-    device, = eg.gpu.recommend(sparse_graph, op, output="cupy", **options).candidates
-    host, = eg.gpu.recommend(sparse_graph, op, output="array", **options).candidates
+    (device,) = eg.gpu.recommend(sparse_graph, op, output="cupy", **options).candidates
+    (host,) = eg.gpu.recommend(sparse_graph, op, output="array", **options).candidates
     assert device.work_share == pytest.approx((200 / 300, 100 / 300))
     assert not host.work_share and device.compute_score < host.compute_score
 
@@ -62,8 +76,13 @@ def test_wide_path_search_prices_the_same_stripes_as_isolated_groups(sparse_grap
 
     def best(pool):
         return eg.gpu.recommend(
-            sparse_graph, "sssp", snapshot=replace(inv, devices=pool),
-            sources=range(300), weight=None, count=3, output="cupy",
+            sparse_graph,
+            "sssp",
+            snapshot=replace(inv, devices=pool),
+            sources=range(300),
+            weight=None,
+            count=3,
+            output="cupy",
         ).candidates[0]
 
     # Two kinds of triples. The faster worker also has to deliver more rows.
@@ -82,7 +101,7 @@ def test_closeness_gather_needs_both_local_and_complete_vectors():
         eg.gpu.recommend(profile, "closeness", snapshot=small, count=2, **query)
     # Card 0 fits the complete vector alone, but cannot own the gather.
     room = _inventory(4 << 30, 6 << 30)
-    pair, = eg.gpu.recommend(
+    (pair,) = eg.gpu.recommend(
         profile, "closeness", snapshot=room, count=2, **query
     ).candidates
     assert pair.devices == (1, 0) and pair.memory_per_device >= 9 << 29
@@ -105,7 +124,9 @@ def test_closeness_checks_each_shard_on_its_own_card(output):
 
     def fleet(worker, owner):
         inv = _inventory(worker, owner)
-        return replace(inv, devices=(inv.devices[0], replace(inv.devices[1], sm_count=128)))
+        return replace(
+            inv, devices=(inv.devices[0], replace(inv.devices[1], sm_count=128))
+        )
 
     def plan(inv, **placement):
         return graph.run(
@@ -117,10 +138,12 @@ def test_closeness_checks_each_shard_on_its_own_card(output):
     # Only a CuPy result also needs all 3000 rows on the owner.
     worker = peak - 8 * (1000 + (len(sources) if output == "cupy" else 0))
     for placement in (dict(count=2), dict(devices=(1, 0))):
-        step, = plan(fleet(worker, peak), **placement).steps
+        (step,) = plan(fleet(worker, peak), **placement).steps
         assert step.devices == (1, 0) and step.memory_per_device == peak
         for inv in (fleet(worker - 1, peak), fleet(worker, peak - 1)):
-            with pytest.raises((RuntimeError, ValueError), match="VRAM|Insufficient free"):
+            with pytest.raises(
+                (RuntimeError, ValueError), match="VRAM|Insufficient free"
+            ):
                 plan(inv, **placement)
     if output == "cupy":
         assert plan(fleet(peak, peak - 1), count=2).devices == (0, 1)
@@ -133,7 +156,7 @@ def test_tune_checks_the_worker_workspace_before_launch(sparse_graph, monkeypatc
 
     inv = _inventory(4 << 30, 12 << 30)
     options = dict(sources=range(1024), output="cupy")
-    pair, = eg.gpu.recommend(
+    (pair,) = eg.gpu.recommend(
         sparse_graph, "sssp", snapshot=inv, count=2, **options
     ).candidates
     peak = pair.memory_per_device
@@ -186,7 +209,7 @@ def test_asymmetric_owner_and_worker_limits(sparse_graph):
     args = dict(output="cupy", dry_run=True)
     inv = _inventory(4 << 30, 12 << 30)
     plan = g.run(jobs, count=2, snapshot=inv, keep="none", **args)
-    step, = plan.steps
+    (step,) = plan.steps
     assert plan.devices == (1, 0) and plan.retained_array_bytes == 0
     assert step.array_bytes == 8 << 30
     peak = step.memory_per_device
@@ -209,8 +232,13 @@ def test_asymmetric_owner_and_worker_limits(sparse_graph):
 
     def rank(worker, owner, **options):
         return _planner._rank(
-            eg.gpu.graph_profile(g), "sssp", params, _inventory(worker, owner),
-            dense="cupy", count=2, **options,
+            eg.gpu.graph_profile(g),
+            "sssp",
+            params,
+            _inventory(worker, owner),
+            dense="cupy",
+            count=2,
+            **options,
         )
 
     for options in ({}, dict(measured={(0, 1): 0.1, (1, 0): 2.0})):
@@ -225,7 +253,9 @@ def test_asymmetric_owner_and_worker_limits(sparse_graph):
     group = dict(snapshot=_inventory(*([4 << 30] * 3)), devices=(2, 0, 1))
     host = g.run(few, dry_run=True, **group)
     gpu = g.run(few, **args, **group)
-    assert gpu.steps[0].memory_per_device == host.steps[0].memory_per_device + 16 * len(g)
+    assert gpu.steps[0].memory_per_device == host.steps[0].memory_per_device + 16 * len(
+        g
+    )
 
 
 def test_dispatch_rechecks_output_and_current_free_memory(sparse_graph, monkeypatch):
@@ -265,14 +295,19 @@ def test_distinct_sources_before_lookup_and_unchanged_closeness_order(monkeypatc
         assert result.devices == (1,)
         assert any(c.measured_ms == 2.5 for c in result.candidates)
         preview = eg.gpu.run(
-            g, [(op, dict(sources=iter(labels)))], output="array", dry_run=True,
+            g,
+            [(op, dict(sources=iter(labels)))],
+            output="array",
+            dry_run=True,
             snapshot=inv,
         )
         columns = 1 if op == "closeness" else len(g)
         assert preview.steps[0].array_bytes == 8 * len(ordered) * columns
     single = eg.gpu.recommend(g, "sssp", snapshot=inv)
     assert eg.gpu.recommend(g, "sssp", sources=[0] * 1024, snapshot=inv) == single
-    assert eg.gpu.recommend(single.graph, "sssp", sources=iter(labels), snapshot=inv).devices
+    assert eg.gpu.recommend(
+        single.graph, "sssp", sources=iter(labels), snapshot=inv
+    ).devices
     for op in ("sssp", "bellman_ford", "dijkstra", "bfs"):
         with pytest.raises(ValueError, match="Source node 'lost'"):
             eg.gpu.recommend(g, op, source="lost")
@@ -294,8 +329,11 @@ def test_recommendation_can_narrow_a_fixed_execution_scope(monkeypatch):
     graph = eg.path_graph(5)
     inventory = _inventory(4 << 30, 4 << 30)
     _tuning._remember(
-        graph, _tuning._key(graph, "wcc", {}, False), inventory,
-        graph._mutation_generation, {(0, 1): 0.1, (1, 0): 1.0},
+        graph,
+        _tuning._key(graph, "wcc", {}, False),
+        inventory,
+        graph._mutation_generation,
+        {(0, 1): 0.1, (1, 0): 1.0},
     )
     with eg.gpu.use(devices=iter((1, 0))):
         config = _cooperative.current()
@@ -324,7 +362,9 @@ def test_cupy_preview_requires_a_deliverable_result(monkeypatch):
         host = eg.gpu.run(g, jobs, output="array", snapshot=snapshot, dry_run=True)
         assert not host.devices and host.retained_array_bytes == 40
     for output in ("cupy", "array"):
-        plan = eg.gpu.recommend(g, "closeness", n_workers=2, output=output, snapshot=inv)
+        plan = eg.gpu.recommend(
+            g, "closeness", n_workers=2, output=output, snapshot=inv
+        )
         assert not plan.candidates and "n_workers" in plan.reason
     monkeypatch.setattr(_cooperative, "mygpu", _inventory)
     for scope in ({}, dict(count=1), dict(devices=(1, 0))):
@@ -343,19 +383,28 @@ def test_completed_native_inventory_is_detached_and_keeps_unknown_details():
     from easygraph.gpu._allocation_report import _native
 
     shared = dict(
-        allocation_id="x", bytes=32, owners=["A", "B"], catalog_retained=False,
-        catalog_external_references=0, inventoried_shared_references=0,
-        untracked_shared_references=0, catalog_only_idle=False,
+        allocation_id="x",
+        bytes=32,
+        owners=["A", "B"],
+        catalog_retained=False,
+        catalog_external_references=0,
+        inventoried_shared_references=0,
+        untracked_shared_references=0,
+        catalog_only_idle=False,
     )
     row = dict(
-        device_id=1, managed_resident_bytes=32, allocations=[shared],
-        owners=[dict(owner_id=k, kind="view", active_leases=0, device_id=1) for k in "AB"],
+        device_id=1,
+        managed_resident_bytes=32,
+        allocations=[shared],
+        owners=[
+            dict(owner_id=k, kind="view", active_leases=0, device_id=1) for k in "AB"
+        ],
     )
     other = dict(device_id=0, managed_resident_bytes=16)
     inventory = dict(per_device=[row, other], managed_resident_bytes=48)
     summary = _native(inventory, completed=True).to_dict()
     cache = dict(bytes=48, device_bytes={1: 32, 0: 16}, allocation_summary=summary)
-    run = eg.gpu.Run((), 0., cache)
+    run = eg.gpu.Run((), 0.0, cache)
     shared["bytes"] = 0
     report = eg.gpu.memory_report(run)
     assert report.bytes == 48 and report.at_completion
@@ -366,4 +415,4 @@ def test_completed_native_inventory_is_detached_and_keeps_unknown_details():
     cache["device_bytes"][0] += 1
     with pytest.raises(ValueError, match="recorded cache"):
         eg.gpu.memory_report(run)
-    assert eg.gpu.memory_report(eg.gpu.Run((), 0., {})).bytes is None
+    assert eg.gpu.memory_report(eg.gpu.Run((), 0.0, {})).bytes is None

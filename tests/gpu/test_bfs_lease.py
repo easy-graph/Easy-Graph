@@ -12,6 +12,7 @@ Run this file directly with the resulting module on PYTHONPATH. Do not ship it.
 import ctypes
 import os
 import sys
+
 from unittest.mock import patch
 
 import numpy as np
@@ -82,13 +83,19 @@ def _check(cpp, probe, reuse, serial):
     def chain(n):
         return cpp.cpp_egmgpu_prepare_csr(
             np.minimum(np.arange(n + 1, dtype="i4"), n - 1),
-            np.arange(1, n, dtype="i4"), None, devices, f"chain{n}", True,
+            np.arange(1, n, dtype="i4"),
+            None,
+            devices,
+            f"chain{n}",
+            True,
         )
 
     def run(graph, source=0):
         if serial:
             return cpp.cpp_egmgpu_partitioned_bfs_serial(graph, source)["values_dense"]
-        return cpp.cpp_egmgpu_partitioned_bfs(graph, source, dense_output=True)["values_dense"]
+        return cpp.cpp_egmgpu_partitioned_bfs(graph, source, dense_output=True)[
+            "values_dense"
+        ]
 
     small, large = chain(8), chain(16)
     allocated = b"AA" * len(devices)  # Counters and output per owner.
@@ -106,10 +113,14 @@ def _check(cpp, probe, reuse, serial):
             run(large)
         growth = probe(0)
         assert b"!" in growth
-        assert growth.count(b"F") == growth.count(b"A") + (len(allocated) if reuse else 0)
+        assert growth.count(b"F") == growth.count(b"A") + (
+            len(allocated) if reuse else 0
+        )
         np.testing.assert_array_equal(run(large), np.arange(16))
         assert probe(-1) == cold
-        with np.testing.assert_raises_regex(RuntimeError, "layer count|next frontier count"):
+        with np.testing.assert_raises_regex(
+            RuntimeError, "layer count|next frontier count"
+        ):
             run(large)
         cpp.cpp_egmgpu_runtime_ping()  # Drop the failed task's last captured references.
         assert probe(0) == (b"CS" if reuse else allocated + b"CS" + freed)

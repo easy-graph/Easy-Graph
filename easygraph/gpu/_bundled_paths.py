@@ -6,6 +6,7 @@ queries. The binary and runtime specializations share the same CUDA source.
 from functools import lru_cache
 from pathlib import Path
 
+
 _BUNDLE = Path(__file__).with_name("_frontiers.fatbin")
 # Missing image, unsupported architecture or PTX, missing JIT, missing
 # file or unknown symbol. Never retry a failed launch or a device error.
@@ -44,7 +45,8 @@ class _SelectedKernel:
         import cupy as cp
 
         target = _load(
-            cp.cuda.runtime.getDevice(), self.symbol,
+            cp.cuda.runtime.getDevice(),
+            self.symbol,
             bool(getattr(self.source, "enable_cooperative_groups", False)),
         )
         return self.source if target is None else target

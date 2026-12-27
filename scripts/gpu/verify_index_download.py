@@ -5,6 +5,7 @@ Use a fresh process on an allocated GPU. --check-inputs is CPU-only.
 import argparse
 import json
 import os
+
 from unittest.mock import patch
 
 import numpy as np
@@ -93,5 +94,17 @@ if __name__ == "__main__":
     args = parser.parse_args()
     for size, degree in ((4097, 3), (262147, 16)):
         for weighted in (False, True):
-            print(json.dumps(check(size, degree, weighted, args.device, args.check_inputs,
-                                   args.require_pinned), allow_nan=False), flush=True)
+            print(
+                json.dumps(
+                    check(
+                        size,
+                        degree,
+                        weighted,
+                        args.device,
+                        args.check_inputs,
+                        args.require_pinned,
+                    ),
+                    allow_nan=False,
+                ),
+                flush=True,
+            )

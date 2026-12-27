@@ -5,9 +5,10 @@ import random
 from itertools import combinations
 from math import comb
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 
 pytest.importorskip("torch")

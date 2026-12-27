@@ -78,7 +78,9 @@ class test_path(unittest.TestCase):
         )
 
     def test_Dijkstra(self):
-        self.assertEqual(eg.Dijkstra(self.g2, node=1), {1: 0, 2: 7, 3: 9, 4: 20, 5: 20, 6: 11})
+        self.assertEqual(
+            eg.Dijkstra(self.g2, node=1), {1: 0, 2: 7, 3: 9, 4: 20, 5: 20, 6: 11}
+        )
         self.assertEqual(eg.Dijkstra(self.g3, node=0)[6], 4)
 
     def test_Floyd(self):
@@ -93,10 +95,15 @@ class test_path(unittest.TestCase):
                 with self.subTest(algorithm=fn.__name__, total=total):
                     tree = fn(g)
                     self.assertEqual(sum(map(len, tree.values())), len(g) - 1)
-                    self.assertEqual(sum(sum(row.values()) for row in tree.values()), total)
+                    self.assertEqual(
+                        sum(sum(row.values()) for row in tree.values()), total
+                    )
 
     def test_single_source_bfs(self):
-        self.assertEqual(eg.single_source_bfs(self.g2, 1, target=5), {1: 0, 2: 1, 3: 1, 6: 1, 4: 2, 5: 2})
+        self.assertEqual(
+            eg.single_source_bfs(self.g2, 1, target=5),
+            {1: 0, 2: 1, 3: 1, 6: 1, 4: 2, 5: 2},
+        )
         self.assertEqual(eg.single_source_bfs(self.g3, 0, target=6)[6], 3)
         self.assertEqual(eg.single_source_bfs(self.g4, 0, target=3), {0: 0, 1: 1, 3: 1})
 
@@ -108,10 +115,15 @@ class test_path(unittest.TestCase):
         self.assertEqual(eg.single_source_bfs(self.g2, 1)[5], 2)
 
     def test_single_source_dijkstra(self):
-        self.assertEqual(eg.single_source_dijkstra(self.g3, 0, target=6), {0: 0, 4: 1, 5: 2, 1: 4, 6: 4})
+        self.assertEqual(
+            eg.single_source_dijkstra(self.g3, 0, target=6),
+            {0: 0, 4: 1, 5: 2, 1: 4, 6: 4},
+        )
 
     def test_multi_source_dijkstra(self):
-        self.assertEqual(eg.multi_source_dijkstra(self.g2, list(self.g2)), eg.Floyd(self.g2))
+        self.assertEqual(
+            eg.multi_source_dijkstra(self.g2, list(self.g2)), eg.Floyd(self.g2)
+        )
         with self.assertRaises(ValueError):
             eg.multi_source_dijkstra(self.g4, list(self.g4))
 

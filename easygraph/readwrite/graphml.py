@@ -704,9 +704,8 @@ class GraphMLWriter(GraphML):
                 name = str(name)
                 attr_type = self.get_xml_type(type(value))
                 text = str(value)
-                if (
-                    self._invalid_xml_char.search(name)
-                    or self._invalid_xml_char.search(text)
+                if self._invalid_xml_char.search(name) or self._invalid_xml_char.search(
+                    text
                 ):
                     raise ValueError(
                         f"Invalid XML character in {scope} default {name!r}."
@@ -737,7 +736,9 @@ class GraphMLWriter(GraphML):
 
     def _graph_data(self, G):
         data = {
-            k: v for k, v in G.graph.items() if k not in ("node_default", "edge_default")
+            k: v
+            for k, v in G.graph.items()
+            if k not in ("node_default", "edge_default")
         }
         metadata = data.get("graphml")
         if (

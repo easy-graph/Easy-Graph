@@ -1,9 +1,10 @@
 import json
 import os
 
-import easygraph as eg
 import numpy as np
 import scipy.sparse as sp
+
+import easygraph as eg
 
 from easygraph.classes.graph import Graph
 
@@ -107,7 +108,8 @@ class FlickrDataset(EasyGraphBuiltinDataset):
         if self.verbose:
             print("Loaded Flickr dataset")
             print(
-                f" Nodes: {g.number_of_nodes()}, Edges: {g.number_of_edges()}, Features: {feats.shape[1]}, Classes: {self._num_classes}"
+                f" Nodes: {g.number_of_nodes()}, Edges: {g.number_of_edges()},"
+                f" Features: {feats.shape[1]}, Classes: {self._num_classes}"
             )
 
     def __getitem__(self, idx):

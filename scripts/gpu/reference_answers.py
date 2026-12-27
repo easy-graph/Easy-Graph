@@ -8,11 +8,14 @@ The optional PageRank vector is an ordinary NumPy file without pickles.
 import argparse
 import hashlib
 import json
+
 from pathlib import Path
 
 import numpy as np
 import scipy
-from scipy.sparse import csgraph, csr_matrix
+
+from scipy.sparse import csgraph
+from scipy.sparse import csr_matrix
 
 
 def digest(x, dtype):

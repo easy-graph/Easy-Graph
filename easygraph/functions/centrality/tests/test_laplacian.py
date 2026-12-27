@@ -138,7 +138,7 @@ class Test_laplacian(unittest.TestCase):
             total = 0
             for row in g.adj.values():
                 weights = [edge.get("weight", 1) for edge in row.values()]
-                total += sum(weights) ** 2 + sum(w ** 2 for w in weights)
+                total += sum(weights) ** 2 + sum(w**2 for w in weights)
             return total
 
         original = energy(graph)

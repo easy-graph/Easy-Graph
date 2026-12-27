@@ -37,9 +37,12 @@ def test_star_with_an_extra_arc(directed, weight):
         for v in row:
             incoming[v].append(scores[u] / len(row))
     base = (0.15 + (0.85 * scores[-1] if directed else 0.0)) / len(graph)
-    assert math.fsum(
-        abs(scores[v] - (base + 0.85 * math.fsum(incoming[v]))) for v in graph
-    ) < 1e-13
+    assert (
+        math.fsum(
+            abs(scores[v] - (base + 0.85 * math.fsum(incoming[v]))) for v in graph
+        )
+        < 1e-13
+    )
     with pytest.raises(PageRankNotConverged):
         sparse_pagerank(graph, weight=weight, max_iter=1)
 

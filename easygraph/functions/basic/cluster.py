@@ -185,7 +185,9 @@ def average_clustering(G, nodes=None, weight=None, count_zeros=True, n_workers=N
     if len(c) == 0:
         import warnings
 
-        warnings.warn("No clustering coefficients to average. Returning NaN.", stacklevel=2)
+        warnings.warn(
+            "No clustering coefficients to average. Returning NaN.", stacklevel=2
+        )
         return float("nan")
     count = len(c)
     with np.errstate(over="ignore"):

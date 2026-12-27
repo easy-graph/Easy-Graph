@@ -5,9 +5,10 @@ import math
 from itertools import combinations
 from itertools import product
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 from easygraph._optional import HAS_TORCH
 from easygraph.functions.hypergraph.centrality import cycle_ratio
@@ -85,7 +86,9 @@ def test_incidence_models_preserve_edge_ids(edge_id):
     k1, k2 = {0: 1, 1: 1}, {edge_id: 2}
     for h in (
         eg.chung_lu_hypergraph(k1, k2, seed=5),
-        eg.dcsbm_hypergraph(k1, k2, {0: 0, 1: 0}, {edge_id: 0}, np.array([[2]]), seed=5),
+        eg.dcsbm_hypergraph(
+            k1, k2, {0: 0, 1: 0}, {edge_id: 0}, np.array([[2]]), seed=5
+        ),
     ):
         assert h.e[:2] == ([(0, 1)], [1.0])
 
@@ -162,7 +165,9 @@ def test_hypercoreness_high_degree():
 def test_hypercoreness_shrinking_edges():
     # Removing 2 and 3 merges both triples with (0, 1), leaving a single edge.
     h = eg.Hypergraph(8, e_list=[(0, 1), (0, 1, 2), (0, 1, 3), (4, 5), (5, 6), (4, 6)])
-    assert eg.size_independent_hypercoreness(h) == dict(enumerate([1.5] * 4 + [1] * 3 + [0]))
+    assert eg.size_independent_hypercoreness(h) == dict(
+        enumerate([1.5] * 4 + [1] * 3 + [0])
+    )
     assert eg.frequency_based_hypercoreness(h) == pytest.approx(
         dict(enumerate([2 / 3] * 7 + [0]))
     )
@@ -202,7 +207,9 @@ def test_all_tied_shortest_cycles(size):
     g.add_edges_from(product(left, right))
     expected = {a + b for a in combinations(left, 2) for b in combinations(right, 2)}
     girth = dict.fromkeys(g, len(g) + 1)
-    cycles = cycle_ratio.getSmallestCycles(g, girth, dict(zip(g, eg.k_core(g))), len(g) + 1)
+    cycles = cycle_ratio.getSmallestCycles(
+        g, girth, dict(zip(g, eg.k_core(g))), len(g) + 1
+    )
     assert sorted(cycles) == sorted(expected)
     assert girth == dict.fromkeys(g, 4)
     if size == 2:
@@ -236,7 +243,9 @@ def test_shortest_cycles_skip_long_detours(monkeypatch):
         g.add_edges_from(order)
         limit = len(g) + 1
         girth = dict.fromkeys(g, limit)
-        cycles = cycle_ratio.getSmallestCycles(g, girth, dict(zip(g, eg.k_core(g))), limit)
+        cycles = cycle_ratio.getSmallestCycles(
+            g, girth, dict(zip(g, eg.k_core(g))), limit
+        )
         assert sorted(cycles) == sorted(squares)
         assert girth == dict.fromkeys(g, 4)
         assert count <= len(edges)

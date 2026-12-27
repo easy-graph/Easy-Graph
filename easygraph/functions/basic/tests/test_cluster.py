@@ -1,7 +1,8 @@
 import math
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 
 class TestClustering:

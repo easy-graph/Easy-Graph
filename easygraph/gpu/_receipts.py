@@ -15,12 +15,10 @@ from __future__ import annotations
 from dataclasses import replace
 from time import perf_counter
 
-from easygraph.gpu._retention import (
-    BoundaryRetentionController,
-    ManagedNativeSession as V1ManagedNativeSession,
-    algorithm_name,
-    check_inventory,
-)
+from easygraph.gpu._retention import BoundaryRetentionController
+from easygraph.gpu._retention import ManagedNativeSession as V1ManagedNativeSession
+from easygraph.gpu._retention import algorithm_name
+from easygraph.gpu._retention import check_inventory
 
 
 def _state_signature(snapshot):
@@ -29,9 +27,7 @@ def _state_signature(snapshot):
         int(row["device_id"]): {
             "bytes": int(row["managed_resident_bytes"]),
             "owners": {o["owner_id"]: o for o in row["owners"]},
-            "allocations": {
-                a["allocation_id"]: a for a in row["allocations"]
-            },
+            "allocations": {a["allocation_id"]: a for a in row["allocations"]},
         }
         for row in snapshot["per_device"]
     }
@@ -48,7 +44,9 @@ def merge_release_receipt(state, receipt, selected, devices):
     if receipt.get("before_bytes", before_bytes) != before_bytes:
         raise RuntimeError("Release receipt does not start at the current inventory")
     if receipt.get("after_bytes", after_bytes) != after_bytes:
-        raise RuntimeError("Release receipt after_bytes disagrees with allocation union")
+        raise RuntimeError(
+            "Release receipt after_bytes disagrees with allocation union"
+        )
     if receipt["released_bytes"] != before_bytes - after_bytes:
         raise RuntimeError("Release receipt freed bytes disagree with allocation union")
     if "per_device" in receipt:
@@ -56,23 +54,33 @@ def merge_release_receipt(state, receipt, selected, devices):
         if set(rows) != set(selected) or len(rows) != len(receipt["per_device"]):
             raise RuntimeError("Release receipt device rows are inconsistent")
         for device, row in rows.items():
-            if (row["before_bytes"] != before[device]["managed_resident_bytes"]
-                    or row["after_bytes"] != changed[device]["managed_resident_bytes"]):
+            if (
+                row["before_bytes"] != before[device]["managed_resident_bytes"]
+                or row["after_bytes"] != changed[device]["managed_resident_bytes"]
+            ):
                 raise RuntimeError("Per-device release receipt bytes are inconsistent")
     for device in selected:
-        if changed[device]["managed_resident_bytes"] > before[device]["managed_resident_bytes"]:
+        if (
+            changed[device]["managed_resident_bytes"]
+            > before[device]["managed_resident_bytes"]
+        ):
             raise RuntimeError("Release increased a device's managed resident storage")
     merged = dict(state)
     merged["per_device"] = [changed.get(d, before[d]) for d in devices]
     merged["devices"] = list(devices)
     merged["managed_resident_bytes"] = sum(
-        row["managed_resident_bytes"] for row in merged["per_device"])
+        row["managed_resident_bytes"] for row in merged["per_device"]
+    )
     merged["has_active_leases"] = any(
         owner.get("active_leases", 0)
-        for row in merged["per_device"] for owner in row["owners"])
+        for row in merged["per_device"]
+        for owner in row["owners"]
+    )
     merged["has_untracked_shared_references"] = any(
         allocation.get("untracked_shared_references", 0)
-        for row in merged["per_device"] for allocation in row["allocations"])
+        for row in merged["per_device"]
+        for allocation in row["allocations"]
+    )
     return check_inventory(merged, devices)
 
 
@@ -85,12 +93,24 @@ class ReceiptRetentionController(BoundaryRetentionController):
     Devices do not physically share allocations, so choices commute.
     """
 
-    def __init__(self, cpp, devices, budgets=None, retention="lru", *,
-                 inventory_mode="receipt", batch_devices=False):
+    def __init__(
+        self,
+        cpp,
+        devices,
+        budgets=None,
+        retention="lru",
+        *,
+        inventory_mode="receipt",
+        batch_devices=False,
+    ):
         devices = list(devices)
-        if (not devices or len(set(devices)) != len(devices)
-                or any(isinstance(d, bool) or not isinstance(d, int) or d < 0
-                       for d in devices)):
+        if (
+            not devices
+            or len(set(devices)) != len(devices)
+            or any(
+                isinstance(d, bool) or not isinstance(d, int) or d < 0 for d in devices
+            )
+        ):
             raise ValueError("Devices must be distinct nonnegative integer IDs")
         if inventory_mode not in ("receipt", "recheck"):
             raise ValueError("inventory_mode must be receipt or recheck")
@@ -101,8 +121,9 @@ class ReceiptRetentionController(BoundaryRetentionController):
         self.batch_devices = batch_devices
         self._pending_request = None
 
-    def set_request(self, graph_id, algorithm, parameters=None, *, generation=None,
-                    logical=None):
+    def set_request(
+        self, graph_id, algorithm, parameters=None, *, generation=None, logical=None
+    ):
         # The legacy completion hook passes only the native ID and algorithm.
         # Owner LRU needs just the physical generation, never logical versions.
         if self.budgets is not None:
@@ -133,9 +154,13 @@ class ReceiptRetentionController(BoundaryRetentionController):
         initial = self.inventory()
         state = initial
         actions = []
-        counts = dict(full_inventory_exports=1, eviction_calls=0,
-                      receipt_device_rows=0, recheck_exports=0,
-                      skipped_empty_catalog_calls=0)
+        counts = dict(
+            full_inventory_exports=1,
+            eviction_calls=0,
+            receipt_device_rows=0,
+            recheck_exports=0,
+            skipped_empty_catalog_calls=0,
+        )
 
         def apply_release(owner_ids, selected, reason):
             nonlocal state
@@ -148,13 +173,19 @@ class ReceiptRetentionController(BoundaryRetentionController):
                 counts["full_inventory_exports"] += 1
                 counts["recheck_exports"] += 1
                 if _state_signature(merged) != _state_signature(checked):
-                    raise RuntimeError("Release receipt differs from fresh full inventory")
+                    raise RuntimeError(
+                        "Release receipt differs from fresh full inventory"
+                    )
                 merged = checked
-            actions.append({
-                "reason": reason, "devices": list(selected),
-                "owner_ids": list(owner_ids), "receipt": receipt,
-                "freed_bytes": receipt["released_bytes"],
-            })
+            actions.append(
+                {
+                    "reason": reason,
+                    "devices": list(selected),
+                    "owner_ids": list(owner_ids),
+                    "receipt": receipt,
+                    "freed_bytes": receipt["released_bytes"],
+                }
+            )
             state = merged
 
         if self.budgets is not None:
@@ -172,8 +203,11 @@ class ReceiptRetentionController(BoundaryRetentionController):
                             continue
                         # Older callers or workers may only identify the graph.
                         version = owner.get("generation")
-                        if (generation is not None and version is not None
-                                and int(version) != generation):
+                        if (
+                            generation is not None
+                            and version is not None
+                            and int(version) != generation
+                        ):
                             continue
                     self.last_use[owner["owner_id"]] = self.clock
 
@@ -182,11 +216,16 @@ class ReceiptRetentionController(BoundaryRetentionController):
             def needs_catalog_trim(row):
                 return row.get("catalog_idle_bytes", None) != 0
 
-            groups = [self.devices] if self.batch_devices else [[d] for d in self.devices]
+            groups = (
+                [self.devices] if self.batch_devices else [[d] for d in self.devices]
+            )
             for group in groups:
                 rows = {int(row["device_id"]): row for row in state["per_device"]}
-                over = [d for d in group
-                        if rows[d]["managed_resident_bytes"] > self.budgets[d]]
+                over = [
+                    d
+                    for d in group
+                    if rows[d]["managed_resident_bytes"] > self.budgets[d]
+                ]
                 trim = [d for d in over if needs_catalog_trim(rows[d])]
                 counts["skipped_empty_catalog_calls"] += len(over) - len(trim)
                 if trim:
@@ -194,8 +233,11 @@ class ReceiptRetentionController(BoundaryRetentionController):
                 attempted = {d: set() for d in group}
                 while True:
                     rows = {int(row["device_id"]): row for row in state["per_device"]}
-                    over = [d for d in group
-                            if rows[d]["managed_resident_bytes"] > self.budgets[d]]
+                    over = [
+                        d
+                        for d in group
+                        if rows[d]["managed_resident_bytes"] > self.budgets[d]
+                    ]
                     if not over:
                         break
                     candidates = []
@@ -204,43 +246,71 @@ class ReceiptRetentionController(BoundaryRetentionController):
                         if identity is None:
                             raise RuntimeError(
                                 f"No legal owner release can satisfy device {device} "
-                                f"retained budget {self.budgets[device]}")
+                                f"retained budget {self.budgets[device]}"
+                            )
                         attempted[device].add(identity)
                         candidates.append(identity)
                     apply_release(candidates, over, self.retention)
             for row in state["per_device"]:
                 if row["managed_resident_bytes"] > self.budgets[row["device_id"]]:
                     raise RuntimeError("Final per-device retention budget violated")
-            live = {owner["owner_id"] for row in state["per_device"] for owner in row["owners"]}
-            self.last_use = {key: value for key, value in self.last_use.items() if key in live}
+            live = {
+                owner["owner_id"]
+                for row in state["per_device"]
+                for owner in row["owners"]
+            }
+            self.last_use = {
+                key: value for key, value in self.last_use.items() if key in live
+            }
         return {
-            "before_retention": initial, "after_retention": state, "actions": actions,
+            "before_retention": initial,
+            "after_retention": state,
+            "actions": actions,
             "controller_seconds": perf_counter() - begin,
-            "retention_policy": self.retention, "budgets": self.budgets,
+            "retention_policy": self.retention,
+            "budgets": self.budgets,
             "controller_version": "native_view_management_v2",
-            "inventory_mode": self.inventory_mode, "batch_devices": self.batch_devices,
+            "inventory_mode": self.inventory_mode,
+            "batch_devices": self.batch_devices,
             "control_counts": counts,
             "budget_scope": (
                 "Completed-query retained BFS/PR views, workspaces and shared catalog "
-                "only; not transient or total CUDA peak"),
+                "only; not transient or total CUDA peak"
+            ),
             "accounting_contract": (
                 "Fresh full inventory after every query; exact native receipt rows "
-                "for modified devices under the exclusive session request lock"),
+                "for modified devices under the exclusive session request lock"
+            ),
         }
 
 
 class ManagedNativeSession(V1ManagedNativeSession):
     """The same P1/P2 query path and native DSO, with receipt-driven control."""
 
-    def __init__(self, cpp, manifests, *, devices=(0,), budgets=None, retention="lru",
-                 inventory_mode="receipt", batch_devices=False):
+    def __init__(
+        self,
+        cpp,
+        manifests,
+        *,
+        devices=(0,),
+        budgets=None,
+        retention="lru",
+        inventory_mode="receipt",
+        batch_devices=False,
+    ):
         # Validate every new option before starting the process-global runtime.
         devices = list(devices)
         controller = ReceiptRetentionController(
-            cpp, devices, budgets, retention,
-            inventory_mode=inventory_mode, batch_devices=batch_devices)
-        super().__init__(cpp, manifests, devices=devices, budgets=budgets,
-                         retention=retention)
+            cpp,
+            devices,
+            budgets,
+            retention,
+            inventory_mode=inventory_mode,
+            batch_devices=batch_devices,
+        )
+        super().__init__(
+            cpp, manifests, devices=devices, budgets=budgets, retention=retention
+        )
         self.controller = controller
 
     def query(self, graph_id, algorithm, parameters=None):
@@ -249,8 +319,9 @@ class ManagedNativeSession(V1ManagedNativeSession):
             if self.closed:
                 raise RuntimeError("Session closed")
             meta = self.metadata[graph_id]
-            self.controller.set_request(meta["id"], algorithm, parameters,
-                                        generation=meta.get("generation", 0))
+            self.controller.set_request(
+                meta["id"], algorithm, parameters, generation=meta.get("generation", 0)
+            )
             try:
                 result = super().query(graph_id, algorithm, parameters)
             except BaseException:
@@ -262,9 +333,13 @@ class ManagedNativeSession(V1ManagedNativeSession):
         descriptor = super().capability_descriptor()
         return replace(
             descriptor,
-            control_routes=descriptor.control_routes + (
+            control_routes=descriptor.control_routes
+            + (
                 "exact_release_receipt_accounting",
-                "optional_independent_device_release_batching"),
+                "optional_independent_device_release_batching",
+            ),
             qualification=(
                 "CPU semantics and native GPU qualification must be reported "
-                "separately for the v2 controller and each device count"))
+                "separately for the v2 controller and each device count"
+            ),
+        )

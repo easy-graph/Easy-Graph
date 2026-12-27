@@ -8,12 +8,17 @@ use the regular dispatcher.
 
 import os
 import sys
+
 from contextlib import nullcontext
-from time import perf_counter, sleep
+from time import perf_counter
+from time import sleep
 
 import numpy as np
 
-from ._compact_dispatch import large_snapshot, select, snapshot_storage
+from ._compact_dispatch import large_snapshot
+from ._compact_dispatch import select
+from ._compact_dispatch import snapshot_storage
+
 
 __all__ = ["direct", "select"]
 
@@ -28,7 +33,8 @@ def _arguments(graph, jobs, index=None, *, single_use=False, metrics=False):
         "kcore": set(),
     }
     if metrics:
-        from ._compact_metrics import ARGUMENTS, options_for
+        from ._compact_metrics import ARGUMENTS
+        from ._compact_metrics import options_for
 
         allowed.update(ARGUMENTS)
         if len(graph) <= 32768:
@@ -54,9 +60,7 @@ def _arguments(graph, jobs, index=None, *, single_use=False, metrics=False):
         elif op == "pr":
             from easygraph.analysis import _iteration_policy
 
-            if kw.get("weight") is not None and not (
-                unit and kw["weight"] == "weight"
-            ):
+            if kw.get("weight") is not None and not (unit and kw["weight"] == "weight"):
                 return None
             alpha = kw.get("alpha", 0.85)
             limit, tol, lazy = _iteration_policy(
@@ -76,7 +80,11 @@ def _arguments(graph, jobs, index=None, *, single_use=False, metrics=False):
                 )
                 # A retained byte layout can accept future sparse patches.
                 # A transient request needs only the unit-cost traversal.
-                if weighted and unit and (single_use or graph._weight.dtype != np.uint8):
+                if (
+                    weighted
+                    and unit
+                    and (single_use or graph._weight.dtype != np.uint8)
+                ):
                     weighted = False
                 if weighted and graph._weight.dtype != np.uint8:
                     return None
@@ -175,7 +183,9 @@ def _explicit_free(active, native, *, retained_pair=False):
         return None
     if active.inventory is not None and not retained_pair:
         return None
-    symbol = "_compact_pair_bytes" if len(active.requested) == 2 else "_compact_free_bytes"
+    symbol = (
+        "_compact_pair_bytes" if len(active.requested) == 2 else "_compact_free_bytes"
+    )
     read = getattr(native, symbol, None)
     if read is None:
         return None
@@ -223,9 +233,8 @@ def _trailing_load(inventory, config):
             card.compute_processes == 0
             and card.utilization is not None
             and card.memory_utilization is not None
-            and _idle(
-                card.total_bytes, card.reserved_bytes, card.free_bytes, 0, 0, 0
-            ) is True
+            and _idle(card.total_bytes, card.reserved_bytes, card.free_bytes, 0, 0, 0)
+            is True
         ):
             recent += 1
     return ready < needed <= ready + recent
@@ -252,7 +261,12 @@ def _costly_placement(job):
 def _placement_sample(engine, active, jobs):
     """Refresh a stale activity sample without granting access on stale data."""
     inventory = engine.mygpu()
-    if active.requested or not jobs or jobs[0] is None or not _costly_placement(jobs[0]):
+    if (
+        active.requested
+        or not jobs
+        or jobs[0] is None
+        or not _costly_placement(jobs[0])
+    ):
         return inventory, 0
     # A completed CUDA process can leave a nonzero NVML utilization
     # sample. Re-read before committing an expensive request to the CPU.
@@ -320,7 +334,8 @@ def _compact_choice(
             return None
         if checks:
             reasons = [
-                f"{reason}. Rechecked activity with NVML ({checks})" for reason in reasons
+                f"{reason}. Rechecked activity with NVML ({checks})"
+                for reason in reasons
             ]
         if len(devices) == 2:
             # Two independent replicas need two current idle observations.
@@ -345,7 +360,8 @@ def _compact_choice(
 
 
 def _recommend(graph, jobs, active, dense, state, generation, *, allow_pair=False):
-    from ._planner import _profile, _rank
+    from ._planner import _profile
+    from ._planner import _rank
     from ._tuning import _lookup
 
     # Only the graph description is reusable. Rank against the current
@@ -475,7 +491,8 @@ def _select(engine, active, graph, jobs, dense, native, build, *, single_use, pa
             pair = short = True
         if not short:
             active.size_compact_cache(
-                active.requested or tuple(d.id for d in active.inventory.devices if d.supported),
+                active.requested
+                or tuple(d.id for d in active.inventory.devices if d.supported),
                 pool_ready=False,
             )
     usable = getattr(native, "_compact_cooperative", None)
@@ -518,7 +535,6 @@ def _select(engine, active, graph, jobs, dense, native, build, *, single_use, pa
 
 
 class _Execution:
-
     def __init__(
         self,
         generation,
@@ -598,10 +614,14 @@ class _Execution:
                 paths = hasattr(self.build, "_device_allocations") and any(
                     op in ("bfs", "sssp", "dijkstra") for op, _ in self.parameters
                 )
-                options["exchange"] = self.reverse or paths or (
-                    len(self.source) >= 65536
-                    and len(self.source._col) <= 128 * len(self.source)
-                    and any(op == "wcc" for op, _ in self.parameters)
+                options["exchange"] = (
+                    self.reverse
+                    or paths
+                    or (
+                        len(self.source) >= 65536
+                        and len(self.source._col) <= 128 * len(self.source)
+                        and any(op == "wcc" for op, _ in self.parameters)
+                    )
                 )
             return self.build(
                 *self.devices,
@@ -649,7 +669,8 @@ class _Execution:
         return len(positions), positions.nbytes + values.nbytes
 
     def _public(self, step, op, value):
-        from ._prepared_graph import result_list, result_mapping
+        from ._prepared_graph import result_list
+        from ._prepared_graph import result_mapping
 
         labels = self.state.labels
         if op in ("kcore", "bc", "closeness"):
@@ -680,7 +701,11 @@ class _Execution:
 
             params = self.jobs[step][4]
             source = params["sources"][0] if op == "sssp" else params["source"]
-            weight = params.get("weight") if self.parameters[step][1].get("weighted") else None
+            weight = (
+                params.get("weight")
+                if self.parameters[step][1].get("weighted")
+                else None
+            )
             row = _ordered_path_mapping(
                 self.state, source, value, weight, integral=op == "bfs"
             )
@@ -739,7 +764,9 @@ class _Execution:
         placement = (
             "explicit"
             if config.requested
-            else "fixed_count" if config.count else "automatic"
+            else "fixed_count"
+            if config.count
+            else "automatic"
         )
         with self.state.lock, config.cache.request(None):
             if self.state.generation != self.generation:
@@ -807,7 +834,9 @@ class _Execution:
                 and hasattr(layout, "_rank_feedback")
                 and self.engine._rank_precision.get() == "auto"
             ):
-                value, sweeps, staged, compressed, sent, saved = layout._rank_feedback(**kw)
+                value, sweeps, staged, compressed, sent, saved = layout._rank_feedback(
+                    **kw
+                )
             elif op == "pr" and hasattr(layout, "_rank_exchange"):
                 value, sweeps, staged = layout._rank_exchange(**kw)
             elif op == "pr" and self.snapshot and hasattr(layout, "_rank_steps"):
@@ -835,8 +864,11 @@ class _Execution:
             "placement": placement,
             "reason": self.reasons[step],
             "solver": (
-                "paired_device_csr" if len(self.devices) == 2
-                else "verified_device_csr" if self.snapshot else "compiled_csr"
+                "paired_device_csr"
+                if len(self.devices) == 2
+                else "verified_device_csr"
+                if self.snapshot
+                else "compiled_csr"
             ),
             "elapsed_ms": (perf_counter() - start) * 1000,
             "generation": self.generation,

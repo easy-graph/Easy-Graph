@@ -7,6 +7,7 @@ a stochastic matrix residual. It also checks the exact sparse maintenance path.
 import argparse
 import json
 import os
+
 from typing import NamedTuple
 
 import numpy as np
@@ -51,11 +52,15 @@ def storage(layout, columns, changed, active, sparse, digest, route):
         weight_bytes_hashed=0,
     )
     rank = dict(
-        overlay_bytes=0, incoming_detached_bytes=0, overlay_encoded_bytes=0,
+        overlay_bytes=0,
+        incoming_detached_bytes=0,
+        overlay_encoded_bytes=0,
         materialized_bytes=0,
     )
     reload = dict(
-        base_and_full_bytes=0, reload_base_bytes=0, reload_overlay_bytes=0,
+        base_and_full_bytes=0,
+        reload_base_bytes=0,
+        reload_overlay_bytes=0,
         materialized_bytes=0,
     )
     # The overlay identity includes the tag, the base digest and two uint64s.
@@ -72,9 +77,9 @@ def storage(layout, columns, changed, active, sparse, digest, route):
         out_patch = 12 * sum(i in part.edges for i in active) if out_sparse else 0
         # The incoming block index controls digest encoding only. Even a
         # smaller incoming column can keep these sparse replacements.
-        in_patch = 12 * sum(
-            int(columns[i]) in part.vertices for i in active
-        ) if sparse else 0
+        in_patch = (
+            12 * sum(int(columns[i]) in part.vertices for i in active) if sparse else 0
+        )
         commit["weight_overlay_bytes"] += out_patch
         if digest == "overlay" and out_sparse:
             commit["weight_overlay_identity_columns"] += int(bool(out_patch))
@@ -95,7 +100,10 @@ def storage(layout, columns, changed, active, sparse, digest, route):
 
         # Upload counters span both queries. Materialization is measured
         # only in the PageRank query, which consumes the incoming column.
-        for size, patch, pull in ((outgoing, out_patch, False), (incoming, in_patch, True)):
+        for size, patch, pull in (
+            (outgoing, out_patch, False),
+            (incoming, in_patch, True),
+        ):
             reload["base_and_full_bytes"] += size
             if not patch:
                 continue
@@ -215,36 +223,43 @@ def verify(ids, indexed, sparse, route, digest):
                 if digest == "overlay" and sparse:
                     require(read == 0, read)
                 else:
-                    require(0 < read < initial.nbytes // 10 if index_bytes else read == 0, read)
+                    require(
+                        0 < read < initial.nbytes // 10 if index_bytes else read == 0,
+                        read,
+                    )
                 require(
                     proof["weight_delta_rescan_required_this_call"] == (name == "v1"),
                     name,
                 )
-            records.append({
-                "name": name,
-                "max_error": residual,
-                "shared_bytes": shared,
-                "mirror_aliases": aliases,
-                "mirror_shared_bytes": shared_host,
-                "mirror_copied_bytes": copies,
-                "reload_base_bytes": sum(
-                    v.get("weight_reload_base_bytes", 0) for v in counters
-                ),
-                "reload_overlay_bytes": sum(
-                    v.get("weight_reload_overlay_bytes", 0) for v in counters
-                ),
-                "base_and_full_bytes": sum(
-                    v.get("weight_full_h2d_bytes", 0) for v in counters
-                ),
-                "all_patch_bytes": sum(v.get("patch_h2d_bytes", 0) for v in counters),
-                "block_index_bytes": index,
-                "overlay_bytes": overlay,
-                "incoming_detached_bytes": info["host_patch_detached_weight_bytes"],
-                "materialized_bytes": rebuilt,
-                "block_read_bytes": read,
-                "overlay_encoded_bytes": encoded,
-                "full_scan": proof["weight_delta_rescan_required_this_call"],
-            })
+            records.append(
+                {
+                    "name": name,
+                    "max_error": residual,
+                    "shared_bytes": shared,
+                    "mirror_aliases": aliases,
+                    "mirror_shared_bytes": shared_host,
+                    "mirror_copied_bytes": copies,
+                    "reload_base_bytes": sum(
+                        v.get("weight_reload_base_bytes", 0) for v in counters
+                    ),
+                    "reload_overlay_bytes": sum(
+                        v.get("weight_reload_overlay_bytes", 0) for v in counters
+                    ),
+                    "base_and_full_bytes": sum(
+                        v.get("weight_full_h2d_bytes", 0) for v in counters
+                    ),
+                    "all_patch_bytes": sum(
+                        v.get("patch_h2d_bytes", 0) for v in counters
+                    ),
+                    "block_index_bytes": index,
+                    "overlay_bytes": overlay,
+                    "incoming_detached_bytes": info["host_patch_detached_weight_bytes"],
+                    "materialized_bytes": rebuilt,
+                    "block_read_bytes": read,
+                    "overlay_encoded_bytes": encoded,
+                    "full_scan": proof["weight_delta_rescan_required_this_call"],
+                }
+            )
             if patch is not None:
                 check_counts(name, records[-1], patch)
             return paths.values.copy(), x.copy()
@@ -357,7 +372,7 @@ def main():
                 os.environ[key] = str(int(active))
                 os.environ[placement] = str(int(sparse))
                 os.environ[outgoing] = str(int(sparse))
-                for digest in (("flat", "overlay") if sparse else ("flat",)):
+                for digest in ("flat", "overlay") if sparse else ("flat",):
                     receipts.append(
                         verify(
                             tuple(reversed(range(width))), active, sparse, route, digest

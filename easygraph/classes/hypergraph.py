@@ -10,9 +10,10 @@ from typing import Optional
 from typing import Tuple
 from typing import Union
 
-import easygraph as eg
 import numpy as np
 import torch
+
+import easygraph as eg
 
 from easygraph.classes import _hypergraph_ops as _ops
 from easygraph.classes import _hypergraph_views as _views

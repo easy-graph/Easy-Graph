@@ -4,6 +4,7 @@ from math import isfinite
 
 import numpy as np
 
+
 POLICIES = (
     "lru",
     "scratch_first",

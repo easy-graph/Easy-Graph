@@ -118,7 +118,9 @@ class PartitionMetadata:
         if self.local_vertex_count + self.halo_vertices > MAX_LOCAL_VERTICES:
             raise ValueError("partition exceeds the 32-bit local vertex-ID domain")
         if self.adjacency_entries > MAX_LOCAL_ADJACENCY_ENTRIES:
-            raise ValueError("partition exceeds the signed 32-bit adjacency-entry limit")
+            raise ValueError(
+                "partition exceeds the signed 32-bit adjacency-entry limit"
+            )
 
     @property
     def local_vertex_count(self) -> int:

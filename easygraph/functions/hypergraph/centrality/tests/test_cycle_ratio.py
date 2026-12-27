@@ -47,9 +47,7 @@ class TestCycleRatioCentrality(unittest.TestCase):
             with self.assertWarnsRegex(UserWarning, role + " node") as caught:
                 self.assertEqual(list(eg.my_all_shortest_paths(G, source, target)), [])
             self.assertEqual(len(caught.warnings), 1)
-        self.assertCountEqual(
-            eg.my_all_shortest_paths(G, 0, 3), [[0, 1, 3], [0, 2, 3]]
-        )
+        self.assertCountEqual(eg.my_all_shortest_paths(G, 0, 3), [[0, 1, 3], [0, 2, 3]])
         self.assertEqual(list(eg.my_all_shortest_paths(G, 0, 0)), [[0]])
 
     def test_my_all_shortest_paths_invalid(self):

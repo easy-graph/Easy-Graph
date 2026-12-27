@@ -1,26 +1,42 @@
 """Check independent readers, device selection and the observable order of W1."""
 
+import sys
+
 from contextlib import nullcontext
 from dataclasses import replace
-from threading import Barrier, get_ident
+from threading import Barrier
+from threading import get_ident
 from types import SimpleNamespace
-import sys
 
 import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _cooperative as engine
 from easygraph.gpu import _pipeline as api
-from easygraph.gpu._inventory import Device, Inventory, Link
-from easygraph.gpu._parallel_w1 import _default_context, _pair, _sparse_paths
+from easygraph.gpu._inventory import Device
+from easygraph.gpu._inventory import Inventory
+from easygraph.gpu._inventory import Link
+from easygraph.gpu._parallel_w1 import _default_context
+from easygraph.gpu._parallel_w1 import _pair
+from easygraph.gpu._parallel_w1 import _sparse_paths
 from easygraph.gpu._planner import GraphProfile
 
 
 def ready():
     first = Device(
-        0, "Board", "left", "0", (8, 9), 128, 24 << 30, free_bytes=23 << 30,
-        supported=True, utilization=0, compute_processes=0,
+        0,
+        "Board",
+        "left",
+        "0",
+        (8, 9),
+        128,
+        24 << 30,
+        free_bytes=23 << 30,
+        supported=True,
+        utilization=0,
+        compute_processes=0,
     )
     second = replace(first, id=1, uuid="right", pci_bus="1")
     return Inventory(
@@ -35,14 +51,20 @@ def test_reject_busy_unknown_or_peer_pair():
     for change in (
         dict(free_bytes=None),
         dict(free_bytes=(1 << 30) - 1, context_active=True, compute_processes=1),
-        dict(supported=False), dict(compute_processes=1),
-        dict(compute_processes=2, context_active=True), dict(compute_processes=None),
-        dict(uuid=a.uuid), dict(name="other"), dict(sm_count=64), dict(utilization=100),
+        dict(supported=False),
+        dict(compute_processes=1),
+        dict(compute_processes=2, context_active=True),
+        dict(compute_processes=None),
+        dict(uuid=a.uuid),
+        dict(name="other"),
+        dict(sm_count=64),
+        dict(utilization=100),
     ):
         busy = replace(pool, devices=(a, replace(b, **change)))
         assert _pair(busy, 1 << 30) is None
     for link in (
-        Link(0, 1, True, "NVLINK", 1), Link(0, 1, None, "UNKNOWN"),
+        Link(0, 1, True, "NVLINK", 1),
+        Link(0, 1, None, "UNKNOWN"),
         Link(0, 1, False, "SYS", 0, None, 4),
     ):
         assert _pair(replace(pool, links=(link,)), 1 << 30) is None
@@ -51,7 +73,8 @@ def test_reject_busy_unknown_or_peer_pair():
 def _cupy():
     pool = SimpleNamespace(malloc=object())
     cuda = SimpleNamespace(
-        Device=nullcontext, get_allocator=lambda: pool.malloc,
+        Device=nullcontext,
+        get_allocator=lambda: pool.malloc,
         get_current_stream=lambda device_id: SimpleNamespace(ptr=0),
     )
     return SimpleNamespace(cuda=cuda, get_default_memory_pool=lambda: pool)
@@ -71,18 +94,23 @@ def test_keep_thread_local_gpu_state(monkeypatch):
 
 def test_order_and_accounting(monkeypatch):
     # Avoid allocating a large grid in the CPU-only planning test.
-    from easygraph.gpu import _planner, _preview
+    from easygraph.gpu import _planner
+    from easygraph.gpu import _preview
 
     n = 1 << 24
-    profile = GraphProfile(n, 3*n//2, 3*n, False, 3.0, 4, 0.25, 4/(n-1), 20, 4096)
+    profile = GraphProfile(
+        n, 3 * n // 2, 3 * n, False, 3.0, 4, 0.25, 4 / (n - 1), 20, 4096
+    )
     assert _sparse_paths(profile)
-    assert not _sparse_paths(replace(profile, nodes=n-1))
+    assert not _sparse_paths(replace(profile, nodes=n - 1))
     assert not _sparse_paths(replace(profile, degree_cv=0.0))
     assert not _sparse_paths(replace(profile, diameter_lower_bound=0))
     assert not _sparse_paths(replace(profile, max_degree=257))
     g = eg.gpu.from_csr(
-        np.array([0, 1, 2], np.int32), np.array([1, 0], np.int32),
-        np.array([2, 2], np.uint8), directed=False,
+        np.array([0, 1, 2], np.int32),
+        np.array([1, 0], np.int32),
+        np.array([2, 2], np.uint8),
+        directed=False,
     )
     monkeypatch.setattr(g, "nodes", range(n))
     # The eager preview module holds a reference from import time. Patch both
@@ -93,18 +121,24 @@ def test_order_and_accounting(monkeypatch):
     monkeypatch.setattr(engine, "cuda_devices_hidden", lambda: False)
     monkeypatch.setattr(engine, "is_gpu_suspended", lambda: False)
     monkeypatch.setattr(engine, "_config", None)
-    monkeypatch.setattr(engine, "_last", type(engine._last)("isolated_last", default=None))
+    monkeypatch.setattr(
+        engine, "_last", type(engine._last)("isolated_last", default=None)
+    )
     monkeypatch.setitem(sys.modules, "cupy", _cupy())
     options = dict(source=0, output="array", cycles=2)
     plan = api.run(g, "w1", dry_run=True, **options)
-    assert plan.retained_array_bytes == 48*n
+    assert plan.retained_array_bytes == 48 * n
     assert [s.devices for s in plan.steps] == [(0,), (1,), (1,), (1,)]
     # An offline snapshot can have a different set of compatible logical IDs.
     pool = ready()
     a, b = pool.devices
     snapshot = replace(
         pool,
-        devices=(replace(a, supported=False), b, replace(a, id=2, uuid="third", pci_bus="2")),
+        devices=(
+            replace(a, supported=False),
+            b,
+            replace(a, id=2, uuid="third", pci_bus="2"),
+        ),
         links=(Link(1, 2, False, "SYS"),),
         physical_count=3,
     )
@@ -116,8 +150,12 @@ def test_order_and_accounting(monkeypatch):
     with pytest.raises(ValueError, match="rank_precision"):
         api.run(g, "w1", dry_run=True, rank_precision="unknown", **options)
     for override in (
-        dict(count=1), dict(devices=(1,)), dict(cache_bytes=1024),
-        dict(retention="closure"), dict(cycles=1), dict(fuse=False),
+        dict(count=1),
+        dict(devices=(1,)),
+        dict(cache_bytes=1024),
+        dict(retention="closure"),
+        dict(cycles=1),
+        dict(fuse=False),
         dict(keep="last"),
     ):
         other = api.run(g, "w1", dry_run=True, **{**options, **override})
@@ -126,6 +164,7 @@ def test_order_and_accounting(monkeypatch):
     # A tuned BFS on this exact graph and source already prefers card 0.
     # A second, untuned source must still be eligible for both queues.
     from weakref import WeakKeyDictionary
+
     from easygraph.gpu import _tuning
 
     with monkeypatch.context() as scope:
@@ -157,13 +196,28 @@ def test_order_and_accounting(monkeypatch):
                     assert params["source"] == 0
                 if op == "sssp":
                     assert params["sources"] == (0,)
-                steps.append(api.StepResult(
-                    op, cycle, 0, (cycle, op), 1.0, "cooperative", (card,), 0,
-                    placement="explicit",
-                ))
+                steps.append(
+                    api.StepResult(
+                        op,
+                        cycle,
+                        0,
+                        (cycle, op),
+                        1.0,
+                        "cooperative",
+                        (card,),
+                        0,
+                        placement="explicit",
+                    )
+                )
         engine._last.set(dict(operation=steps[-1].operation, backend="cooperative"))
-        cache = dict(bytes=4, hits=2, device_bytes={card: 4}, automatic_limits={card: 8},
-                     per_device_limit=None, retention="demand")
+        cache = dict(
+            bytes=4,
+            hits=2,
+            device_bytes={card: 4},
+            automatic_limits={card: 8},
+            per_device_limit=None,
+            retention="demand",
+        )
         if card:
             cache["pipelined_steps"] = 3
         return api.Run(tuple(steps), 100, cache)
@@ -185,6 +239,7 @@ def test_order_and_accounting(monkeypatch):
 @pytest.mark.parametrize("fail", (False, True))
 def test_workflow_order_and_cleanup_when_rank_finishes_last(monkeypatch, fail):
     from threading import Event
+
     from easygraph.gpu import _parallel_w1
 
     g = eg.gpu.from_csr([0, 1, 2], [1, 0], [2, 2], directed=False)
@@ -194,7 +249,9 @@ def test_workflow_order_and_cleanup_when_rank_finishes_last(monkeypatch, fail):
     monkeypatch.setattr(engine, "cuda_devices_hidden", lambda: False)
     monkeypatch.setattr(engine, "is_gpu_suspended", lambda: False)
     monkeypatch.setattr(engine, "_config", None)
-    monkeypatch.setattr(engine, "_last", type(engine._last)("isolated_last", default=None))
+    monkeypatch.setattr(
+        engine, "_last", type(engine._last)("isolated_last", default=None)
+    )
     monkeypatch.setitem(sys.modules, "cupy", _cupy())
     monkeypatch.setattr(engine.Configuration, "compatible", lambda self, devices: True)
 

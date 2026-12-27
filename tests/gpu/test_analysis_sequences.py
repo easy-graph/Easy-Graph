@@ -2,6 +2,7 @@
 
 import gzip
 import json
+
 from dataclasses import replace
 
 import numpy as np
@@ -75,7 +76,9 @@ def test_q3_maps_original_ids_and_checks_versions(tables, snapshot):
     assert labels[0] == ("001", "3", "乙", "门,东")
     graph = graphs[0]
     updates = [[], *batches]
-    plan = graph.run("q3", source=sources[0], updates=updates, dry_run=True, snapshot=snapshot)
+    plan = graph.run(
+        "q3", source=sources[0], updates=updates, dry_run=True, snapshot=snapshot
+    )
     assert plan.cycles == 3 and plan.updates_per_cycle == (0, 2, 2)
     steps = graph.run("q3", source=sources[0], updates=updates).steps
     assert [s.operation for s in steps] == ["bfs", "sssp", "wcc", "pr"] * 3
@@ -97,7 +100,9 @@ def test_q3_maps_original_ids_and_checks_versions(tables, snapshot):
             transition[2, 1] = 1
         else:
             transition[2, :] = 0.25
-        expected = np.linalg.solve(np.eye(4) - 0.85 * transition.T, np.full(4, 0.15 / 4))
+        expected = np.linalg.solve(
+            np.eye(4) - 0.85 * transition.T, np.full(4, 0.15 / 4)
+        )
         np.testing.assert_allclose(pr, expected, atol=1e-6, rtol=0)
 
 
@@ -131,7 +136,9 @@ def test_w3_three_label_spaces_and_repeated_steps(tables):
 
 @pytest.mark.parametrize("backend", ["native", "auto"])
 @pytest.mark.parametrize("preset", ["q3", "w2", "w3"])
-def test_fixed_group_plans_preserve_order(tables, snapshot, preset, backend, monkeypatch):
+def test_fixed_group_plans_preserve_order(
+    tables, snapshot, preset, backend, monkeypatch
+):
     from easygraph.gpu import _cooperative
 
     def forbidden(*a, **kw):
@@ -141,8 +148,11 @@ def test_fixed_group_plans_preserve_order(tables, snapshot, preset, backend, mon
     graphs, _, sources, updates = tables
     n = {"q3": 1, "w2": 2, "w3": 3}[preset]
     options = dict(
-        backend=backend, graph_sources=sources[:n], snapshot=snapshot,
-        dry_run=True, output="array",
+        backend=backend,
+        graph_sources=sources[:n],
+        snapshot=snapshot,
+        dry_run=True,
+        output="array",
     )
     if preset != "w3":
         options["updates"] = updates
@@ -171,19 +181,24 @@ def test_large_signed_ids_and_mirrored_edits(tmp_path, monkeypatch):
     edits = [(pos(b), pos(a), 1), (pos(a), pos(b), 4), (pos(c), pos(b), 2.5)]
     out = graph.run("q3", source=pos(c), updates=[edits])
     np.testing.assert_array_equal(out.last("sssp"), [[6.5, 2.5, 0]])
-    np.testing.assert_array_equal(graph.run("sssp", source=pos(a)).last("sssp"), [[0, 4, 6.5]])
+    np.testing.assert_array_equal(
+        graph.run("sssp", source=pos(a)).last("sssp"), [[0, 4, 6.5]]
+    )
 
 
-@pytest.mark.parametrize("n,preset,options", [
-    (1, "q3", {}),
-    (1, "w2", dict(updates=[[]])),
-    (2, "w3", {}),
-    (1, "w1", dict(updates=[[]])),
-    (1, "q3", dict(updates=[[]], cycles=2)),
-    (2, "w2", dict(updates=[[], []], graph_sources=[0])),
-    (1, "q3", dict(updates=[[]], rank_start="resident")),
-    (1, "w1", dict(partition="work")),
-])
+@pytest.mark.parametrize(
+    "n,preset,options",
+    [
+        (1, "q3", {}),
+        (1, "w2", dict(updates=[[]])),
+        (2, "w3", {}),
+        (1, "w1", dict(updates=[[]])),
+        (1, "q3", dict(updates=[[]], cycles=2)),
+        (2, "w2", dict(updates=[[], []], graph_sources=[0])),
+        (1, "q3", dict(updates=[[]], rank_start="resident")),
+        (1, "w1", dict(partition="work")),
+    ],
+)
 def test_bad_requests_fail_before_work(tables, n, preset, options):
     graphs, _, _, _ = tables
     with pytest.raises(ValueError):

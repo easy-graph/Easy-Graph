@@ -9,7 +9,9 @@ from functools import lru_cache
 
 import numpy as np
 
-from ._cooperative_cuda import UnsupportedInput, dedicated_scratch
+from ._cooperative_cuda import UnsupportedInput
+from ._cooperative_cuda import dedicated_scratch
+
 
 _SOURCE = r"""
 using Byte = unsigned char;
@@ -307,7 +309,7 @@ def resident(graph, devices, weight, ids):
     # large cold graph, stage only missing columns if the worker has
     # enough headroom. Conditional admission always used the host above.
     large = len(g._col) >= 1 << 24 and graph.n >= 1 << 20
-    for stage in ([False, True] if large else [False]):
+    for stage in [False, True] if large else [False]:
         for device in devices:
             with cp.cuda.Device(device):
                 if not dedicated_scratch(cp):

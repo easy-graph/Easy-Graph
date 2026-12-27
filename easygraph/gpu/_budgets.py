@@ -1,9 +1,11 @@
 """Per-device graph input budgets, independent of free memory and query order."""
 
 import json
+
 from collections.abc import Mapping
 from fractions import Fraction
-from numbers import Integral, Real
+from numbers import Integral
+from numbers import Real
 from pathlib import Path
 
 

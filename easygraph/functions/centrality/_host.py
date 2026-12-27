@@ -36,8 +36,11 @@ def scores(graph, weight, sources, bc, normalized=False, endpoints=False, worker
         return None
     # Keep sparse searches on small components if no numeric layout exists yet.
     sparse = (
-        workers is None and not bc and sources is not None
-        and len(sources) <= 2 and len(graph) > 1024
+        workers is None
+        and not bc
+        and sources is not None
+        and len(sources) <= 2
+        and len(graph) > 1024
     )
     saved = _snapshot(graph, weight, create=not sparse)
     if saved is None:

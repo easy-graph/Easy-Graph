@@ -8,6 +8,7 @@ import numpy as np
 
 from easygraph.utils.exception import EasyGraphError
 
+
 __all__ = [
     "hypergraph_clustering_coefficient",
     "hypergraph_local_clustering_coefficient",

@@ -21,6 +21,7 @@ from ._cooperative_cuda import cooperative_blocks
 from ._cooperative_cuda import cooperative_grid
 from ._cooperative_cuda import download
 
+
 _CHUNK = 128
 _SPLIT_ARCS = 1 << 18
 _PRIORITY_NODES = 1 << 17
@@ -38,7 +39,8 @@ def _kernel(one, chunk, pack):
 
     return cp.RawKernel(
         f"#define PACK {int(pack)}\n#define CHUNK {chunk}\n#define ONE_DIRECTION"
-        f" {int(one)}\n" + source,
+        f" {int(one)}\n"
+        + source,
         "refine",
         options=("-std=c++17",),
         enable_cooperative_groups=True,

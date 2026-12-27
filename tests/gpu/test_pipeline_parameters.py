@@ -4,14 +4,26 @@ import numpy as np
 import pytest
 
 import easygraph as eg
-from easygraph.gpu import _cooperative, _planner, _tuning
+
+from easygraph.gpu import _cooperative
+from easygraph.gpu import _planner
+from easygraph.gpu import _tuning
 
 
 def _inventory(count=1, free=4 << 30):
     cards = tuple(
         eg.gpu.Device(
-            i, "GPU", str(i), "", (8, 0), 64, free, free_bytes=free,
-            supported=True, utilization=0, compute_processes=0,
+            i,
+            "GPU",
+            str(i),
+            "",
+            (8, 0),
+            64,
+            free,
+            free_bytes=free,
+            supported=True,
+            utilization=0,
+            compute_processes=0,
         )
         for i in range(count)
     )
@@ -41,7 +53,9 @@ def test_hidden_devices_override_live_inventory_only(monkeypatch, mask):
 
 
 @pytest.mark.parametrize("op", ["ego_metrics", "constraint"])
-def test_undirected_loops_require_host_scores_but_allow_an_empty_result(monkeypatch, op):
+def test_undirected_loops_require_host_scores_but_allow_an_empty_result(
+    monkeypatch, op
+):
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
     graph = eg.gpu.from_csr([0, 2, 3], [0, 1, 0], directed=False)
     cards = _inventory()
@@ -62,7 +76,9 @@ def test_undirected_loops_require_host_scores_but_allow_an_empty_result(monkeypa
 
 def test_repeated_python_centers_still_fit_the_local_neighborhood():
     n = 1 << 20
-    graph = eg.gpu.from_csr(np.arange(n + 1, dtype="i4"), np.arange(1, n + 1, dtype="i4") % n)
+    graph = eg.gpu.from_csr(
+        np.arange(n + 1, dtype="i4"), np.arange(1, n + 1, dtype="i4") % n
+    )
     cards = _inventory(free=270 << 20)
     options = dict(output="python", snapshot=cards)
     for op in ("constraint", "ego_metrics"):
@@ -70,7 +86,9 @@ def test_repeated_python_centers_still_fit_the_local_neighborhood():
         assert single.devices == (0,) and single.requires_neighborhood
         repeated = [0] * 4097
         assert eg.gpu.recommend(graph, op, nodes=iter(repeated), **options) == single
-        step, = graph.run([(op, {"nodes": iter(repeated)})], dry_run=True, **options).steps
+        (step,) = graph.run(
+            [(op, {"nodes": iter(repeated)})], dry_run=True, **options
+        ).steps
         assert step.devices == single.devices
         assert step.memory_per_device == single.candidates[0].memory_per_device
         with eg.gpu.use(cache_bytes=0):
@@ -99,21 +117,31 @@ def test_tuple_vertex_uses_its_calibration_and_counts_as_one_row(monkeypatch):
     assert any(len(c.devices) == 2 for c in batch.candidates)
     assert all(c.measured_ms is None for c in batch.candidates)
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
-    result = eg.gpu.run(graph, [("lcc", {"nodes": node}), ("lcc", {"nodes": iter(node)})])
+    result = eg.gpu.run(
+        graph, [("lcc", {"nodes": node}), ("lcc", {"nodes": iter(node)})]
+    )
     assert result.steps[0].value == 1
     assert result.steps[1].value == {7: 1, 9: 1}
 
 
-def test_fixed_path_previews_skip_row_scan_and_leave_distance_sampling_intact(monkeypatch):
+def test_fixed_path_previews_skip_row_scan_and_leave_distance_sampling_intact(
+    monkeypatch,
+):
     offsets = np.ones((1 << 20) + 1, dtype="i4")
     offsets[0] = 0
     graph = eg.gpu.from_csr(offsets, [1], weights=[2.5])
     cards = _inventory()
     with monkeypatch.context() as patch:
-        patch.setattr(_planner, "_row_summary", lambda row: pytest.fail("scanned all rows"))
+        patch.setattr(
+            _planner, "_row_summary", lambda row: pytest.fail("scanned all rows")
+        )
         for _ in range(2):
             plan = graph.run(
-                ["bfs", "dijkstra"], source=0, devices=(0,), dry_run=True, snapshot=cards
+                ["bfs", "dijkstra"],
+                source=0,
+                devices=(0,),
+                dry_run=True,
+                snapshot=cards,
             )
             assert plan.devices == (0,)
     profile = eg.gpu.graph_profile(graph)

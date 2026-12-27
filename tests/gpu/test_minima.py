@@ -46,7 +46,10 @@ def test_switch_weight_column_and_register_again(cuda, monkeypatch, legacy):
 
 def test_repeated_delta_skips_unreachable_hub_scan(cuda, monkeypatch):
     if os.environ.get("EASYGRAPH_GPU_DISABLE_DEVICE_CSR_CACHE", "").lower() in (
-        "1", "true", "on", "yes"
+        "1",
+        "true",
+        "on",
+        "yes",
     ):
         pytest.skip("device CSR reuse disabled")
     monkeypatch.setenv("EASYGRAPH_GPU_SSSP_LEGACY_DENSE", "0")
@@ -77,5 +80,7 @@ def test_repeated_delta_skips_unreachable_hub_scan(cuda, monkeypatch):
         np.testing.assert_array_equal(repeat["values_dense"], expected[::-1])
         rebuilt.append(first["kernel_seconds"])
         reused.append(repeat["kernel_seconds"])
-    assert cuda.cpp_gpu_device_csr_cache_stats()["weight_hits"] - hits >= 2 * len(reused)
+    assert cuda.cpp_gpu_device_csr_cache_stats()["weight_hits"] - hits >= 2 * len(
+        reused
+    )
     assert np.median(reused) < 0.5 * np.median(rebuilt)

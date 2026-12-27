@@ -9,10 +9,13 @@ import easygraph as eg
 
 from easygraph import LS_degree_communities
 
+
 class TestLSDetection(unittest.TestCase):
     def setUp(self):
         self.graph_simple = eg.Graph()
-        self.graph_simple.add_edges_from([(0,2), (0,3), (0,4), (0,5), (1,2), (1,3), (1,4), (1,5)])
+        self.graph_simple.add_edges_from(
+            [(0, 2), (0, 3), (0, 4), (0, 5), (1, 2), (1, 3), (1, 4), (1, 5)]
+        )
 
         self.graph_disconnected = eg.Graph()
         self.graph_disconnected.add_edges_from([(0, 1), (2, 3), (4, 5), (6, 7)])
@@ -45,7 +48,9 @@ class TestLSDetection(unittest.TestCase):
         self.assertTrue(eg.max_degree_hierarchy_dag(g).has_node("y"))
 
     def test_LS_simple(self):
-        _, _, _, _, communities, _ = LS_degree_communities(self.graph_simple, maximum_tree=True, isdraw = False, seed=163)
+        _, _, _, _, communities, _ = LS_degree_communities(
+            self.graph_simple, maximum_tree=True, isdraw=False, seed=163
+        )
         flat = set().union(*communities.values())
         self.assertSetEqual(flat, set(self.graph_simple.nodes))
 
@@ -61,7 +66,9 @@ class TestLSDetection(unittest.TestCase):
         graph = eg.Graph()
         graph.add_edge(1, 0)
         graph.add_node(-1)
-        _, centers, labels, partition, groups, _ = eg.hierarchical_degree_communities(graph)
+        _, centers, labels, partition, groups, _ = eg.hierarchical_degree_communities(
+            graph
+        )
         self.assertEqual(centers, [0, -1])
         self.assertEqual(labels, [0, 0, -1])
         self.assertEqual(partition, {1: 0, 0: 0, -1: -1})
@@ -168,15 +175,20 @@ class TestLSDetection(unittest.TestCase):
         self.assertTrue(eg.max_degree_hierarchy_dag(graph).has_edge(1, 2))
 
     def test_LS_empty_graph(self):
-        _, _, _, _, communities, _ = LS_degree_communities(self.graph_empty, maximum_tree=True, isdraw = False, seed=163)
+        _, _, _, _, communities, _ = LS_degree_communities(
+            self.graph_empty, maximum_tree=True, isdraw=False, seed=163
+        )
         self.assertEqual(communities, {})
 
     def test_LS_partitions_progressive_size(self):
-        _, _, _, _, communities, _ = LS_degree_communities(self.graph_simple, maximum_tree=True, isdraw = False, seed=163)
+        _, _, _, _, communities, _ = LS_degree_communities(
+            self.graph_simple, maximum_tree=True, isdraw=False, seed=163
+        )
         total_nodes = sum(len(members) for center, members in communities.items())
         self.assertEqual(total_nodes, len(self.graph_simple.nodes))
-        flat = [node for _,members in communities.items() for node in members]
+        flat = [node for _, members in communities.items() for node in members]
         self.assertEqual(len(flat), len(set(flat)))
+
 
 if __name__ == "__main__":
     unittest.main()

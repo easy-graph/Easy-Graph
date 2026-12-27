@@ -83,7 +83,9 @@ class Test_flowbetweenness(unittest.TestCase):
     def test_endpoints_and_no_path(self):
         graph = self.directed_graph
         for source, sink, message in [
-            (9, 0, "Source"), (0, "1", "Target"), (1, 1, "distinct")
+            (9, 0, "Source"),
+            (0, "1", "Target"),
+            (1, 1, "distinct"),
         ]:
             with self.subTest(source=source, sink=sink):
                 with self.assertWarnsRegex(UserWarning, message):
@@ -96,8 +98,15 @@ class Test_flowbetweenness(unittest.TestCase):
         # The first path s-a-x-t must give back a-x so b can use x-t.
         graph = eg.DiGraph()
         graph.add_edges_from(
-            [("s", "a"), ("s", "b"), ("a", "x"), ("a", "y"),
-             ("b", "x"), ("x", "t"), ("y", "t")]
+            [
+                ("s", "a"),
+                ("s", "b"),
+                ("a", "x"),
+                ("a", "y"),
+                ("b", "x"),
+                ("x", "t"),
+                ("y", "t"),
+            ]
         )
         graph.add_edge("x", "a", weight=0)
         note = threading.Lock()

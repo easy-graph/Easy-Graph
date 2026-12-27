@@ -2,8 +2,9 @@ import sys
 
 from copy import deepcopy
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 
 pytest.importorskip("torch")

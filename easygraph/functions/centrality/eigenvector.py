@@ -64,9 +64,7 @@ def eigenvector_centrality(G, max_iter=100, tol=1.0e-6, nstart=None, weight=None
     result has unit L2 norm.
     """
     if len(G) == 0:
-        raise EasyGraphPointlessConcept(
-            "cannot compute centrality for the null graph"
-        )
+        raise EasyGraphPointlessConcept("cannot compute centrality for the null graph")
 
     if len(G) == 1:
         raise EasyGraphPointlessConcept(
@@ -100,6 +98,7 @@ def eigenvector_centrality(G, max_iter=100, tol=1.0e-6, nstart=None, weight=None
         warn(f"{reason}. Using Python.", stacklevel=2)
 
     import numpy as np
+
     from scipy.linalg import norm
     from scipy.sparse import linalg
 
@@ -128,9 +127,11 @@ def eigenvector_centrality(G, max_iter=100, tol=1.0e-6, nstart=None, weight=None
                 # leave a nonzero dominant mode untouched by this start.
                 from scipy.sparse.csgraph import connected_components
 
-                if A.diagonal().any() or connected_components(
-                    A, connection="strong", return_labels=False
-                ) < A.shape[0]:
+                if (
+                    A.diagonal().any()
+                    or connected_components(A, connection="strong", return_labels=False)
+                    < A.shape[0]
+                ):
                     raise EasyGraphError(
                         "Eigenvector calculation did not converge (zero product)"
                     )

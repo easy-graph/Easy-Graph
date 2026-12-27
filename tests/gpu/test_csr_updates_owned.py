@@ -1,6 +1,7 @@
 """Weight ownership across compact input, updates and concurrent reads."""
 
 import pickle
+
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from io import BytesIO

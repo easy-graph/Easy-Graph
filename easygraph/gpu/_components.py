@@ -6,19 +6,19 @@ changed need to cross the cut. No materialized component result is cached.
 """
 
 import os
+
 from collections import defaultdict
 from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 
-from ._cooperative_cuda import (
-    UnsupportedInput,
-    can_read_peers,
-    download,
-    pinned_array,
-)
+from ._cooperative_cuda import UnsupportedInput
+from ._cooperative_cuda import can_read_peers
+from ._cooperative_cuda import download
+from ._cooperative_cuda import pinned_array
 from ._prepared_graph import _native
+
 
 _LARGE = 1 << 18
 _PREFILL_LIMIT = 1 << 23
@@ -506,7 +506,9 @@ def _connected_sample(graph, partitions, rows, cols):
 
 # Keep small forests on one resident grid. The ordinary partitioned
 # kernels handle larger inputs, multiple devices and older GPUs.
-_SMALL_CUDA = Path(__file__).with_name("_components_small.cuh").read_text(encoding="utf-8")
+_SMALL_CUDA = (
+    Path(__file__).with_name("_components_small.cuh").read_text(encoding="utf-8")
+)
 
 
 @lru_cache(maxsize=1)
@@ -526,7 +528,8 @@ def _small_kernel():
 def _small_forest(graph, device, rows, cols):
     import cupy as cp
 
-    from ._cooperative_cuda import cooperative_blocks, cooperative_grid
+    from ._cooperative_cuda import cooperative_blocks
+    from ._cooperative_cuda import cooperative_grid
     from ._row_pieces import pieces
     from ._transpose import forward
 

@@ -2,9 +2,10 @@
 
 from contextlib import ExitStack
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 
 def test_rank_precision_is_scoped_even_on_validation_failure():
@@ -149,7 +150,9 @@ def test_full_precision_cutover_on_custom_streams(monkeypatch, route):
                     assert len(host) > 1 and all(host)
             assert step.rank_sweeps > 1 and step.rank_staged_bytes > 0
             assert sum(size for _, size, _, _ in sent) == step.rank_staged_bytes
-            assert sum(full - size for _, size, full, _ in sent) == step.rank_saved_bytes
+            assert (
+                sum(full - size for _, size, full, _ in sent) == step.rank_saved_bytes
+            )
             if mode == "auto" and route != "memory":
                 if route in ("float", "shifted"):
                     assert 0 < step.rank_float_steps < step.rank_sweeps
@@ -286,7 +289,10 @@ def test_grouped_sources_leave_destinations_routes_and_results_in_original_order
         assert sorted(calls) == list(range(width))
         outputs = []
         for mode, tol in (
-            ("auto", 1e-6), ("fp64", 1e-10), ("auto", 1e-6), ("fp64", 1e-10)
+            ("auto", 1e-6),
+            ("fp64", 1e-10),
+            ("auto", 1e-6),
+            ("fp64", 1e-10),
         ):
             step = graph.run(
                 [("pr", dict(tol=tol / n, max_iter=240))], rank_precision=mode
@@ -352,9 +358,10 @@ def test_byte_rank_staged_window_with_full_width_validation(monkeypatch, force_c
             pytest.skip("two CUDA devices required")
     except cp.cuda.runtime.CUDARuntimeError:
         pytest.skip("no CUDA driver")
+    from scipy.sparse import csr_matrix
+
     from easygraph.gpu import _cooperative_rank as ranks
     from easygraph.gpu import _rank_exchange as exchange
-    from scipy.sparse import csr_matrix
 
     monkeypatch.setattr(ranks, "can_read_peers", lambda *args: False)
     monkeypatch.setattr(exchange, "can_read_peers", lambda *args: False)

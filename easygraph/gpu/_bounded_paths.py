@@ -9,6 +9,7 @@ the worst-case cost of reserving a full frontier for each distance.
 from functools import lru_cache
 from pathlib import Path
 
+
 _BINS = 17
 
 

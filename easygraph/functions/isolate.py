@@ -46,7 +46,9 @@ def is_isolate(G, n):
         if G._row[i] != G._row[i + 1]:
             return False
         return not G.is_directed() or i not in G._col
-    return not G[n] and (not G.is_directed() or not any(True for _ in G.predecessors(n)))
+    return not G[n] and (
+        not G.is_directed() or not any(True for _ in G.predecessors(n))
+    )
 
 
 def isolates(G):

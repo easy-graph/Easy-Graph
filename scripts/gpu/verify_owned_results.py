@@ -8,11 +8,13 @@ results alive across the next call and session close.
 import argparse
 import json
 import os
+
 from unittest.mock import patch
 
 import numpy as np
 
 import easygraph as eg
+
 
 THRESHOLD = 1 << 20
 ALPHA = 0.5
@@ -42,7 +44,8 @@ def fixture(n):
 
 def check_inputs(n):
     from scipy.sparse import csr_matrix
-    from scipy.sparse.csgraph import connected_components, dijkstra
+    from scipy.sparse.csgraph import connected_components
+    from scipy.sparse.csgraph import dijkstra
 
     _, expected, (ptr, col, costs) = fixture(n)
     x = csr_matrix((costs, col, ptr), shape=(n, n))
@@ -110,7 +113,9 @@ def check(count, n, require):
                 if op == "wcc" and stats["wcc_checked_exceptions"]:
                     # A star with one isolate has exactly one nonzero label.
                     if not (
-                        count == 1 and policy == "auto" and n >= 65536
+                        count == 1
+                        and policy == "auto"
+                        and n >= 65536
                         and stats["wcc_sampled_forest"]
                         and stats["wcc_output_nonzero_labels"] == 1
                         and stats["wcc_compact_output"]

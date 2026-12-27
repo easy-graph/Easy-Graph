@@ -24,12 +24,22 @@ __all__ = [
 _LABEL_LIMIT = 1 << 16
 # Only batch known sources. Arbitrary iterators can change factories in next().
 _BATCH_INPUTS = (
-    list, tuple, type(iter([])), type(iter(())), type(reversed([])), repeat,
-    io.StringIO, io.TextIOWrapper,
+    list,
+    tuple,
+    type(iter([])),
+    type(iter(())),
+    type(reversed([])),
+    repeat,
+    io.StringIO,
+    io.TextIOWrapper,
 )
 _BINARY_INPUTS = (
-    io.BytesIO, io.BufferedReader, io.BufferedRandom, io.FileIO,
-    gzip.GzipFile, bz2.BZ2File,
+    io.BytesIO,
+    io.BufferedReader,
+    io.BufferedRandom,
+    io.FileIO,
+    gzip.GzipFile,
+    bz2.BZ2File,
 )
 
 
@@ -144,7 +154,12 @@ def parse_edgelist(
     read_weighted_edgelist
     """
     return _parse_edgelist(
-        lines, comments, delimiter, create_using, nodetype, data,
+        lines,
+        comments,
+        delimiter,
+        create_using,
+        nodetype,
+        data,
         buffered=type(lines) in _BATCH_INPUTS,
     )
 
@@ -217,14 +232,20 @@ def _parse_edgelist(
         plain = type(line) is str
         if not plain:
             flush()  # Custom string methods may run user code.
-        if comments is not None and (not plain or not simple_comments or comments in line):
+        if comments is not None and (
+            not plain or not simple_comments or comments in line
+        ):
             p = line.find(comments)
             if p >= 0:
                 line = line[:p]
             if not line:
                 continue
         # Whitespace splitting already ignores leading and trailing whitespace.
-        s = line.split() if plain and delimiter is None else line.strip().split(delimiter)
+        s = (
+            line.split()
+            if plain and delimiter is None
+            else line.strip().split(delimiter)
+        )
         if len(s) < 2:
             continue
         u, v = s[0], s[1]
@@ -258,8 +279,10 @@ def _parse_edgelist(
             if len(pending) == 1 << 13:
                 flush()
             continue
-        if weights and len(s) == 3 and (
-            not mutable or (plain and len(data) == 1 and data[0] is field)
+        if (
+            weights
+            and len(s) == 3
+            and (not mutable or (plain and len(data) == 1 and data[0] is field))
         ):
             try:
                 value = float(s[2])
@@ -540,7 +563,9 @@ def read_edgelist(
     if binary:
         lines = (line.decode(encoding) for line in path)
     else:
-        lines = (line if isinstance(line, str) else line.decode(encoding) for line in path)
+        lines = (
+            line if isinstance(line, str) else line.decode(encoding) for line in path
+        )
     return _parse_edgelist(
         lines,
         comments=comments,

@@ -8,7 +8,10 @@ import numpy as np
 import pytest
 
 import easygraph as eg
-from easygraph.gpu import _edgelist, _prepared_graph, _text_labels
+
+from easygraph.gpu import _edgelist
+from easygraph.gpu import _prepared_graph
+from easygraph.gpu import _text_labels
 
 
 def table(text, path, sep=None):

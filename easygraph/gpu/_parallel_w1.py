@@ -30,9 +30,14 @@ def _pair(inventory, need, *, offline=False):
     if not inventory.cupy:
         return None
     candidates = [
-        d for d in inventory.devices
-        if d.supported and d.free_bytes is not None and d.free_bytes >= need
-        and d.name and d.capability and d.sm_count
+        d
+        for d in inventory.devices
+        if d.supported
+        and d.free_bytes is not None
+        and d.free_bytes >= need
+        and d.name
+        and d.capability
+        and d.sm_count
         and (d.idle is True or (d.context_active and d.compute_processes == 1))
     ]
     # Compare two independent queues only on matched PCIe endpoints.
@@ -44,10 +49,12 @@ def _pair(inventory, need, *, offline=False):
     }
     pairs = []
     for i, a in enumerate(candidates):
-        for b in candidates[i + 1:]:
+        for b in candidates[i + 1 :]:
             if (
-                a.name == b.name and a.capability == b.capability
-                and a.sm_count == b.sm_count and a.id != b.id
+                a.name == b.name
+                and a.capability == b.capability
+                and a.sm_count == b.sm_count
+                and a.id != b.id
                 and (offline or (a.uuid and b.uuid and a.uuid != b.uuid))
                 and frozenset((a.id, b.id)) in paths
             ):
@@ -81,7 +88,8 @@ def _account(left, right):
         if key in ("per_device_limit", "retention"):
             merged[key] = left.get(key, right.get(key))
         elif key == "allocation_summary":
-            from ._allocation_report import MemoryReport, _from_cache
+            from ._allocation_report import MemoryReport
+            from ._allocation_report import _from_cache
 
             # Each branch is measured just before its own scope closes.
             # Keep the original logical IDs, even in a reversed placement.
@@ -114,9 +122,16 @@ def _run(room, graph, jobs, cycles, source, weight, precision, start):
     def submit(devices, work):
         with cp.cuda.Device(devices[0]):
             return run(
-                graph, [(job[2], job[4]) for job in work], source=source,
-                weight=weight, devices=devices, cycles=cycles,
-                rank_precision=precision, output="array", keep="all", retention="demand",
+                graph,
+                [(job[2], job[4]) for job in work],
+                source=source,
+                weight=weight,
+                devices=devices,
+                cycles=cycles,
+                rank_precision=precision,
+                output="array",
+                keep="all",
+                retention="demand",
             )
 
     context = copy_context()
@@ -130,7 +145,7 @@ def _run(room, graph, jobs, cycles, source, weight, precision, start):
     for cycle in range(cycles):
         steps = (
             rank_result.steps[cycle],
-            *paths_result.steps[3 * cycle:3 * cycle + 3],
+            *paths_result.steps[3 * cycle : 3 * cycle + 3],
         )
         for item, predicted in zip(steps, room.steps):
             if item.devices == predicted.devices and item.backend == "cooperative":
@@ -142,26 +157,47 @@ def _run(room, graph, jobs, cycles, source, weight, precision, start):
     # any device it selected have already been restored at this point.
     last = engine.last_execution()
     if last and last.get("backend") == "cooperative":
-        engine._last.set(dict(
-            last, placement="automatic", reason=ordered[-1].reason, plan_basis="workflow"
-        ))
+        engine._last.set(
+            dict(
+                last,
+                placement="automatic",
+                reason=ordered[-1].reason,
+                plan_basis="workflow",
+            )
+        )
     return Run(tuple(ordered), (perf_counter() - start) * 1000, cache)
 
 
 def try_w1(
-    engine, graph, jobs, cycles, source, weight, precision, dry_run, start, *,
+    engine,
+    graph,
+    jobs,
+    cycles,
+    source,
+    weight,
+    precision,
+    dry_run,
+    start,
+    *,
     offline=None,
 ):
     from ._compact import CSRGraph
 
     if (
-        type(graph) is not CSRGraph or graph.is_directed()
-        or len(graph) < _MIN_VERTICES or len(graph._col) > 4 * len(graph)
+        type(graph) is not CSRGraph
+        or graph.is_directed()
+        or len(graph) < _MIN_VERTICES
+        or len(graph._col) > 4 * len(graph)
         or (offline is not None and not dry_run)
-        or (offline is None and (
-            engine.is_gpu_suspended() or engine.cuda_devices_hidden()
-            or engine._reservation.get() is not None or engine._routes.get() is not None
-        ))
+        or (
+            offline is None
+            and (
+                engine.is_gpu_suspended()
+                or engine.cuda_devices_hidden()
+                or engine._reservation.get() is not None
+                or engine._routes.get() is not None
+            )
+        )
     ):
         return None
     from ._planner import _memory
@@ -177,7 +213,9 @@ def try_w1(
     ]
     # Do not compete for a second card where free memory is marginal.
     inventory = engine.mygpu() if offline is None else offline
-    devices = _pair(inventory, max(1 << 30, 2 * max(sizes)), offline=offline is not None)
+    devices = _pair(
+        inventory, max(1 << 30, 2 * max(sizes)), offline=offline is not None
+    )
     if not devices or (offline is None and not _default_context(devices)):
         return None
     from ._tuning import _lookup
@@ -194,7 +232,10 @@ def try_w1(
 
     steps = tuple(
         PlannedStep(
-            op, 0, (devices[int(i != 0)],), sizes[i],
+            op,
+            0,
+            (devices[int(i != 0)],),
+            sizes[i],
             "Independent PageRank and traversal queues for long sparse paths",
             _array_size(op, len(graph), options),
         )
@@ -203,12 +244,20 @@ def try_w1(
     if weight is None or not graph._nonunit:
         from dataclasses import replace
 
-        steps = (*steps[:-1], replace(
-            steps[-1], memory_per_device=steps[-2].memory_per_device,
-            reason="Can share the preceding BFS traversal on unit costs",
-        ))
+        steps = (
+            *steps[:-1],
+            replace(
+                steps[-1],
+                memory_per_device=steps[-2].memory_per_device,
+                reason="Can share the preceding BFS traversal on unit costs",
+            ),
+        )
     plan = WorkflowPlan(
-        steps, cycles, None, cycles * sum(s.array_bytes for s in steps), (),
+        steps,
+        cycles,
+        None,
+        cycles * sum(s.array_bytes for s in steps),
+        (),
         offline=offline is not None,
     )
     with engine.rank_policy(precision):

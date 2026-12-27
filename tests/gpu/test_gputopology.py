@@ -5,15 +5,18 @@ import os
 from collections import OrderedDict
 from types import SimpleNamespace
 
-import easygraph as eg
 import networkx as nx
 import numpy as np
 import pytest
 
+import easygraph as eg
+
 from easygraph.gpu import _cooperative_topology as topology
 from easygraph.gpu._cooperative_cuda import UnsupportedInput
 from easygraph.gpu._cooperative_cuda import cooperative_blocks
-from easygraph.gpu._prepared_graph import DeviceViews, PreparedGraph, RequestGraph
+from easygraph.gpu._prepared_graph import DeviceViews
+from easygraph.gpu._prepared_graph import PreparedGraph
+from easygraph.gpu._prepared_graph import RequestGraph
 
 
 class TaggedGraph(eg.Graph):
@@ -113,7 +116,8 @@ def test_clustering_partitions_across_hubs_and_empty_rows(monkeypatch):
     np.testing.assert_array_equal(prefix, expected)
     cut = next(i for i, value in enumerate(expected) if value >= expected[-1] // 2)
     assert list(topology._balanced_centres(prefix, [0, 1])) == [
-        (0, 0, cut), (1, cut, len(rows))
+        (0, 0, cut),
+        (1, cut, len(rows)),
     ]
 
 
@@ -186,7 +190,9 @@ def _cuda(count, *, cooperative=False):
         available = 0
     if available < count:
         pytest.skip(f"requires {count} visible CUDA devices")
-    if cooperative and not all(cooperative_blocks(os.getpid(), d) for d in range(count)):
+    if cooperative and not all(
+        cooperative_blocks(os.getpid(), d) for d in range(count)
+    ):
         pytest.skip("requires cooperative launch on each device")
     return cp
 
@@ -236,7 +242,12 @@ def test_clustering_weight_order_and_edits(devices):
     invalid = [(3, 4, np.nan)]
     chain = [(0, 1, -1e300), (1, 2, 1e-100)]
     with eg.gpu.use(devices=devices):
-        for edges in (invalid + triangle, triangle + invalid, [(3, 3, np.nan)] + triangle, chain):
+        for edges in (
+            invalid + triangle,
+            triangle + invalid,
+            [(3, 3, np.nan)] + triangle,
+            chain,
+        ):
             graph = eg.Graph()
             graph.add_weighted_edges_from(edges, weight="cost")
             check(graph, "default")
@@ -290,7 +301,8 @@ def test_core_reuses_staged_columns_after_reciprocity_probe(monkeypatch, budget)
 
 @pytest.mark.gpu
 def test_forest_host_staging_and_order(monkeypatch):
-    from easygraph.gpu import _device_output, _forest
+    from easygraph.gpu import _device_output
+    from easygraph.gpu import _forest
 
     cp = _cuda(2, cooperative=True)
     sizes = []

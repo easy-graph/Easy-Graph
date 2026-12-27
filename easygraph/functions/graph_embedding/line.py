@@ -1,15 +1,17 @@
 from numbers import Integral as _Integral
 
-import easygraph as eg
 import numpy as np
 import torch
 import torch.nn as nn
 
-from easygraph.utils import alias_draw
-from easygraph.utils import alias_setup
 from scipy.special import expit as _expit
 from sklearn import preprocessing
 from tqdm import tqdm
+
+import easygraph as eg
+
+from easygraph.utils import alias_draw
+from easygraph.utils import alias_setup
 
 
 class LINE(nn.Module):

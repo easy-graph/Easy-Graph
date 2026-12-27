@@ -7,6 +7,7 @@ from operator import itemgetter
 from typing import Callable
 from typing import NamedTuple
 
+
 try:
     _size = int.bit_count
 except AttributeError:  # Python 3.8 and 3.9

@@ -93,10 +93,12 @@ def expected(g, labels, sources, weight, endpoints):
         yield ("mst", {"weight": "cost"}), nx.minimum_spanning_tree(g, weight="cost")
     yield ("kcore", {}), rows(nx.core_number(g))
     yield ("bfs", {}), rows(nx.single_source_shortest_path_length(g, sources[0]), -1)
-    lengths = np.array([
-        rows(nx.single_source_dijkstra_path_length(g, u, weight="cost"))
-        for u in sources
-    ])
+    lengths = np.array(
+        [
+            rows(nx.single_source_dijkstra_path_length(g, u, weight="cost"))
+            for u in sources
+        ]
+    )
     yield ("dijkstra", {}), lengths[0]
     yield ("sssp", {"sources": sources}), lengths
     yield ("bellman_ford", {"sources": sources}), lengths
@@ -140,7 +142,8 @@ def check_step(step, op, devices, where):
     require(step.operation == ("pr" if op == "pagerank" else op), where)
     require((step.cycle, step.graph_index) == (0, 0), where)
     require(
-        tuple(step.devices) == devices and (not devices or step.backend == "cooperative"),
+        tuple(step.devices) == devices
+        and (not devices or step.backend == "cooperative"),
         (where, step.backend, step.devices),
     )
 

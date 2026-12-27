@@ -1,8 +1,9 @@
 """File and in-memory CSR inputs must follow the same validation path."""
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 
 def save(tmp_path, fmt, *arrays):

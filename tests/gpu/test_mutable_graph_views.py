@@ -1,8 +1,9 @@
 """Public graph lifetimes shared by host algorithms and retained CUDA views."""
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 from easygraph.gpu._prepared_graph import DeviceViews
 from easygraph.gpu._prepared_graph import PreparedGraph
@@ -25,7 +26,9 @@ def test_edge_removal_contract_and_partial_iterators(kind):
     graph.add_edges_from([(1, 2), (2, 3), (1, 1), (3, 4), (4, 5)])
     graph.add_node(6)
     before = eg.single_source_bfs(graph, 1)
-    with pytest.raises(eg.EdgeNotFound, match="No edge .*'1'.*remove_edges_from") as err:
+    with pytest.raises(
+        eg.EdgeNotFound, match="No edge .*'1'.*remove_edges_from"
+    ) as err:
         graph.remove_edge("1", 2)
     assert eg.EasyGraphError is EasyGraphError is LegacyError
     assert isinstance(err.value, KeyError) and isinstance(err.value, EasyGraphError)

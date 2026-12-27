@@ -4,15 +4,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts.gpu import verify_guides, verify_lifecycle
+from scripts.gpu import verify_guides
+from scripts.gpu import verify_lifecycle
 
 
 def test_traffic_requires_each_worker_even_on_a_cache_hit():
     delta = {0: {"weight_full_h2d_bytes": 2048}, 1: {"weight_full_h2d_bytes": 2048}}
-    answer = SimpleNamespace(backend_metrics={
-        "devices_used": (1, 0),
-        "native_dynamic_patch": {"per_device_delta": delta},
-    })
+    answer = SimpleNamespace(
+        backend_metrics={
+            "devices_used": (1, 0),
+            "native_dynamic_patch": {"per_device_delta": delta},
+        }
+    )
     verify_lifecycle.require_bytes(verify_lifecycle.traffic(answer), full=2048)
     del delta[1]
     with pytest.raises(AssertionError):

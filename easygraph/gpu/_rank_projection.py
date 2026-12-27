@@ -7,8 +7,8 @@ full L1 residual of a fresh, unmodified power step before accepting it.
 """
 
 from functools import lru_cache
-from pathlib import Path
 from math import isfinite
+from pathlib import Path
 
 import numpy as np
 

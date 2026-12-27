@@ -5,9 +5,10 @@ import sys
 
 from dataclasses import replace
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 from easygraph.gpu import Device
 from easygraph.gpu import GraphProfile
@@ -801,7 +802,9 @@ def test_compact_pr_preserves_extreme_finite_transition_rows(cpu):
     )
 
 
-def test_cpu_steps_have_independent_results_and_bounded_repr(cpu, tmp_path, monkeypatch):
+def test_cpu_steps_have_independent_results_and_bounded_repr(
+    cpu, tmp_path, monkeypatch
+):
     monkeypatch.chdir(tmp_path)
     graph = _csr()
     result = graph.run(["bfs", "bfs", "sssp"], source=0)

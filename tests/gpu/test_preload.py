@@ -1,11 +1,12 @@
 """Preload protects retained views and never manufactures query outcomes."""
 
-from types import SimpleNamespace
 from dataclasses import FrozenInstanceError
+from types import SimpleNamespace
 
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _compact_workflow
 from easygraph.gpu import _cooperative as engine
 

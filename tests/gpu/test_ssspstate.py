@@ -1,10 +1,11 @@
 """Exercise the worker's real SSSP registry and allocation ledger without a GPU."""
 
 import os
-from pathlib import Path
 import shlex
 import subprocess
 import tempfile
+
+from pathlib import Path
 
 import pytest
 
@@ -292,29 +293,45 @@ def registry_program():
         if Path(command[0]).stem.lower() in ("cl", "clang-cl"):
             flags = ["/EHsc", "/I", folder, "/I", runtime, "/Fe" + str(executable)]
         else:
-            flags = ["-std=c++11", "-pthread", "-I", folder, "-I", runtime, "-o", executable]
+            flags = [
+                "-std=c++11",
+                "-pthread",
+                "-I",
+                folder,
+                "-I",
+                runtime,
+                "-o",
+                executable,
+            ]
         subprocess.run(
             [
-                *command, *flags, "state.cpp",
+                *command,
+                *flags,
+                "state.cpp",
                 runtime / "partitioned_sssp_state.cpp",
                 runtime / "partitioned_device_state.cpp",
                 runtime / "shared_device_array_catalog.cpp",
                 runtime / "runtime_types.cpp",
             ],
-            check=True, cwd=folder, timeout=90,
+            check=True,
+            cwd=folder,
+            timeout=90,
         )
         yield executable
 
 
-@pytest.mark.parametrize("mode,policy", [
-    ("generations", "per_view"),
-    ("recency", "per_view"),
-    ("quota", "per_view"),
-    ("serial", "per_view"),
-    ("serial", "per_worker"),
-    ("engines", "per_view"),
-    ("engines", "per_worker"),
-])
+@pytest.mark.parametrize(
+    "mode,policy",
+    [
+        ("generations", "per_view"),
+        ("recency", "per_view"),
+        ("quota", "per_view"),
+        ("serial", "per_view"),
+        ("serial", "per_worker"),
+        ("engines", "per_view"),
+        ("engines", "per_worker"),
+    ],
+)
 def test_sssp_state(registry_program, mode, policy):
     env = dict(
         os.environ,
@@ -325,5 +342,9 @@ def test_sssp_state(registry_program, mode, policy):
         EGGPU_DENSE_WEIGHT_LEASE="0",
     )
     subprocess.run(
-        [registry_program, mode], cwd=registry_program.parent, env=env, check=True, timeout=15
+        [registry_program, mode],
+        cwd=registry_program.parent,
+        env=env,
+        check=True,
+        timeout=15,
     )

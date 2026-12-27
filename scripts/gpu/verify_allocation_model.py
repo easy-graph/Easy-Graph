@@ -9,10 +9,13 @@ import argparse
 import json
 import math
 import random
+
 from collections import Counter
 from itertools import combinations
 
-from easygraph.gpu._controller import StateSwitchController, _idle_prediction, predict_release
+from easygraph.gpu._controller import StateSwitchController
+from easygraph.gpu._controller import _idle_prediction
+from easygraph.gpu._controller import predict_release
 
 
 def check(ok, evidence):
@@ -78,17 +81,19 @@ def inventory(owners, blocks, dev):
     catalog = {"device_id": dev, "owner_id": "C", "active_leases": 0, "kind": "catalog"}
     allocations = []
     for key, (holders, size, retained) in blocks.items():
-        allocations.append({
-            "allocation_id": key,
-            "bytes": size,
-            "device_id": dev,
-            "owners": sorted(holders) + (["C"] if retained else []),
-            "catalog_retained": retained,
-            "catalog_external_references": len(holders) if retained else 0,
-            "inventoried_shared_references": len(holders) if retained else 0,
-            "untracked_shared_references": 0,
-            "catalog_only_idle": not holders,
-        })
+        allocations.append(
+            {
+                "allocation_id": key,
+                "bytes": size,
+                "device_id": dev,
+                "owners": sorted(holders) + (["C"] if retained else []),
+                "catalog_retained": retained,
+                "catalog_external_references": len(holders) if retained else 0,
+                "inventoried_shared_references": len(holders) if retained else 0,
+                "untracked_shared_references": 0,
+                "catalog_only_idle": not holders,
+            }
+        )
     return {
         "device_id": dev,
         "owners": list(owners.values()) + [catalog],
@@ -118,12 +123,14 @@ def play(rng, owners, row, policy):
 
     def snapshot(active):
         return {
-            "per_device": [{
-                **row,
-                "owners": active,
-                "allocations": [],
-                "managed_resident_bytes": 0,
-            }]
+            "per_device": [
+                {
+                    **row,
+                    "owners": active,
+                    "allocations": [],
+                    "managed_resident_bytes": 0,
+                }
+            ]
         }
 
     for t in range(1, calls + 1):
@@ -261,9 +268,13 @@ def check_idle(row, blocks):
     idle = _idle_prediction(row)
     idle_ids = sorted(k for k, (holders, _, _) in blocks.items() if not holders)
     check(idle["predicted_allocation_ids"] == idle_ids, "idle membership")
-    check(idle["predicted_freed_bytes"] == sum(blocks[k][1] for k in idle_ids),
-          "idle catalog byte count")
-    check(idle == predict_release(row, []), "idle release differs from an empty request")
+    check(
+        idle["predicted_freed_bytes"] == sum(blocks[k][1] for k in idle_ids),
+        "idle catalog byte count",
+    )
+    check(
+        idle == predict_release(row, []), "idle release differs from an empty request"
+    )
 
 
 def verify(seed, policy, stats):
@@ -292,14 +303,16 @@ def verify(seed, policy, stats):
     start = exhaustive(owners, blocks, requests, last, boosts)
     limit = sum(t[1] for t in blocks.values())
     capacity = max(x["predicted_freed_bytes"] for x in start.values())
-    target = rng.choice((
-        1,
-        limit,
-        limit + 1,
-        rng.randint(1, limit),
-        rng.randint(1, max(1, capacity)),
-        max(1, capacity // 2),
-    ))
+    target = rng.choice(
+        (
+            1,
+            limit,
+            limit + 1,
+            rng.randint(1, limit),
+            rng.randint(1, max(1, capacity)),
+            max(1, capacity // 2),
+        )
+    )
     removed = frozenset()
     need = target
     while need > 0:

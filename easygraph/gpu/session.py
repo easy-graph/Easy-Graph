@@ -7,13 +7,14 @@ use the same check. Backend numerical contracts remain attached to each result.
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import operator
+
 from contextlib import nullcontext
 from dataclasses import dataclass
 from threading import RLock
 from typing import Any
-import hashlib
-import json
-import operator
 
 from easygraph._gpu_context import require_cuda_visibility
 
@@ -42,9 +43,17 @@ class OperatorSpec:
 
 OPERATORS = {
     "bfs": OperatorSpec("bfs", ("topology", "outgoing"), ("frontier", "distance")),
-    "sssp": OperatorSpec("sssp", ("topology", "outgoing", "weights"), ("frontier", "distance")),
-    "pr": OperatorSpec("pr", ("topology", "incoming", "out_degree"), ("rank", "residual")),
-    "weighted_pr": OperatorSpec("weighted_pr", ("topology", "incoming", "weights", "out_strength"), ("rank", "residual")),
+    "sssp": OperatorSpec(
+        "sssp", ("topology", "outgoing", "weights"), ("frontier", "distance")
+    ),
+    "pr": OperatorSpec(
+        "pr", ("topology", "incoming", "out_degree"), ("rank", "residual")
+    ),
+    "weighted_pr": OperatorSpec(
+        "weighted_pr",
+        ("topology", "incoming", "weights", "out_strength"),
+        ("rank", "residual"),
+    ),
     "wcc": OperatorSpec("wcc", ("topology", "undirected"), ("labels",)),
 }
 
@@ -58,25 +67,39 @@ def _identity(graph):
     Observational provenance and materialized generations are deliberately
     excluded: preparing a valid representation must preserve request identity.
     """
-    value = {"graph_id": graph.graph_id, "scope": graph.identity_scope,
-             "backend": graph.backend, "nodes": graph.node_domain.to_dict(),
-             "directed": graph.directed, "weighted": graph.weighted}
+    value = {
+        "graph_id": graph.graph_id,
+        "scope": graph.identity_scope,
+        "backend": graph.backend,
+        "nodes": graph.node_domain.to_dict(),
+        "directed": graph.directed,
+        "weighted": graph.weighted,
+    }
     if graph.backend == "managed":
-        value["version"] = [graph.version.ref_generation,
-                            graph.version.logical_revision]
+        value["version"] = [
+            graph.version.ref_generation,
+            graph.version.logical_revision,
+        ]
     elif graph.backend == "native":
         value["version"] = graph.version.ref_generation
         if graph.provenance.get("snapshot_storage") == "native_memory":
             snapshot = graph.provenance.get("snapshot_document_sha256")
-            if not isinstance(snapshot, str) or len(snapshot) != 64 or any(c not in "0123456789abcdef" for c in snapshot):
-                raise ValueError("Native memory snapshot requires its real document SHA-256")
+            if (
+                not isinstance(snapshot, str)
+                or len(snapshot) != 64
+                or any(c not in "0123456789abcdef" for c in snapshot)
+            ):
+                raise ValueError(
+                    "Native memory snapshot requires its real document SHA-256"
+                )
             value["native_memory_snapshot"] = snapshot
         else:
             value["manifest"] = graph.provenance["manifest_document_sha256"]
     else:
         raise ValueError("Unsupported semantic graph descriptor")
-    return hashlib.sha256(json.dumps(value, sort_keys=True,
-                                    separators=(",", ":")).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -91,10 +114,10 @@ class OperatorRequest:
 class Session:
     """One owner for explicit graph operations and their lifetime checks.
 
-Public factories never choose a different backend on failure. Native uses
-partition manifests and per-device retained-state budgets. Arena uses owned
-COO inputs and a single backing-allocation budget. The distinct budget meanings
-are exposed by ``capabilities`` and ``inventory``.
+    Public factories never choose a different backend on failure. Native uses
+    partition manifests and per-device retained-state budgets. Arena uses owned
+    COO inputs and a single backing-allocation budget. The distinct budget meanings
+    are exposed by ``capabilities`` and ``inventory``.
     """
 
     def __init__(self, backend, *, kind):
@@ -110,8 +133,17 @@ are exposed by ``capabilities`` and ``inventory``.
         self._snapshot_leases = set()
 
     @classmethod
-    def create(cls, inputs, *, devices=(0,), state_model="static",
-               algorithms=("bfs", "sssp", "wcc", "pr"), budget_bytes=None, input_format=None, **options):
+    def create(
+        cls,
+        inputs,
+        *,
+        devices=(0,),
+        state_model="static",
+        algorithms=("bfs", "sssp", "wcc", "pr"),
+        budget_bytes=None,
+        input_format=None,
+        **options,
+    ):
         """Create the route selected by a fixed workload capability policy.
 
         Use ``plan_session`` to inspect the decision without importing CUDA.
@@ -134,18 +166,29 @@ are exposed by ``capabilities`` and ``inventory``.
         Fixed-backend scaling should use ``Session.native`` for every GPU count.
         """
         from ._dispatch import plan_session
-        plan = plan_session(devices=devices, state_model=state_model, algorithms=algorithms,
-                            input_format=input_format)
+
+        plan = plan_session(
+            devices=devices,
+            state_model=state_model,
+            algorithms=algorithms,
+            input_format=input_format,
+        )
         if plan.backend == "arena":
             if budget_bytes is None:
-                raise ValueError("The single-device arena requires explicit budget_bytes")
-            if plan.input_kind == 'owned_csr':
-                options['input_format'] = 'csr'
-            result = cls.arena(inputs, budget_bytes=budget_bytes,
-                               device=plan.devices[0], **options)
+                raise ValueError(
+                    "The single-device arena requires explicit budget_bytes"
+                )
+            if plan.input_kind == "owned_csr":
+                options["input_format"] = "csr"
+            result = cls.arena(
+                inputs, budget_bytes=budget_bytes, device=plan.devices[0], **options
+            )
         else:
             if budget_bytes is not None:
-                raise ValueError("Native retained-state budgets use per-device budgets, not budget_bytes")
+                raise ValueError(
+                    "Native retained-state budgets use per-device budgets, not"
+                    " budget_bytes"
+                )
             result = cls.native(inputs, devices=plan.devices, **options)
         result.dispatch_plan = plan
         return result
@@ -188,12 +231,21 @@ are exposed by ``capabilities`` and ``inventory``.
         supported. "owned" requires them and "legacy" runs the legacy route.
         """
         from ._dynamic import DynamicNativeSession
+
         options.setdefault("route", "lease_sparse")
         return cls._open_native(DynamicNativeSession, manifests, devices, cpp, options)
 
     @classmethod
-    def native_static(cls, manifests, *, devices=(0,), cpp=None,
-                      sssp_encoding='u8_exact_u32_exact', sssp_delta_rule='fixed16', **options):
+    def native_static(
+        cls,
+        manifests,
+        *,
+        devices=(0,),
+        cpp=None,
+        sssp_encoding="u8_exact_u32_exact",
+        sssp_delta_rule="fixed16",
+        **options,
+    ):
         """Create immutable native inputs with one explicit exact SSSP policy.
 
         Compact encoding accepts original FP64 integer weights in [0,255]
@@ -217,12 +269,21 @@ are exposed by ``capabilities`` and ``inventory``.
         ``Session.native`` retains its FP64 dynamic/lease execution contract.
         """
         from ._static_native import StaticNativeSession
+
         options.update(sssp_encoding=sssp_encoding, sssp_delta_rule=sssp_delta_rule)
         return cls._open_native(StaticNativeSession, manifests, devices, cpp, options)
 
     @classmethod
-    def arena(cls, graphs, *, budget_bytes, device=0,
-              pr_tolerance_l1=1e-6, pr_max_iter=10000, input_format='coo'):
+    def arena(
+        cls,
+        graphs,
+        *,
+        budget_bytes,
+        device=0,
+        pr_tolerance_l1=1e-6,
+        pr_max_iter=10000,
+        input_format="coo",
+    ):
         """Create one bounded arena with an explicit PageRank stopping contract.
 
         ``pr_tolerance_l1`` bounds the sum of consecutive-iterate differences,
@@ -232,8 +293,8 @@ are exposed by ``capabilities`` and ``inventory``.
         ``input_format='csr'`` accepts canonical outgoing CSR as documented by
         ``create``; it does not infer symmetry or add reverse arcs.
         """
-        if input_format not in ('coo', 'csr'):
-            raise ValueError('Arena input_format must be coo or csr')
+        if input_format not in ("coo", "csr"):
+            raise ValueError("Arena input_format must be coo or csr")
         if isinstance(device, bool):
             raise ValueError("device must be a nonnegative integer")
         device = operator.index(device)
@@ -241,12 +302,18 @@ are exposed by ``capabilities`` and ``inventory``.
             raise ValueError("device must be a nonnegative integer")
         require_cuda_visibility()
         import cupy as cp
+
         from ._core import CoreManagedSession
+
         with cp.cuda.Device(device):
-            options = {'input_format': 'csr'} if input_format == 'csr' else {}
-            backend = CoreManagedSession(graphs, budget_bytes=budget_bytes,
-                                     pr_tolerance_l1=pr_tolerance_l1,
-                                     pr_max_iter=pr_max_iter, **options)
+            options = {"input_format": "csr"} if input_format == "csr" else {}
+            backend = CoreManagedSession(
+                graphs,
+                budget_bytes=budget_bytes,
+                pr_tolerance_l1=pr_tolerance_l1,
+                pr_max_iter=pr_max_iter,
+                **options,
+            )
         result = cls(backend, kind="arena")
         result._device = device
         return result
@@ -263,6 +330,7 @@ are exposed by ``capabilities`` and ``inventory``.
             self._open()
         if self.kind == "arena":
             import cupy as cp
+
             return cp.cuda.Device(self._device)
         return nullcontext()
 
@@ -275,18 +343,28 @@ are exposed by ``capabilities`` and ``inventory``.
             params = dict(parameters or {})
             if algorithm in ("bfs", "sssp"):
                 from ._bridge import source_parameter
+
                 params = {"source": source_parameter(params)}
             elif algorithm in ("pr", "weighted_pr") and self.kind == "native":
                 from ._native_options import _rank_parameters
+
                 n = len(self._backend.nodes[graph_id]) if "nstart" in params else None
                 params = _rank_parameters(params, n)
-            elif algorithm == "wcc" and self.kind == "native" and params == {"projection": "weak"}:
+            elif (
+                algorithm == "wcc"
+                and self.kind == "native"
+                and params == {"projection": "weak"}
+            ):
                 pass
             elif params:
                 raise ValueError("This backend exposes its fixed PR/WCC contract")
-            return OperatorRequest(self.session_id, graph_id,
-                                   _identity(self._backend.describe(graph_id)),
-                                   OPERATORS[algorithm], tuple(sorted(params.items())))
+            return OperatorRequest(
+                self.session_id,
+                graph_id,
+                _identity(self._backend.describe(graph_id)),
+                OPERATORS[algorithm],
+                tuple(sorted(params.items())),
+            )
 
     def execute(self, request, *, _logical=None):
         with self._lock, self._device_context():
@@ -299,15 +377,26 @@ are exposed by ``capabilities`` and ``inventory``.
                 raise ValueError("Unknown operator dependency contract")
             if request.graph_id in getattr(self._backend, "_retired_names", ()):
                 raise StaleRequestError("Snapshot was dropped after request creation")
-            if _identity(self._backend.describe(request.graph_id)) != request.snapshot_identity:
-                raise StaleRequestError("Graph changed after request creation; create a new request")
+            if (
+                _identity(self._backend.describe(request.graph_id))
+                != request.snapshot_identity
+            ):
+                raise StaleRequestError(
+                    "Graph changed after request creation; create a new request"
+                )
             options = {} if _logical is None else {"logical": _logical}
-            result = self._backend.query(request.graph_id, request.spec.name,
-                                         dict(request.parameters), **options)
-            if result.graph is None or _identity(result.graph) != request.snapshot_identity:
+            result = self._backend.query(
+                request.graph_id, request.spec.name, dict(request.parameters), **options
+            )
+            if (
+                result.graph is None
+                or _identity(result.graph) != request.snapshot_identity
+            ):
                 raise RuntimeError("Executor returned a different graph version")
             if result.values.flags.writeable or not result.values.flags.owndata:
-                raise RuntimeError("Executor must return independent immutable host values")
+                raise RuntimeError(
+                    "Executor must return independent immutable host values"
+                )
             return result
 
     def query(self, graph_id, algorithm, parameters=None):
@@ -326,16 +415,21 @@ are exposed by ``capabilities`` and ``inventory``.
         Other policies and unbudgeted sessions read one job at a time.
         """
         from ._sequence import sequence
+
         return sequence(self, jobs, lookahead)
 
     def update(self, graph_id, batch):
         with self._lock, self._device_context():
             self._open()
             if self.kind != "arena":
-                raise NotImplementedError("Native snapshots use commit_weights/register_snapshot")
+                raise NotImplementedError(
+                    "Native snapshots use commit_weights/register_snapshot"
+                )
             return self._backend.update(graph_id, batch)
 
-    def commit_weights(self, base_name, new_name, updates, directory=None, *, storage='files'):
+    def commit_weights(
+        self, base_name, new_name, updates, directory=None, *, storage="files"
+    ):
         """Commit absolute weights to a new immutable snapshot.
 
         An update iterator may read existing snapshots. It cannot register,
@@ -345,7 +439,9 @@ are exposed by ``capabilities`` and ``inventory``.
             self._open()
             if self.kind != "native":
                 raise NotImplementedError("Arena graphs use update")
-            return self._backend.commit_weights(base_name, new_name, updates, directory, storage=storage)
+            return self._backend.commit_weights(
+                base_name, new_name, updates, directory, storage=storage
+            )
 
     def partition_array(self, graph_id, partition, column, *, start=0, stop=None):
         """Copy one native snapshot column, including any committed edits.
@@ -367,7 +463,9 @@ are exposed by ``capabilities`` and ``inventory``.
         with self._lock:
             self._open()
             if self.kind != "native":
-                raise NotImplementedError("Native manifest registration requires native backend")
+                raise NotImplementedError(
+                    "Native manifest registration requires native backend"
+                )
             return self._backend.register_snapshot(name, manifest)
 
     def free_memory(self, *snapshots, dry_run=False):
@@ -386,8 +484,13 @@ are exposed by ``capabilities`` and ``inventory``.
             if self.kind != "native" or not hasattr(self._backend, "release"):
                 raise NotImplementedError("Only native sessions support free_memory")
             from ._free_memory import free_memory
+
             report = free_memory(self._backend, snapshots, dry_run)
-            if not dry_run and not snapshots and getattr(self._backend, "transfer_cache_bytes", 0):
+            if (
+                not dry_run
+                and not snapshots
+                and getattr(self._backend, "transfer_cache_bytes", 0)
+            ):
                 self._backend.cpp.cpp_egmgpu_set_weight_transfer_cache(
                     self._backend.devices, self._backend.transfer_cache_bytes
                 )
@@ -406,7 +509,9 @@ are exposed by ``capabilities`` and ``inventory``.
         with self._lock:
             self._open()
             if self.kind != "native" or not hasattr(self._backend, "drop_snapshot"):
-                raise NotImplementedError("Only Session.native has mutable registration")
+                raise NotImplementedError(
+                    "Only Session.native has mutable registration"
+                )
             if any(r.snapshot == name and not r.closed for r in self._snapshot_leases):
                 raise RuntimeError("A reader still holds this snapshot")
             return self._backend.drop_snapshot(name)
@@ -421,6 +526,7 @@ are exposed by ``capabilities`` and ``inventory``.
         serialized. Closing the session also closes all its readers.
         """
         from ._snapshot_lease import acquire_snapshot_lease
+
         with self._lock:
             self._open()
             if self.kind != "native" or not hasattr(self._backend, "_snapshot_lineage"):
@@ -433,14 +539,18 @@ are exposed by ``capabilities`` and ``inventory``.
         with self._lock:
             self._open()
             if self.kind != "native":
-                raise NotImplementedError("Explicit native view retention requires native backend")
+                raise NotImplementedError(
+                    "Explicit native view retention requires native backend"
+                )
             return self._backend.retain_snapshot(name)
 
     def release_snapshot(self, name):
         with self._lock:
             self._open()
             if self.kind != "native":
-                raise NotImplementedError("Explicit native view retention requires native backend")
+                raise NotImplementedError(
+                    "Explicit native view retention requires native backend"
+                )
             return self._backend.release_snapshot(name)
 
     def capabilities(self):
@@ -451,15 +561,22 @@ are exposed by ``capabilities`` and ``inventory``.
     def inventory(self):
         with self._lock:
             self._open()
-            return (self._backend.resource_inventory() if self.kind == "native"
-                    else self._backend.snapshot())
+            return (
+                self._backend.resource_inventory()
+                if self.kind == "native"
+                else self._backend.snapshot()
+            )
 
     def close(self):
         with self._lock, self._device_context(closing=True):
             if not self.closed:
                 # A rejected close from an update iterator must leave readers open.
-                if self._snapshot_leases and getattr(self._backend, "_writing_registry", False):
-                    raise RuntimeError("Cannot close the session during a snapshot registry change")
+                if self._snapshot_leases and getattr(
+                    self._backend, "_writing_registry", False
+                ):
+                    raise RuntimeError(
+                        "Cannot close the session during a snapshot registry change"
+                    )
                 for lease in tuple(self._snapshot_leases):
                     lease.close()
                 try:

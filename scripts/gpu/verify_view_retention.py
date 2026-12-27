@@ -8,7 +8,9 @@ each distinct request signature with rational arithmetic. No GPU is needed.
 import argparse
 import json
 import random
-from collections import Counter, defaultdict
+
+from collections import Counter
+from collections import defaultdict
 from fractions import Fraction
 from itertools import accumulate
 from types import SimpleNamespace

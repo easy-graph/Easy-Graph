@@ -5,8 +5,9 @@ import unittest
 from importlib.util import find_spec
 from unittest.mock import patch
 
-import easygraph as eg
 import numpy as np
+
+import easygraph as eg
 
 from easygraph.functions.graph_embedding.node2vec import simulate_walks
 

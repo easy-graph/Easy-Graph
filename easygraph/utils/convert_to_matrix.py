@@ -261,7 +261,9 @@ def to_numpy_matrix(G, edge_sign=1.0, not_edge_sign=0.0):
     return M
 
 
-def from_numpy_array(A, parallel_edges=False, create_using=None, edge_attribute="weight"):
+def from_numpy_array(
+    A, parallel_edges=False, create_using=None, edge_attribute="weight"
+):
     """Returns a graph from a 2D NumPy array.
 
     The 2D NumPy array is interpreted as an adjacency matrix for the graph.
@@ -401,9 +403,7 @@ def _graph_from_array(
             for u, v in edges
         )
     elif python_type is int and G.is_multigraph() and parallel_edges:
-        triples = (
-            (u, v, {"weight": 1}) for u, v in edges for _ in range(A[u, v])
-        )
+        triples = ((u, v, {"weight": 1}) for u, v in edges for _ in range(A[u, v]))
     else:
         triples = ((u, v, {edge_attribute: python_type(A[u, v])}) for u, v in edges)
     if labels is not None:
@@ -613,10 +613,9 @@ def _read_table_rows(g, frame, records, weight=()):
         else:
             g.add_edges_from(rows)
 
-    if (
-        type(frame) is not getattr(sys.modules.get("pandas"), "DataFrame", None)
-        or observed(g)
-    ):
+    if type(frame) is not getattr(
+        sys.modules.get("pandas"), "DataFrame", None
+    ) or observed(g):
         add(records)
         return
     for block in _edge_batches(records):

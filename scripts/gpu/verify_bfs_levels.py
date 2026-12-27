@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+
 from collections import deque
 from contextlib import contextmanager
 
@@ -84,11 +85,17 @@ def check(devices, case):
                 if previous is not None and previous != trace:
                     raise AssertionError("Frontier history changed across local modes")
                 previous = trace
-                if data["reachable_vertex_count"] != sum(levels) or data["iterations"] != len(levels):
-                    raise AssertionError("Incorrect BFS reachability or iteration count")
+                if data["reachable_vertex_count"] != sum(levels) or data[
+                    "iterations"
+                ] != len(levels):
+                    raise AssertionError(
+                        "Incorrect BFS reachability or iteration count"
+                    )
                 batches = data["bfs_local_sparse_batches"]
                 local = data["bfs_local_sparse_levels"]
-                if not 0 <= batches <= local <= len(levels) or bool(batches) != bool(local):
+                if not 0 <= batches <= local <= len(levels) or bool(batches) != bool(
+                    local
+                ):
                     raise AssertionError(("Invalid local BFS counters", batches, local))
                 if len(devices) > 1 or case == "small" or not enabled:
                     if batches or local:
@@ -99,17 +106,21 @@ def check(devices, case):
                     if case == "chain" and (batches < 3 or local != len(levels)):
                         raise AssertionError("Chain did not use all local levels")
                     if case == "dense" and source == 0:
-                        if local == len(levels) or not any(t["frontier_kind"] == "dense" for t in trace):
+                        if local == len(levels) or not any(
+                            t["frontier_kind"] == "dense" for t in trace
+                        ):
                             raise AssertionError("Missing sparse-to-dense handoff")
-                rows.append({
-                    "devices": devices,
-                    "graph": case,
-                    "source": source,
-                    "enabled": enabled,
-                    "levels": len(levels),
-                    "batches": batches,
-                    "fused_levels": local,
-                })
+                rows.append(
+                    {
+                        "devices": devices,
+                        "graph": case,
+                        "source": source,
+                        "enabled": enabled,
+                        "levels": len(levels),
+                        "batches": batches,
+                        "fused_levels": local,
+                    }
+                )
     return rows
 
 
@@ -130,16 +141,23 @@ def check_gather(devices, levels):
             np.testing.assert_array_equal(result.values, expected)
             data = result.backend_metrics
             size = width if pack else 8
-            if data["bfs_gather_element_bytes"] != size or data["output_gather_bytes"] != n * size:
+            if (
+                data["bfs_gather_element_bytes"] != size
+                or data["output_gather_bytes"] != n * size
+            ):
                 raise AssertionError("Incorrect BFS gather width or payload")
             if data["reachable_vertex_count"] != levels or data["iterations"] != levels:
-                raise AssertionError("Incorrect BFS gather reachability or iteration count")
-            records.append({
-                "levels": levels,
-                "devices": devices,
-                "packed": pack,
-                "gather_bytes": data["output_gather_bytes"],
-            })
+                raise AssertionError(
+                    "Incorrect BFS gather reachability or iteration count"
+                )
+            records.append(
+                {
+                    "levels": levels,
+                    "devices": devices,
+                    "packed": pack,
+                    "gather_bytes": data["output_gather_bytes"],
+                }
+            )
     return records
 
 
@@ -165,7 +183,7 @@ def main():
         if not required or not all(r["batches"] > 0 for r in required):
             raise AssertionError("Expected local BFS batches on one GPU")
     for count in args.counts:
-        for levels in ((2, 254, 255, 65534, 65535) if count == 1 else (2, 255)):
+        for levels in (2, 254, 255, 65534, 65535) if count == 1 else (2, 255):
             rows.extend(check_gather(tuple(range(count)), levels))
     print(json.dumps(rows, allow_nan=False))
 

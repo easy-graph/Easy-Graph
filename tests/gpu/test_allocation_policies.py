@@ -8,11 +8,9 @@ import pytest
 
 from easygraph.gpu import retention_budgets
 from easygraph.gpu._budgets import native_options
-from easygraph.gpu._controller import (
-    StateSwitchController,
-    predict_release,
-    release_closure,
-)
+from easygraph.gpu._controller import StateSwitchController
+from easygraph.gpu._controller import predict_release
+from easygraph.gpu._controller import release_closure
 from easygraph.gpu._native import _owned_output_enabled
 
 
@@ -40,17 +38,19 @@ def inventory():
     for size, keys in ((106, "pqc"), (13, "p"), (15, "q"), (22, "s"), (29, "t")):
         catalog = "c" in keys
         ext = len(keys) - 1 if catalog else 0
-        allocations.append({
-            "allocation_id": keys,
-            "owners": list(keys),
-            "device_id": 0,
-            "bytes": size,
-            "catalog_retained": catalog,
-            "catalog_external_references": ext,
-            "inventoried_shared_references": ext,
-            "untracked_shared_references": 0,
-            "catalog_only_idle": False,
-        })
+        allocations.append(
+            {
+                "allocation_id": keys,
+                "owners": list(keys),
+                "device_id": 0,
+                "bytes": size,
+                "catalog_retained": catalog,
+                "catalog_external_references": ext,
+                "inventoried_shared_references": ext,
+                "untracked_shared_references": 0,
+                "catalog_only_idle": False,
+            }
+        )
     return {
         "device_id": 0,
         "owners": owners,
@@ -59,12 +59,18 @@ def inventory():
     }
 
 
-@pytest.mark.parametrize("defect", [None, "missing", "flag", "idle", "unknown", "extra_catalog", "lease"])
+@pytest.mark.parametrize(
+    "defect", [None, "missing", "flag", "idle", "unknown", "extra_catalog", "lease"]
+)
 def test_trim_only_idle_catalog_allocations_before_ranking(defect):
     row = inventory()
     idle = dict(
-        row["allocations"][0], allocation_id="idle", owners=["c"], bytes=11,
-        catalog_external_references=0, inventoried_shared_references=0,
+        row["allocations"][0],
+        allocation_id="idle",
+        owners=["c"],
+        bytes=11,
+        catalog_external_references=0,
+        inventoried_shared_references=0,
         catalog_only_idle=True,
     )
     row["allocations"].append(idle)
@@ -85,7 +91,11 @@ def test_trim_only_idle_catalog_allocations_before_ranking(defect):
         row["owners"][2]["active_leases"] = 1
 
     def snapshot(r):
-        return dict(per_device=[r], devices=[0], managed_resident_bytes=r["managed_resident_bytes"])
+        return dict(
+            per_device=[r],
+            devices=[0],
+            managed_resident_bytes=r["managed_resident_bytes"],
+        )
 
     actions = []
 
@@ -273,15 +283,17 @@ def test_incremental_unions_match_physical_holder_sets():
         ("idle", 9, "c"),
     ]:
         count = len(holders) - 1
-        row["allocations"].append({
-            **template,
-            "allocation_id": key,
-            "bytes": size,
-            "owners": list(holders),
-            "catalog_external_references": count,
-            "inventoried_shared_references": count,
-            "catalog_only_idle": count == 0,
-        })
+        row["allocations"].append(
+            {
+                **template,
+                "allocation_id": key,
+                "bytes": size,
+                "owners": list(holders),
+                "catalog_external_references": count,
+                "inventoried_shared_references": count,
+                "catalog_only_idle": count == 0,
+            }
+        )
         row["managed_resident_bytes"] += size
 
     for protected in ("", "p", "s", "q", "t"):

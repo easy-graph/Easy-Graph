@@ -25,7 +25,9 @@ def _weights(graph, group):
 
 def real_dtype(dtype):
     """Compute real graph factors at the working precision, at least float32."""
-    return torch.float64 if dtype in (torch.float64, torch.complex128) else torch.float32
+    return (
+        torch.float64 if dtype in (torch.float64, torch.complex128) else torch.float32
+    )
 
 
 def vector(graph, group, name, dtype=None):

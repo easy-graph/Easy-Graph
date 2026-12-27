@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph._gpu_context import call_without_gpu
 from easygraph._gpu_context import cuda_devices_hidden
 from easygraph._gpu_context import gpu_runtime_enabled
@@ -111,5 +112,7 @@ def test_closeness_large_finite_distances(monkeypatch, edges, cost, scaled, bc):
     # Uniform costs scale closeness inversely. Compare in unit-edge lengths
     # so even a subnormal expected score cannot pass as zero.
     for result in (scores, pair.last("closeness")):
-        np.testing.assert_allclose(np.asarray(result) * cost, scaled, rtol=5e-15, atol=0)
+        np.testing.assert_allclose(
+            np.asarray(result) * cost, scaled, rtol=5e-15, atol=0
+        )
     np.testing.assert_array_equal(pair.last("bc"), bc)

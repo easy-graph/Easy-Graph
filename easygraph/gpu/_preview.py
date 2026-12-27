@@ -10,9 +10,9 @@ from . import _cooperative as engine
 from ._operations import EGO_NAMES
 from ._operations import array_mode
 from ._pipeline import _PATHS
-from ._planner import _NoPlacement
 from ._planner import _device_memory
 from ._planner import _eligible
+from ._planner import _NoPlacement
 from ._planner import _ordinary_reason
 from ._planner import _planning_inventory
 from ._planner import _profile
@@ -128,7 +128,8 @@ def _device_peaks(steps, peaks, cycles, keep, inventory, offline):
 
 def _owned_steps(config, graph, layouts, steps, inv, single_use):
     """Price only layouts the owned-graph compiler can actually request."""
-    from ._compact_dispatch import eligible, snapshot_storage
+    from ._compact_dispatch import eligible
+    from ._compact_dispatch import snapshot_storage
 
     if not steps or not steps[0].devices or not 0 < len(graph) <= 1 << 27:
         return steps
@@ -157,16 +158,19 @@ def _owned_steps(config, graph, layouts, steps, inv, single_use):
     ):
         return steps
     return _snapshot_steps(
-        (graph, native, plan), steps, inv, bool(config.requested),
-        owned=True, transient=storage[1] or pair,
+        (graph, native, plan),
+        steps,
+        inv,
+        bool(config.requested),
+        owned=True,
+        transient=storage[1] or pair,
     )
 
 
-def _snapshot_steps(
-    snapshot, steps, inv, explicit, *, owned=False, transient=True
-):
+def _snapshot_steps(snapshot, steps, inv, explicit, *, owned=False, transient=True):
     """Do not quote a sharded working estimate for a replicated snapshot."""
-    from ._upload import _pair_factory, _snapshot_floor
+    from ._upload import _pair_factory
+    from ._upload import _snapshot_floor
 
     if not steps or not steps[0].devices:
         return steps
@@ -185,7 +189,11 @@ def _snapshot_steps(
         return steps
     # Only borrowed undirected rows need costs to verify reverse arcs.
     verify_reverse = not owned and not graph.is_directed()
-    cost = graph._weight if verify_reverse or any(k.get("weighted") for _, k in plan) else None
+    cost = (
+        graph._weight
+        if verify_reverse or any(k.get("weighted") for _, k in plan)
+        else None
+    )
     need = _snapshot_floor(graph, cost, plan)
     if need is None or any((d.free_bytes or 0) < need for d in cards.values()):
         return steps
@@ -195,7 +203,8 @@ def _snapshot_steps(
     detail = f", allow {need / (1 << 20):,.1f} MiB free per GPU for a {kind} snapshot"
     return [
         replace(step, memory_per_device=need, reason=step.reason + detail)
-        if step.memory_per_device < need else step
+        if step.memory_per_device < need
+        else step
         for step in steps
     ]
 
@@ -224,16 +233,27 @@ def preview(
     offline = getattr(inv, "telemetry", None) == "snapshot"
     dense = array_mode(output)
     pinned = config.requested
-    if output == "cupy" and not offline and not inv.devices and engine.cuda_devices_hidden():
-        raise _NoPlacement("output='cupy' requires a visible GPU under CUDA_VISIBLE_DEVICES")
+    if (
+        output == "cupy"
+        and not offline
+        and not inv.devices
+        and engine.cuda_devices_hidden()
+    ):
+        raise _NoPlacement(
+            "output='cupy' requires a visible GPU under CUDA_VISIBLE_DEVICES"
+        )
     # A live CuPy runtime can work without independent driver telemetry.
     unconfirmed = output == "cupy" and not offline and not inv.devices and inv.cupy
     available = {
-        d.id: d for d in inv.devices if _supported(inv, d) and d.id not in config.rejected
+        d.id: d
+        for d in inv.devices
+        if _supported(inv, d) and d.id not in config.rejected
     }
     if pinned and not unconfirmed and not set(pinned).issubset(available):
         if offline:
-            raise ValueError("Explicit IDs must be compatible idle GPUs in the snapshot")
+            raise ValueError(
+                "Explicit IDs must be compatible idle GPUs in the snapshot"
+            )
         raise ValueError("Explicit GPU IDs must be compatible visible CUDA devices")
     layout = (
         _assignment(config, graphs, layouts or jobs, changes, dense, inv, fuse=fuse)
@@ -245,8 +265,10 @@ def preview(
     peaks = {}
     device_results = output == "cupy" and not unconfirmed
     # Only the centrality workspace depends on sampled distances.
-    sizing_only = pinned and config.estimate is None and not any(
-        job and job[2] in ("bc", "closeness") for job in jobs
+    sizing_only = (
+        pinned
+        and config.estimate is None
+        and not any(job and job[2] in ("bc", "closeness") for job in jobs)
     )
     transient_csr = False
     if snapshot is not None:
@@ -254,7 +276,9 @@ def preview(
         predicted = request._profile(native) if not pinned else None
         if predicted is not None:
             profiles[id(graphs[0])] = predicted
-            transient_csr = len(calls) == 1 and sum(calls.values()) == len(layouts or jobs) * cycles
+            transient_csr = (
+                len(calls) == 1 and sum(calls.values()) == len(layouts or jobs) * cycles
+            )
         elif not pinned:
             snapshot = None
     updated = False
@@ -274,23 +298,31 @@ def preview(
                 and not hasattr(graph, "_gpu_csr")
             ):
                 raise _NoPlacement(
-                    "Rebuild the GraphC/DiGraphC extension to support GPU devices or count."
+                    "Rebuild the GraphC/DiGraphC extension to support GPU devices or"
+                    " count."
                 )
             if output == "cupy":
-                raise _NoPlacement(f"output='cupy' needs a CUDA placement for {op} ({reason})")
+                raise _NoPlacement(
+                    f"output='cupy' needs a CUDA placement for {op} ({reason})"
+                )
             steps.append(PlannedStep(op, slot, (), 0, reason, size))
             continue
         if unconfirmed:
-            reason = "Cannot confirm a CUDA placement for output='cupy' without telemetry"
+            reason = (
+                "Cannot confirm a CUDA placement for output='cupy' without telemetry"
+            )
             steps.append(PlannedStep(op, slot, (), 0, reason, size))
             continue
         if (
-            position - 1 in paths and steps[-1].devices
+            position - 1 in paths
+            and steps[-1].devices
             and (not paths[position - 1][2] or (changes is None and not graph._nonunit))
         ):
             steps.append(
                 replace(
-                    steps[-1], operation=op, array_bytes=size,
+                    steps[-1],
+                    operation=op,
+                    array_bytes=size,
                     reason="Can share the preceding BFS traversal on unit costs",
                 )
             )
@@ -312,12 +344,16 @@ def preview(
             profile = profiles[key]
         elif sizing_only and op in _PATHS and getattr(graph, "_compact_csr", False):
             profile = _PathSize(
-                len(graph), len(graph._col), graph._weight_bytes,
+                len(graph),
+                len(graph._col),
+                graph._weight_bytes,
                 graph._weight is not None and not graph._nonunit,
             )
         else:
             profile = profiles[key] = (
-                _profile(graph, sizing_only=True) if sizing_only else graph_profile(graph)
+                _profile(graph, sizing_only=True)
+                if sizing_only
+                else graph_profile(graph)
             )
         editing = updated and graph is graphs[0]
         if editing and getattr(graph, "_compact_csr", False):
@@ -341,9 +377,9 @@ def preview(
                 layout_calls=calls.get((key, op), 0),
                 preload_weights=preload_weights,
                 transient_csr=transient_csr,
-                measured={} if editing or offline else _lookup(
-                    graph, op, params if op == "lcc" else sizing, dense, inv
-                ),
+                measured={}
+                if editing or offline
+                else _lookup(graph, op, params if op == "lcc" else sizing, dense, inv),
             )
             devices, reason = plan.devices, plan.reason
             if layout and any(c.devices == (layout[slot],) for c in plan.candidates):
@@ -361,7 +397,9 @@ def preview(
                     f"output='cupy' needs a CUDA placement for {op} ({reason})"
                 )
         if pinned or (len(devices) > 1 and (device_results or op == "closeness")):
-            required = _device_memory(profile, op, sizing, dense, devices, available, memory)
+            required = _device_memory(
+                profile, op, sizing, dense, devices, available, memory
+            )
             memory = max(required)
             if min(required) < memory:
                 peaks[len(steps)] = required

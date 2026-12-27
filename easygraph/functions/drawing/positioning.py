@@ -284,7 +284,10 @@ def kamada_kawai_layout(
         else:
             initial = dict(zip(G, np.linspace(0, 1, nNodes)[:, None]))
         if pos is not None:
-            warn("Using default starting positions for nodes without coordinates.", stacklevel=2)
+            warn(
+                "Using default starting positions for nodes without coordinates.",
+                stacklevel=2,
+            )
             initial.update(pos)
         pos = initial
     pos_arr = np.asarray([pos[n] for n in G], dtype=float)
@@ -330,7 +333,10 @@ def _kamada_kawai_costfn(pos_vec, np, invdist, meanweight, dim):
     nodesep = np.linalg.norm(delta, axis=-1)
     # Coincident starting positions have no preferred direction.
     direction = np.divide(
-        delta, nodesep[..., None], out=np.zeros_like(delta), where=nodesep[..., None] > 0
+        delta,
+        nodesep[..., None],
+        out=np.zeros_like(delta),
+        where=nodesep[..., None] > 0,
     )
 
     offset = nodesep * invdist - 1.0

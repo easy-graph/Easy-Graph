@@ -4,9 +4,11 @@ import argparse
 import hashlib
 import json
 import os
+
 from unittest.mock import patch
 
 import numpy as np
+
 import easygraph as eg
 
 

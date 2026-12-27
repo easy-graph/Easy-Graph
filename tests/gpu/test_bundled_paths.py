@@ -1,5 +1,6 @@
 """The GPU used for an occupancy check must also own the launch."""
 import sys
+
 from types import SimpleNamespace
 
 import pytest
@@ -41,11 +42,15 @@ def virtual_cuda(tmp_path, monkeypatch):
             log.append((state.device, name))
             if isinstance(state.mode, int):
                 raise DriverError(state.mode)
-            return Function(state.device, state.mode != "ordinary", state.mode == "failed")
+            return Function(
+                state.device, state.mode != "ordinary", state.mode == "failed"
+            )
 
     driver = SimpleNamespace(CUDADriverError=DriverError)
     cuda = SimpleNamespace(runtime=runtime, driver=driver)
-    monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace(cuda=cuda, RawModule=Module))
+    monkeypatch.setitem(
+        sys.modules, "cupy", SimpleNamespace(cuda=cuda, RawModule=Module)
+    )
     monkeypatch.setattr(paths, "_BUNDLE", image)
     paths._load.cache_clear()
     yield state

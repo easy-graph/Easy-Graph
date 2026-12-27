@@ -1,7 +1,8 @@
 """Corner cases for basic Graph edge insertion."""
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 
 def test_iter():

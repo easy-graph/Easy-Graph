@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
@@ -22,12 +23,36 @@ def test_bfs_host_guards(tmp_path):
     if Path(compiler).stem.lower() in ("cl", "clang-cl"):
         flags = ["/EHsc", f"/I{root}", f"/I{runtime}", f"/I{tmp_path}", f"/Fe{binary}"]
     else:
-        flags = ["-std=c++11", "-pthread", "-I", root, "-I", runtime, "-I", tmp_path, "-o", binary]
-    subprocess.run([compiler, *flags, source, runtime / "partitioned_bfs_plan.cpp",
-                    runtime / "runtime_types.cpp"], cwd=tmp_path, check=True)
+        flags = [
+            "-std=c++11",
+            "-pthread",
+            "-I",
+            root,
+            "-I",
+            runtime,
+            "-I",
+            tmp_path,
+            "-o",
+            binary,
+        ]
+    subprocess.run(
+        [
+            compiler,
+            *flags,
+            source,
+            runtime / "partitioned_bfs_plan.cpp",
+            runtime / "runtime_types.cpp",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
     for reuse in ("0", "1"):
-        subprocess.run([binary], cwd=tmp_path, check=True,
-                       env=dict(os.environ, EGMGPU_BFS_PINNED_REUSE=reuse))
+        subprocess.run(
+            [binary],
+            cwd=tmp_path,
+            check=True,
+            env=dict(os.environ, EGMGPU_BFS_PINNED_REUSE=reuse),
+        )
 
 
 _CUDA = r"""
@@ -201,7 +226,12 @@ int main() {
 def check_pull(cpp, devices):
     def graph(rows, columns):
         return cpp.cpp_egmgpu_prepare_csr(
-            np.array(rows, "i4"), np.array(columns, "i4"), None, devices, f"reverse{len(rows)}", False
+            np.array(rows, "i4"),
+            np.array(columns, "i4"),
+            None,
+            devices,
+            f"reverse{len(rows)}",
+            False,
         )
 
     # Warm both push plans first. A cached push must never authorize pull.
@@ -225,7 +255,9 @@ def check_pull(cpp, devices):
                 expected = [0, -1, 1, 2] if source == 0 else [2, -1, 1, 0]
                 np.testing.assert_array_equal(result["values_dense"], expected)
             assert result["host_plan_cache_hit"]
-        with patch.dict(os.environ, EGMGPU_BFS_DENSE_DIRECTION="push", EGMGPU_BFS_PROFILE="1"):
+        with patch.dict(
+            os.environ, EGMGPU_BFS_DENSE_DIRECTION="push", EGMGPU_BFS_PROFILE="1"
+        ):
             result = run(one_way, 0, frontier_policy="dense", **options)
             assert [d["active_vertices"] for d in result["frontier_trace"]] == [1, 1]
             assert result["dense_rounds"] == 2
@@ -238,7 +270,11 @@ def check_overlap(cpp, devices):
     lanes = [
         cpp.cpp_egmgpu_prepare_csr(
             np.minimum(np.arange(n + 1, dtype="i4"), n - 1),
-            np.arange(1, n, dtype="i4"), None, [d], f"overlap{d}", True,
+            np.arange(1, n, dtype="i4"),
+            None,
+            [d],
+            f"overlap{d}",
+            True,
         )
         for d in devices
     ]

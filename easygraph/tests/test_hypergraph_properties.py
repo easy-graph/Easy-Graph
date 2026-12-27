@@ -3,8 +3,9 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 
 torch = pytest.importorskip("torch")

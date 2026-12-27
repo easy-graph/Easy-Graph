@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _cooperative_metrics as engine
 from easygraph.gpu import _prepared_graph
 
@@ -45,9 +46,7 @@ def test_neighbor_slice_matches_full_projection(build, directed, weighted):
             indptr.astype("i4"), b0.astype("i4"), data[a0, b0], directed=directed
         )
         key = "weight" if weighted else None
-        request = SimpleNamespace(
-            n=len(g), original=g, csr=g._csr, directed=directed
-        )
+        request = SimpleNamespace(n=len(g), original=g, csr=g._csr, directed=directed)
         (row, col, ties, strength, peak), local = engine._slice_columns(
             request, key, ids
         )
@@ -121,7 +120,9 @@ def test_selective_reuse_and_external_weight_change(build):
     np.testing.assert_array_equal(reversed_batch[1], first[1][::-1])
     duplicate = engine._selected_ties(view, "weight", np.r_[a, b, b])
     assert duplicate[0] is first[0]
-    np.testing.assert_array_equal(duplicate[1], np.r_[first[1], first[1][::-1], first[1][::-1]])
+    np.testing.assert_array_equal(
+        duplicate[1], np.r_[first[1], first[1][::-1], first[1][::-1]]
+    )
     other = engine._selected_ties(view, "weight", a[1:])
     assert other[2] != first[2] and other[0] is not first[0]
     assert len(p._host) == 1
@@ -171,7 +172,9 @@ def test_tiled_selection_with_nonlocal_alters(build, count, output, monkeypatch)
         assert step.devices == devices
         expected = gold[j % 2].value[:, request[j][1]["nodes"]]
         value = step.value.get() if output == "cupy" else step.value
-        np.testing.assert_allclose(value, expected, rtol=5e-12, atol=5e-12, equal_nan=True)
+        np.testing.assert_allclose(
+            value, expected, rtol=5e-12, atol=5e-12, equal_nan=True
+        )
 
 
 @pytest.mark.parametrize("incoming", [1, 32, 33, 208])
@@ -212,27 +215,48 @@ def test_aliases_in_the_filter_cannot_expand_the_result(build):
     adjacent = np.arange(11 + (1 << 17), 11 + (1 << 17) + 62, dtype="i4")
     r = np.full(n + 1, len(adjacent), dtype="i4")
     r[0] = 0
-    ptr, _, _, strength, _, _ = build(
-        r, adjacent, None, np.array([11], "i8"), True, 1
-    )
+    ptr, _, _, strength, _, _ = build(r, adjacent, None, np.array([11], "i8"), True, 1)
     np.testing.assert_array_equal(ptr, [0, 0])
     np.testing.assert_array_equal(strength, [0])
 
 
 def test_conditional_plan_never_admits_full_projection(monkeypatch):
     import sys
+
     from dataclasses import replace
 
-    from easygraph.gpu._inventory import Device, Inventory
-    from easygraph.gpu._planner import GraphProfile, _rank, _memory
+    from easygraph.gpu._inventory import Device
+    from easygraph.gpu._inventory import Inventory
+    from easygraph.gpu._planner import GraphProfile
+    from easygraph.gpu._planner import _memory
+    from easygraph.gpu._planner import _rank
 
     p = GraphProfile(
-        42_000_000, 1_460_000_000, 1_460_000_000, True,
-        35, 2_700_000, 4.2, .065, 8, 4096, 1, compact=True,
+        42_000_000,
+        1_460_000_000,
+        1_460_000_000,
+        True,
+        35,
+        2_700_000,
+        4.2,
+        0.065,
+        8,
+        4096,
+        1,
+        compact=True,
     )
     small = Device(
-        0, "small", "a", "a", (8, 9), 60, 8 << 30,
-        free_bytes=(8 << 30) - (128 << 20), utilization=0, compute_processes=0, supported=True,
+        0,
+        "small",
+        "a",
+        "a",
+        (8, 9),
+        60,
+        8 << 30,
+        free_bytes=(8 << 30) - (128 << 20),
+        utilization=0,
+        compute_processes=0,
+        supported=True,
     )
     inv = Inventory((small,), (), 1, "test", "test", True)
     assert not _rank(p, "ego_metrics", {}, inv).devices
@@ -242,14 +266,18 @@ def test_conditional_plan_never_admits_full_projection(monkeypatch):
     assert "checked before upload" in plan.reason
     limit = plan.candidates[0].memory_per_device
     assert (192 << 20) < limit < (512 << 20)
-    tiny = replace(inv, devices=(replace(small, total_bytes=limit, free_bytes=limit - 1),))
+    tiny = replace(
+        inv, devices=(replace(small, total_bytes=limit, free_bytes=limit - 1),)
+    )
     assert not _rank(p, "ego_metrics", options, tiny).devices
     assert not _rank(replace(p, weight_bytes=8), "ego_metrics", options, inv).devices
     roomy = replace(small, id=1, total_bytes=96 << 30, free_bytes=92 << 30)
     mixed = Inventory((small, roomy), (), 2, "test", "test", True)
     plan = _rank(p, "ego_metrics", options, mixed)
     assert plan.devices == (1,) and not plan.requires_neighborhood
-    assert plan.candidates[0].memory_per_device == _memory(p, "ego_metrics", 1, True, 256)
+    assert plan.candidates[0].memory_per_device == _memory(
+        p, "ego_metrics", 1, True, 256
+    )
     # The only safe fallback after a conditional miss is the ordinary backend.
     monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace())
     monkeypatch.setattr(engine, "_selected_ties", lambda *a: None)

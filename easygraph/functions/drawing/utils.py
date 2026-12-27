@@ -11,6 +11,7 @@ from .geometry import rad_2_deg
 from .geometry import radian_from_atan
 from .geometry import vlen
 
+
 _ARTISTS = (
     "matplotlib",
     "plt",

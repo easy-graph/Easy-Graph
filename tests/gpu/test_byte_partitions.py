@@ -6,10 +6,8 @@ import json
 import numpy as np
 import pytest
 
-from easygraph.egmgpu_control.partition_manifest import (
-    ManifestError,
-    load_partition_manifest,
-)
+from easygraph.egmgpu_control.partition_manifest import ManifestError
+from easygraph.egmgpu_control.partition_manifest import load_partition_manifest
 from easygraph.gpu import from_csr
 from easygraph.gpu._core import load_weighted_manifest_graph
 from easygraph.gpu._dynamic import stage_weights

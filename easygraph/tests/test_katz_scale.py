@@ -1,8 +1,9 @@
 from math import sqrt
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 from easygraph.tests import require_cpp
 

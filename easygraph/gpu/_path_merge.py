@@ -9,12 +9,16 @@ ownership of every device array.
 """
 
 import os
+
 from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 
-from ._cooperative_cuda import can_read_peers, host_result, pinned_array
+from ._cooperative_cuda import can_read_peers
+from ._cooperative_cuda import host_result
+from ._cooperative_cuda import pinned_array
+
 
 _CUDA = Path(__file__).with_suffix(".cuh").read_text(encoding="utf-8")
 

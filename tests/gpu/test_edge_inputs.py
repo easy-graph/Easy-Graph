@@ -4,9 +4,11 @@ import gc
 import io
 import weakref
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
+
 from easygraph.classes import _native_graphs
 
 

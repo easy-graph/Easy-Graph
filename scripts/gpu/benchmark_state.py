@@ -31,16 +31,24 @@ import os
 import resource
 import sys
 import time
-from contextlib import contextmanager, nullcontext
+
+from contextlib import contextmanager
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
-from benchmark_idle import add_wait, ready
-from icde_checks import _chunks, validate, validate_w16
-from icde_inputs import DATASETS, read_dataset
+
+from benchmark_idle import add_wait
+from benchmark_idle import ready
+from icde_checks import _chunks
+from icde_checks import validate
+from icde_checks import validate_w16
+from icde_inputs import DATASETS
+from icde_inputs import read_dataset
 
 import easygraph as eg
+
 
 # Explicit evaluation choices, not part of the Zenodo graph identities.
 SOURCES = {
@@ -169,7 +177,9 @@ def _remove_released(previous, receipt):
         inventory = receipt["after_inventory"]
         devices = {row["device_id"] for row in inventory["per_device"]}
         remaining, _, _ = live(inventory)
-        previous.difference_update({k for k in previous if k[0] in devices and k not in remaining})
+        previous.difference_update(
+            {k for k in previous if k[0] in devices and k not in remaining}
+        )
 
 
 def _fp64_columns(graph, devices):
@@ -181,8 +191,10 @@ def _fp64_columns(graph, devices):
         require("base_encoding" not in storage, "packed host weight base")
         require(storage["bytes"] == part.adjacency_count * 8, "FP64 column length")
         sizes[part.device_id] = storage["bytes"]
-    require(set(sizes) == set(devices) and sum(sizes.values()) == graph.adjacency_count * 8,
-            "FP64 partition coverage")
+    require(
+        set(sizes) == set(devices) and sum(sizes.values()) == graph.adjacency_count * 8,
+        "FP64 partition coverage",
+    )
     return sizes
 
 
@@ -231,21 +243,33 @@ def _icde_devices(metrics, devices):
     for device in devices:
         current = counters[device]
         require(current["abi_version"] == 1, "dynamic counter ABI")
-        require(current["transfer_cache_limit"] == current["transfer_cache_bytes"] == 0,
-                "weight transfer cache enabled")
-        require(not any(v for k, v in current.items() if k.startswith("transfer_")),
-                "encoded transfer in FP64 run")
+        require(
+            current["transfer_cache_limit"] == current["transfer_cache_bytes"] == 0,
+            "weight transfer cache enabled",
+        )
+        require(
+            not any(v for k, v in current.items() if k.startswith("transfer_")),
+            "encoded transfer in FP64 run",
+        )
         traffic = delta[device]
         # The native map creates event counters on first use.
         for prefix in ("", "rank_sum_"):
             full = traffic.get(prefix + "weight_full_h2d_bytes", 0)
             sparse = traffic.get(prefix + "patch_h2d_bytes", 0)
             require(full >= 0 and full % 8 == 0, "invalid FP64 upload")
-            require(0 <= sparse == 12 * traffic.get(prefix + "patch_positions", 0),
-                    "expected an int32 position and FP64 weight per patch")
-            require(traffic.get(prefix + "cow_d2d_bytes", 0) >= 0, "negative D2D traffic")
-        require(0 <= traffic.get("weight_reload_overlay_bytes", 0) <= traffic.get("patch_h2d_bytes", 0),
-                "overlay reload must already be included in patch traffic")
+            require(
+                0 <= sparse == 12 * traffic.get(prefix + "patch_positions", 0),
+                "expected an int32 position and FP64 weight per patch",
+            )
+            require(
+                traffic.get(prefix + "cow_d2d_bytes", 0) >= 0, "negative D2D traffic"
+            )
+        require(
+            0
+            <= traffic.get("weight_reload_overlay_bytes", 0)
+            <= traffic.get("patch_h2d_bytes", 0),
+            "overlay reload must already be included in patch traffic",
+        )
         start, views, _ = live({"per_device": [before[device]]})
         end, kept, _ = live({"per_device": [after[device]]})
         actions = [a for a in control["actions"] if device in a["devices"]]
@@ -267,13 +291,19 @@ def _icde_devices(metrics, devices):
             "idle_trims": sum(a["reason"] == "idle_catalog" for a in actions),
             "decisions": [
                 dict(
-                    policy=d["policy"], deficit_bytes=d["deficit_bytes"],
+                    policy=d["policy"],
+                    deficit_bytes=d["deficit_bytes"],
                     candidates=len(d["candidates"]),
-                    score_kind=d["chosen"]["score_kind"], score=d["chosen"]["score"],
+                    score_kind=d["chosen"]["score_kind"],
+                    score=d["chosen"]["score"],
                     predicted_freed_bytes=d["chosen"]["predicted_freed_bytes"],
-                    owner_referenced_bytes_sum=d["chosen"]["owner_referenced_bytes_sum"],
+                    owner_referenced_bytes_sum=d["chosen"][
+                        "owner_referenced_bytes_sum"
+                    ],
                     denominator_bytes=d["chosen"]["denominator_bytes"],
-                    estimated_reacquire_demand=d["chosen"]["estimated_reacquire_demand"],
+                    estimated_reacquire_demand=d["chosen"][
+                        "estimated_reacquire_demand"
+                    ],
                     last_use=d["chosen"]["last_use"],
                 )
                 for d in choices
@@ -288,30 +318,51 @@ def _record_transient_view(op, row, metrics, worker):
         return None
     # Both bindings report exactly the live view plus its workspace. Other
     # algorithms' workspaces can still be present during warm-up.
-    ranks = [r for r in metrics.get("per_device") or ()
-             if r.get("device_id") == row["device_id"]]
-    pools = [o for o in row["owners"] if o["kind"] == "workspace"
-             and o.get("algorithm") == op and o.get("policy") == "per_worker"]
+    ranks = [
+        r
+        for r in metrics.get("per_device") or ()
+        if r.get("device_id") == row["device_id"]
+    ]
+    pools = [
+        o
+        for o in row["owners"]
+        if o["kind"] == "workspace"
+        and o.get("algorithm") == op
+        and o.get("policy") == "per_worker"
+    ]
     fallbacks = (row.get("counters") or {}).get(op + "_pool_active_fallbacks")
-    if (len(ranks) != 1 or len(pools) != 1 or pools[0].get("active_leases") != 0
-            or fallbacks != 0):
+    if (
+        len(ranks) != 1
+        or len(pools) != 1
+        or pools[0].get("active_leases") != 0
+        or fallbacks != 0
+    ):
         return None
     rank = ranks[0]
     resident = rank.get("resident_device_bytes")
     pool = pools[0]
-    workspace = sum(a["bytes"] for a in row["allocations"] if pool["owner_id"] in a["owners"])
+    workspace = sum(
+        a["bytes"] for a in row["allocations"] if pool["owner_id"] in a["owners"]
+    )
     shared = rank.get("shared_array_new_bytes")
     # A miss with no shared hits makes every input allocation new, including
     # the private route arrays that shared_array_new_bytes alone would omit.
-    if (rank.get("device_view_cache_hit") is not False or rank.get("shared_array_hits") != 0
-            or rank.get("shared_array_retained_bytes") != 0
-            or workspace != pool.get("referenced_bytes")
-            or not all(type(n) is int for n in (resident, workspace, shared))
-            or workspace <= 0 or not 0 < shared <= resident - workspace):
+    if (
+        rank.get("device_view_cache_hit") is not False
+        or rank.get("shared_array_hits") != 0
+        or rank.get("shared_array_retained_bytes") != 0
+        or workspace != pool.get("referenced_bytes")
+        or not all(type(n) is int for n in (resident, workspace, shared))
+        or workspace <= 0
+        or not 0 < shared <= resident - workspace
+    ):
         return None
     worker["transient_view"] = dict(
-        resident_device_bytes=resident, workspace_bytes=workspace, pool_active_fallbacks=fallbacks,
-        shared_array_new_bytes=shared, shared_array_hits=rank["shared_array_hits"],
+        resident_device_bytes=resident,
+        workspace_bytes=workspace,
+        pool_active_fallbacks=fallbacks,
+        shared_array_new_bytes=shared,
+        shared_array_hits=rank["shared_array_hits"],
         shared_array_retained_bytes=rank["shared_array_retained_bytes"],
         device_view_cache_hit=rank["device_view_cache_hit"],
     )
@@ -376,7 +427,9 @@ def summary(answer, run):
     for key in ("digest_h2d_bytes", "digest_d2h_bytes", "digest_reused_bytes"):
         source = key + "_first_prepare"
         if source in metrics:
-            traffic[key] = 0 if metrics.get("host_view_cache_hit") else int(metrics[source])
+            traffic[key] = (
+                0 if metrics.get("host_view_cache_hit") else int(metrics[source])
+            )
     c = metrics["resource_management"]
     b = c["before_retention"]
     a = c["after_retention"]
@@ -402,7 +455,9 @@ def summary(answer, run):
             "per_device": _icde_devices(metrics, run.devices),
             "devices_used": metrics["devices_used"],
             "route": patch["route"],
-            "retired_bytes": patch["release"]["released_bytes"] if patch["release"] else 0,
+            "retired_bytes": patch["release"]["released_bytes"]
+            if patch["release"]
+            else 0,
             "controller_policy": c["retention_policy"],
             "control_counts": c["control_counts"],
         }
@@ -444,7 +499,8 @@ def summary(answer, run):
         "distinct_requests": c.get("history_stats", {}).get("distinct_requests"),
         "declared_lookahead": c.get("history_stats", {}).get("declared_lookahead", 0),
         "next_use": [
-            d["chosen"]["next_use"] for d in c.get("decisions", ())
+            d["chosen"]["next_use"]
+            for d in c.get("decisions", ())
             if "next_use" in d["chosen"]
         ],
         "estimated_new": c.get("new_input_bytes"),
@@ -558,8 +614,12 @@ class Input:
             if icde:
                 from easygraph.gpu._budgets import _device_bytes
 
-                require(self.w.dtype == np.dtype("<f8"), "expected original FP64 weights")
-                self.receipt["fp64_bytes_by_device"] = _fp64_columns(snap._native, devices)
+                require(
+                    self.w.dtype == np.dtype("<f8"), "expected original FP64 weights"
+                )
+                self.receipt["fp64_bytes_by_device"] = _fp64_columns(
+                    snap._native, devices
+                )
                 self.receipt["input_bytes_by_device"] = _device_bytes(snap)
             self.snapshots[name + "0"] = snap
             top, t = call(snap.topology, graph_id=name + "u")
@@ -637,8 +697,10 @@ class Run:
         self.warmup = []
         self.icde = items[0].icde
         if self.icde:
-            require(static_sssp is None and not options.get("transfer_cache_bytes"),
-                    "ICDE requires dynamic FP64 and a disabled weight transfer cache")
+            require(
+                static_sssp is None and not options.get("transfer_cache_bytes"),
+                "ICDE requires dynamic FP64 and a disabled weight transfer cache",
+            )
             options["transfer_cache_bytes"] = 0
             options.setdefault("output_mode", "owned")
         self.previous = set()
@@ -671,14 +733,25 @@ class Run:
                 raise
         self.transport = cpp.cpp_egmgpu_runtime_status()["communication_backend"]
 
-    def query(self, g, op, version=0, w=None, *, stream=None, rank_start="uniform",
-              topology=None):
+    def query(
+        self,
+        g,
+        op,
+        version=0,
+        w=None,
+        *,
+        stream=None,
+        rank_start="uniform",
+        topology=None,
+    ):
         unweighted = op in ("bfs", "pr", "wcc")
         name = (topology or g.name + "u") if unweighted else g.name + str(version)
         kw = (
             {"source": g.s}
             if op in ("bfs", "sssp")
-            else {"tolerance_l1": 1e-6} if op in ("pr", "weighted_pr") else {}
+            else {"tolerance_l1": 1e-6}
+            if op in ("pr", "weighted_pr")
+            else {}
         )
         if op == "wcc" and g.directed:
             kw["projection"] = "weak"
@@ -694,7 +767,11 @@ class Run:
             from easygraph.gpu._sequence import planned_query
 
             y, ms = call(
-                planned_query, self.session, name, op, kw,
+                planned_query,
+                self.session,
+                name,
+                op,
+                kw,
                 version=(g.name, g.name + str(version)),
             )
         else:
@@ -703,7 +780,9 @@ class Run:
             self._last_rank = y.values
         proof, sha, normalized = g.check(op, y.values, g.w if w is None else w, version)
         previous = self.previous
-        _remove_released(previous, y.backend_metrics.get("native_dynamic_patch", {}).get("release"))
+        _remove_released(
+            previous, y.backend_metrics.get("native_dynamic_patch", {}).get("release")
+        )
         rec = dict(
             graph=g.name,
             op=op,
@@ -731,7 +810,11 @@ class Run:
             required = reused = 0
             for alloc in row["allocations"]:
                 if selected.intersection(alloc["owners"]):
-                    key = device, alloc["allocation_id"], alloc.get("allocation_generation")
+                    key = (
+                        device,
+                        alloc["allocation_id"],
+                        alloc.get("allocation_generation"),
+                    )
                     size = int(alloc["bytes"])
                     seen.add((key, size))
                     required += size
@@ -740,7 +823,9 @@ class Run:
             if self.icde:
                 worker = rec["per_device"][device]
                 if not selected:
-                    required = _record_transient_view(op, row, y.backend_metrics, worker)
+                    required = _record_transient_view(
+                        op, row, y.backend_metrics, worker
+                    )
                     if required is not None:
                         transient += required
                 worker.update(
@@ -753,15 +838,21 @@ class Run:
             rows = rec["per_device"].values()
             complete = all(d["required_input_bytes"] is not None for d in rows)
             rec["required_input_mapping_complete"] = complete
-            rec["new_input_bytes"] = sum(d["new_input_bytes"] for d in rows) if complete else None
-            rec["reused_input_bytes"] = sum(d["reused_input_bytes"] for d in rows) if complete else None
+            rec["new_input_bytes"] = (
+                sum(d["new_input_bytes"] for d in rows) if complete else None
+            )
+            rec["reused_input_bytes"] = (
+                sum(d["reused_input_bytes"] for d in rows) if complete else None
+            )
             if not complete:
                 rec["required_view_bytes"] = None
             else:
                 # InputStorage sees only allocations still live at the boundary.
-                require((rec["new_input_bytes"] - transient, rec["reused_input_bytes"])
-                        == (rec["estimated_new"], rec["estimated_reused"]),
-                        "benchmark and native allocation lifetimes disagree")
+                require(
+                    (rec["new_input_bytes"] - transient, rec["reused_input_bytes"])
+                    == (rec["estimated_new"], rec["estimated_reused"]),
+                    "benchmark and native allocation lifetimes disagree",
+                )
             require(rec["declared_lookahead"] == 0, "unexpected request lookahead")
             traffic = rec["traffic"]
             if op == "sssp":
@@ -771,14 +862,27 @@ class Run:
                     "SSSP did not use the expected FP64 device column",
                 )
             if op in ("bfs", "wcc"):
-                require(not any(traffic[k] for k in (
-                    "patch_h2d_bytes", "weight_full_h2d_bytes", "cow_d2d_bytes",
-                    "rank_sum_patch_h2d_bytes", "rank_sum_weight_full_h2d_bytes",
-                    "rank_sum_cow_d2d_bytes",
-                )), "unexpected topology-only weight transfer")
-            elif op in ("sssp", "weighted_pr") and traffic["weight_full_uploads"] == len(self.devices):
-                require(traffic["weight_full_h2d_bytes"] == g.w.nbytes,
-                        "full uploads differ from the FP64 payload")
+                require(
+                    not any(
+                        traffic[k]
+                        for k in (
+                            "patch_h2d_bytes",
+                            "weight_full_h2d_bytes",
+                            "cow_d2d_bytes",
+                            "rank_sum_patch_h2d_bytes",
+                            "rank_sum_weight_full_h2d_bytes",
+                            "rank_sum_cow_d2d_bytes",
+                        )
+                    ),
+                    "unexpected topology-only weight transfer",
+                )
+            elif op in ("sssp", "weighted_pr") and traffic[
+                "weight_full_uploads"
+            ] == len(self.devices):
+                require(
+                    traffic["weight_full_h2d_bytes"] == g.w.nbytes,
+                    "full uploads differ from the FP64 payload",
+                )
         require(
             rec["required_view_bytes"] is None or rec["required_view_bytes"] > 0,
             (
@@ -800,7 +904,9 @@ class Run:
             expected = g.n * 8 if rank_start == "previous" and version else 0
             require(rec["initial_rank_h2d_bytes"] == expected, (version, expected))
             if op == "weighted_pr" and rank_start == "resident":
-                size = rec["initial_rank_resident_bytes"] = m["initial_rank_resident_bytes"]
+                size = rec["initial_rank_resident_bytes"] = m[
+                    "initial_rank_resident_bytes"
+                ]
                 require(size in (0, g.n * 8 if version else 0), (size, version))
         if op == "weighted_pr" and rec["host_method"] == "exact_weight_patch":
             m = rec["view_counters"]
@@ -879,8 +985,11 @@ class Run:
             graph.update_weights(edges)
             paths = [
                 graph.write_partitions(
-                    Path(scratch) / projection, devices=self.devices,
-                    graph_id=key, projection=projection, weight_storage="float64",
+                    Path(scratch) / projection,
+                    devices=self.devices,
+                    graph_id=key,
+                    projection=projection,
+                    weight_storage="float64",
                 )
                 for key, projection in ((name, "stored"), (name + "u", "topology"))
             ]
@@ -891,14 +1000,20 @@ class Run:
             # Registration has read and verified all arrays into native memory.
         elapsed = (time.perf_counter_ns() - start) * 1e-6
         native = self.session._backend.graphs[name]
-        self.log.append(dict(
-            graph=g.name, op="commit", version=version, ms=elapsed,
-            kind="repartition_and_register", requested_edges=len(edges),
-            build_write_ms=(prepared - start) * 1e-6,
-            import_ms=(imported - prepared) * 1e-6,
-            fp64_bytes_by_device=_fp64_columns(native, self.devices),
-            weight_sha256=native.weight_signature,
-        ))
+        self.log.append(
+            dict(
+                graph=g.name,
+                op="commit",
+                version=version,
+                ms=elapsed,
+                kind="repartition_and_register",
+                requested_edges=len(edges),
+                build_write_ms=(prepared - start) * 1e-6,
+                import_ms=(imported - prepared) * 1e-6,
+                fp64_bytes_by_device=_fp64_columns(native, self.devices),
+                weight_sha256=native.weight_signature,
+            )
+        )
 
     def drop(self, g, cycle, name):
         retired, ms = call(self.session.drop_snapshot, name)
@@ -906,16 +1021,18 @@ class Run:
         expected = sum(len(item.snapshots) for item in self.items)
         if name == g.name + str(cycle):
             require(retired["remaining"] == expected, retired["remaining"])
-        self.log.append({
-            "graph": g.name,
-            "op": "drop",
-            "snapshot": name,
-            "version": cycle + 1,
-            "ms": ms,
-            "rss_mib": rss(),
-            "available_gib": free(),
-            "cached_plans_freed": retired["host_plans"],
-        })
+        self.log.append(
+            {
+                "graph": g.name,
+                "op": "drop",
+                "snapshot": name,
+                "version": cycle + 1,
+                "ms": ms,
+                "rss_mib": rss(),
+                "available_gib": free(),
+                "cached_plans_freed": retired["host_plans"],
+            }
+        )
 
     def finish(self):
         _, close = call(self.session.close)
@@ -936,10 +1053,13 @@ class Run:
                 "maintenance_steps": maintenance,
                 "totals": totals,
                 # Keep totals directly comparable with earlier JSONL runs.
-                "warmup_mapping_complete": all(r.get("required_input_mapping_complete") is True
-                                               for r in self.warmup),
+                "warmup_mapping_complete": all(
+                    r.get("required_input_mapping_complete") is True
+                    for r in self.warmup
+                ),
                 "query_mapping_complete": totals["new_graph_input_bytes"] is not None,
-                "revisit_mapping_complete": totals["revisit_required_input_bytes"] is not None,
+                "revisit_mapping_complete": totals["revisit_required_input_bytes"]
+                is not None,
             }
         return {
             **extra,
@@ -969,8 +1089,10 @@ def _icde_totals(steps, maintenance):
         seen.add(key)
         queries.append(step)
     revisits = [q for q in queries if q["revisit"]]
-    traffic = {k: sum(q["traffic"].get(k, 0) for q in queries)
-               for k in sorted(set().union(*(q["traffic"] for q in queries)))}
+    traffic = {
+        k: sum(q["traffic"].get(k, 0) for q in queries)
+        for k in sorted(set().union(*(q["traffic"] for q in queries)))
+    }
     workers = [d for q in queries for d in q["per_device"].values()]
     mapped = [q for q in revisits if q.get("required_input_mapping_complete") is True]
     complete = len(mapped) == len(revisits)
@@ -983,15 +1105,26 @@ def _icde_totals(steps, maintenance):
         "maintenance_ms": sum(r["ms"] for r in maintenance),
         "revisit_ms": sum(q["ms"] for q in revisits),
         "revisit_mapping_observations": len(mapped),
-        "revisit_preparation_bytes": sum(q["new_input_bytes"] for q in mapped) if complete else None,
-        "revisit_required_input_bytes": sum(q["required_view_bytes"] for q in mapped) if complete else None,
-        "revisit_resident_required_input_bytes": sum(q["reused_input_bytes"] for q in mapped) if complete else None,
+        "revisit_preparation_bytes": sum(q["new_input_bytes"] for q in mapped)
+        if complete
+        else None,
+        "revisit_required_input_bytes": sum(q["required_view_bytes"] for q in mapped)
+        if complete
+        else None,
+        "revisit_resident_required_input_bytes": sum(
+            q["reused_input_bytes"] for q in mapped
+        )
+        if complete
+        else None,
         "new_graph_input_bytes": (
             sum(q["new_input_bytes"] for q in queries)
-            if all(q.get("required_input_mapping_complete") is True for q in queries) else None
+            if all(q.get("required_input_mapping_complete") is True for q in queries)
+            else None
         ),
         "logical_views_removed": sum(q["removed_views"] for q in queries),
-        "physical_allocations_released": sum(q["released_allocations"] for q in queries),
+        "physical_allocations_released": sum(
+            q["released_allocations"] for q in queries
+        ),
         "actual_released_bytes": sum(q["released"] for q in queries),
         "retired_bytes": sum(q["retired_bytes"] for q in queries),
         "controller_ms": sum(q["controller_ms"] for q in queries),
@@ -1001,7 +1134,8 @@ def _icde_totals(steps, maintenance):
         "idle_trims": sum(d["idle_trims"] for d in workers),
         "explicit_release_ms": sum(q.get("release_ms", 0) for q in queries),
         "traffic": traffic,
-        "weight_h2d_bytes": traffic["weight_full_h2d_bytes"] + traffic["patch_h2d_bytes"],
+        "weight_h2d_bytes": traffic["weight_full_h2d_bytes"]
+        + traffic["patch_h2d_bytes"],
     }
 
 
@@ -1071,8 +1205,17 @@ def actions(g, repeat, rho, old, route):
         run.session.close()
 
 
-def maintained(g, cycles, rho, route, rebuild=False, commit_digest="flat",
-               rank_start="uniform", *, files=False):
+def maintained(
+    g,
+    cycles,
+    rho,
+    route,
+    rebuild=False,
+    commit_digest="flat",
+    rank_start="uniform",
+    *,
+    files=False,
+):
     opts = {"policy": "closure"} if g.icde else {}
     run = Run([g], route=route, commit_digest=commit_digest, **opts)
     try:
@@ -1104,7 +1247,11 @@ def maintained(g, cycles, rho, route, rebuild=False, commit_digest="flat",
                         {"graph": g.name, "op": "clear_all", "ms": ms, "version": i + 1}
                     )
                 item = run.query(
-                    g, op, i + 1, weights, rank_start=rank_start,
+                    g,
+                    op,
+                    i + 1,
+                    weights,
+                    rank_start=rank_start,
                     topology=g.name + str(i + 1) + "u" if files else None,
                 )
                 if op in ("bfs", "wcc"):
@@ -1128,7 +1275,10 @@ def maintained(g, cycles, rho, route, rebuild=False, commit_digest="flat",
             "commit_digest": None if files else commit_digest,
             "rebuild_scope": (
                 "new_host_partitions_and_file_import_per_version_clear_state_per_query"
-                if files else "keep_host_partitions_clear_state_per_query" if rebuild else None
+                if files
+                else "keep_host_partitions_clear_state_per_query"
+                if rebuild
+                else None
             ),
         }
     finally:
@@ -1195,8 +1345,16 @@ def _q4_order(items, length, *, icde=False):
         yield items[pattern[(i // 2) % len(pattern)]], ("bfs", "sssp")[i % 2]
 
 
-def retention(items, length, policy, beta, static_sssp=None, *, lookahead=None,
-              transfer_cache_mib=0):
+def retention(
+    items,
+    length,
+    policy,
+    beta,
+    static_sssp=None,
+    *,
+    lookahead=None,
+    transfer_cache_mib=0,
+):
     none = policy == "none"
     opts = {"policy": "closure" if none else policy}
     if not none:
@@ -1217,8 +1375,10 @@ def retention(items, length, policy, beta, static_sssp=None, *, lookahead=None,
         for i, (g, op) in enumerate(_q4_order(items, length, icde=run.icde)):
             r = run.query(g, op, stream=stream)
             if stream is not None:
-                require(r["declared_lookahead"] == min(lookahead, length - i - 1),
-                        "wrong declared request window")
+                require(
+                    r["declared_lookahead"] == min(lookahead, length - i - 1),
+                    "wrong declared request window",
+                )
             if none:
                 released, duration = call(run.session.free_memory)
                 require(
@@ -1232,7 +1392,9 @@ def retention(items, length, policy, beta, static_sssp=None, *, lookahead=None,
                 if run.icde:
                     for device, row in r["per_device"].items():
                         row.update(
-                            explicit_release_bytes=released["per_device"][device]["released_bytes"],
+                            explicit_release_bytes=released["per_device"][device][
+                                "released_bytes"
+                            ],
                             after_bytes=0,
                             removed_views=row["present_views"],
                             released_allocations=row["present_allocations"],
@@ -1332,8 +1494,10 @@ def factorial(items, route, policy, beta, commit_digest="flat"):
     )
     try:
         rounds = 8 if run.icde else 12
-        updates = [(item, item.w.copy(), item.edits(rounds))
-                   for item in (items if run.icde else [g])]
+        updates = [
+            (item, item.w.copy(), item.edits(rounds))
+            for item in (items if run.icde else [g])
+        ]
         for i in range(rounds):
             for item, weights, batches in updates:
                 pos, values, edits = next(batches)
@@ -1370,12 +1534,18 @@ def factorial(items, route, policy, beta, commit_digest="flat"):
 def options(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=sorted(GROUPS))
-    parser.add_argument("--icde", action="store_true",
-                        help="Use the ICDE request order and dynamic FP64 weights")
     parser.add_argument(
-        "--catalog-mib", type=int,
-        help="ICDE per-device shared array ceiling. Use 512 for the historical cap. "
-             "The default uses the runtime budget. Rebuild controls disable the catalog.",
+        "--icde",
+        action="store_true",
+        help="Use the ICDE request order and dynamic FP64 weights",
+    )
+    parser.add_argument(
+        "--catalog-mib",
+        type=int,
+        help=(
+            "ICDE per-device shared array ceiling. Use 512 for the historical cap. "
+            "The default uses the runtime budget. Rebuild controls disable the catalog."
+        ),
     )
     origin = parser.add_mutually_exclusive_group(required=True)
     origin.add_argument(
@@ -1412,7 +1582,10 @@ def options(argv=None):
     parser.add_argument(
         "--static-sssp",
         choices=("f64", "u8", "u8-bound"),
-        help="Use immutable inputs for q4. Compare FP64, exact bytes or exact bytes with B+1.",
+        help=(
+            "Use immutable inputs for q4. Compare FP64, exact bytes or exact bytes with"
+            " B+1."
+        ),
     )
     parser.add_argument(
         "--length", type=int, help="Q3 sequence updates (20) or Q4 requests (128)"
@@ -1421,13 +1594,22 @@ def options(argv=None):
         "--rho", type=float, help="Fraction of stored arcs modified per Q3 update"
     )
     parser.add_argument(
-        "--rank-start", choices=["uniform", "previous", "resident"], default="uniform",
-        help="q3seq only. Start uniformly, from a host vector, or from still-resident ranks.",
+        "--rank-start",
+        choices=["uniform", "previous", "resident"],
+        default="uniform",
+        help=(
+            "q3seq only. Start uniformly, from a host vector, or from still-resident"
+            " ranks."
+        ),
     )
     parser.add_argument(
-        "--treatments", nargs="+", choices=["patch", "full", "rebuild", "rebuild-files"],
-        help="q3seq. rebuild clears partitioned state before every query. "
-             "rebuild-files also regenerates and imports both file manifests per version.",
+        "--treatments",
+        nargs="+",
+        choices=["patch", "full", "rebuild", "rebuild-files"],
+        help=(
+            "q3seq. rebuild clears partitioned state before every query. rebuild-files"
+            " also regenerates and imports both file manifests per version."
+        ),
     )
     parser.add_argument(
         "--policy",
@@ -1435,10 +1617,17 @@ def options(argv=None):
         choices=(*POLICIES, "closure_refault", "closure_search"),
     )
     parser.add_argument("--beta", nargs="+", type=float)
-    parser.add_argument("--lookahead", type=int,
-                        help="Q4 only. Declare 0 to 32 future jobs to Session.sequence.")
-    parser.add_argument("--transfer-cache-mib", type=int, default=0,
-                        help="Dynamic Q4 only. Host encoding limit per device, in MiB.")
+    parser.add_argument(
+        "--lookahead",
+        type=int,
+        help="Q4 only. Declare 0 to 32 future jobs to Session.sequence.",
+    )
+    parser.add_argument(
+        "--transfer-cache-mib",
+        type=int,
+        default=0,
+        help="Dynamic Q4 only. Host encoding limit per device, in MiB.",
+    )
     add_wait(parser)
     args = parser.parse_args(argv)
     q3 = args.mode in {"q3", "q3seq"}
@@ -1452,7 +1641,9 @@ def options(argv=None):
         if args.static_sssp is not None or args.transfer_cache_mib:
             parser.error("--icde requires dynamic FP64 with no transfer cache")
         if args.lookahead is not None or args.rank_start != "uniform":
-            parser.error("--icde uses current requests only and uniform PageRank starts")
+            parser.error(
+                "--icde uses current requests only and uniform PageRank starts"
+            )
         if args.graphs and not set(args.graphs).issubset(GROUPS[args.mode]):
             parser.error("--icde requires the experiment's graph set")
         if args.mode == "q3seq":
@@ -1463,7 +1654,9 @@ def options(argv=None):
             if args.length is None:
                 args.length = 20 if args.rho == 1e-4 else 2
             if args.length != 2 and (args.length != 20 or args.rho != 1e-4):
-                parser.error("--icde q3seq uses 20 updates at rho 1e-4 or a two-update prefix")
+                parser.error(
+                    "--icde q3seq uses 20 updates at rho 1e-4 or a two-update prefix"
+                )
             if args.length == 2 and args.treatments is None:
                 args.treatments = ["patch", "full"]
         if args.mode == "q4":
@@ -1505,8 +1698,9 @@ def options(argv=None):
             parser.error("--lookahead requires the closure policy")
         args.policy = ["closure"]
     if args.transfer_cache_mib and (
-        args.mode != "q4" or args.static_sssp is not None or
-        not 0 < args.transfer_cache_mib < (1 << 43)
+        args.mode != "q4"
+        or args.static_sssp is not None
+        or not 0 < args.transfer_cache_mib < (1 << 43)
     ):
         parser.error("--transfer-cache-mib requires dynamic q4 and a nonnegative limit")
     args.beta = args.beta or [0.25]
@@ -1527,7 +1721,7 @@ def variants(args, items, trial):
     mode = args.mode
     g = items[0]
     if mode == "reclaim":
-        for clear in ((False, True) if trial % 2 == 0 else (True, False)):
+        for clear in (False, True) if trial % 2 == 0 else (True, False):
             yield reclaim(g, trial, clear)
     elif mode == "q3":
         for old, route in [
@@ -1556,8 +1750,15 @@ def variants(args, items, trial):
         for beta in args.beta:
             length = args.length or (128 if beta == 0.25 else 32)
             for policy in args.policy:
-                yield retention(items, length, policy, beta, args.static_sssp,
-                                lookahead=args.lookahead, transfer_cache_mib=args.transfer_cache_mib)
+                yield retention(
+                    items,
+                    length,
+                    policy,
+                    beta,
+                    args.static_sssp,
+                    lookahead=args.lookahead,
+                    transfer_cache_mib=args.transfer_cache_mib,
+                )
     elif mode == "factorial":
         for policy in ("closure_lru", "closure"):
             for route in ("persistent_full", "lease_sparse"):
@@ -1584,7 +1785,9 @@ def main(argv=None):
     args = options(argv)
     if args.check_inputs:
         for name in args.graphs:
-            arrays, source, receipt = dataset(args.data_root, name, preserve_fp64=args.icde)
+            arrays, source, receipt = dataset(
+                args.data_root, name, preserve_fp64=args.icde
+            )
             print(
                 json.dumps(
                     dict(

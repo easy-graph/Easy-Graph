@@ -7,6 +7,7 @@ import pytest
 
 from easygraph.gpu import _prepared_graph
 
+
 pytestmark = pytest.mark.gpu
 
 
@@ -68,7 +69,9 @@ def test_paired_rank_stops_before_first_delta(exchange):
     else:
         tail = 8 * (2 * q) if sweeps < options["limit"] else 0
         assert peer == 0 and sent == payload + tail and staged == payload + sent
-    updated = 0.25 / n + np.bincount(col, weights=np.repeat(scores * 0.25, 3), minlength=n)
+    updated = 0.25 / n + np.bincount(
+        col, weights=np.repeat(scores * 0.25, 3), minlength=n
+    )
     assert np.linalg.norm(updated - scores, 1) <= 1.0 / n
 
 

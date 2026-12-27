@@ -1,7 +1,8 @@
 """Run the public graph examples as isolated tests, including on headless hosts."""
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 
 def test_karate_club_plots(monkeypatch):

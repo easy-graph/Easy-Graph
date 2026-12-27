@@ -146,8 +146,10 @@ def _updated_profile(profile, graph, changes):
 
     width = graph._future_weight_bytes(changes)
     # The first write to an implicit column materializes ones before patching.
-    unit = width > 0 and not graph._nonunit and not any(
-        _nonunit_count(values) for _, values in changes
+    unit = (
+        width > 0
+        and not graph._nonunit
+        and not any(_nonunit_count(values) for _, values in changes)
     )
     return replace(profile, weight_bytes=width, unit_weights=unit)
 
@@ -217,7 +219,9 @@ def _assignment(config, graphs, jobs, changes, dense, inventory=None, *, fuse=Tr
             continue
         slot, g, op, _, params = job
         seen.add((slot, op))
-        if getattr(inv, "telemetry", None) != "snapshot" and _lookup(g, op, params, dense, inv):
+        if getattr(inv, "telemetry", None) != "snapshot" and _lookup(
+            g, op, params, dense, inv
+        ):
             return ()
         plan = _rank(profiles[slot], op, params, inv, allowed=allowed, dense=dense)
         if not plan.candidates or plan.count != 1:

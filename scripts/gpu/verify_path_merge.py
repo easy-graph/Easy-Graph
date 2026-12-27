@@ -4,10 +4,12 @@ import argparse
 import hashlib
 import itertools
 import json
+
 from contextlib import ExitStack
 
 import cupy as cp
 import numpy as np
+
 from easygraph.gpu import _path_merge as merge
 
 

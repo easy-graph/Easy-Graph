@@ -1,6 +1,7 @@
 """Exclusive file creation and bounded array writes for CSR graph archives."""
 
 import os
+
 from contextlib import contextmanager
 
 
@@ -53,7 +54,11 @@ def write_array(archive, key, values):
             # made by np.save for each chunk of a file-like destination.
             np.lib.format.write_array_header_1_0(
                 dest,
-                {"descr": values.dtype.str, "fortran_order": False, "shape": values.shape},
+                {
+                    "descr": values.dtype.str,
+                    "fortran_order": False,
+                    "shape": values.shape,
+                },
             )
             if not values.strides[0]:
                 # Unweighted graphs store a broadcast column of unit costs.

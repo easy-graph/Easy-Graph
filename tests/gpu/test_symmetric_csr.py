@@ -234,8 +234,11 @@ def test_validation_on_loaded_cuda_precedes_output(monkeypatch):
     "dtype,initial",
     [("u1", 0), ("u1", 1), ("u1", 255), ("i2", 1), ("f4", 1), ("f8", 1)],
 )
-def test_uniform_costs_keep_topology_and_edits(monkeypatch, native_path, dtype, initial):
+def test_uniform_costs_keep_topology_and_edits(
+    monkeypatch, native_path, dtype, initial
+):
     import easygraph as eg
+
     from easygraph.gpu import _prepared_graph
 
     if native_path:

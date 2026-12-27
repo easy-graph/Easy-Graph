@@ -67,9 +67,9 @@ class TestMaxBlockMethods(unittest.TestCase):
 
     def test_maxBlock_invalid_k(self):
         for method in (eg.maxBlock, eg.maxBlockFast):
-            with patch.object(random, "random", side_effect=AssertionError), patch.object(
-                self.G, "copy", side_effect=AssertionError
-            ):
+            with patch.object(
+                random, "random", side_effect=AssertionError
+            ), patch.object(self.G, "copy", side_effect=AssertionError):
                 with self.assertRaisesRegex(IndexError, "number of nodes"):
                     method(self.G, k=100, f_set=self.f_set)
 
@@ -116,7 +116,9 @@ class TestMaxBlockMethods(unittest.TestCase):
             for scalar in (int, np.int8):
                 rates = {v: scalar(v == 0) for v in graph}
                 for trials in (64, 128):
-                    result = eg.maxBlockFast(graph, 1, rates, L=trials, flag_weight=True)
+                    result = eg.maxBlockFast(
+                        graph, 1, rates, L=trials, flag_weight=True
+                    )
                     self.assertEqual(result, [1])
                 self.assertEqual(eg.maxBlock(graph, 1, rates, flag_weight=True), [1])
                 self.assertIsInstance(rates[0], scalar)

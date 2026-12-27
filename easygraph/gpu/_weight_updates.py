@@ -7,6 +7,7 @@ import numpy as np
 
 from ._csr_input import validate_weights
 
+
 _COST_ROWS = np.dtype([("source", "i4"), ("target", "i4"), ("weight", "f8")])
 
 

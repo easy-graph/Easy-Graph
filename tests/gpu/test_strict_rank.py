@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph import analysis
 
 

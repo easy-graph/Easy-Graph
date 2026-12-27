@@ -2,9 +2,10 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from torch.nn import Linear
+
 from easygraph.nn.convs.common import MLP
 from easygraph.nn.convs.hypergraphs.halfnlh_conv import HalfNLHconv
-from torch.nn import Linear
 
 
 __all__ = ["SetGNN"]

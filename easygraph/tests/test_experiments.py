@@ -1,9 +1,10 @@
 from math import sqrt
 from unittest.mock import patch
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 
 torch = pytest.importorskip("torch")

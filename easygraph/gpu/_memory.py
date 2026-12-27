@@ -2,7 +2,9 @@
 
 import math
 import operator
-from dataclasses import dataclass, field
+
+from dataclasses import dataclass
+from dataclasses import field
 from types import MappingProxyType
 from uuid import uuid4
 
@@ -34,20 +36,22 @@ def _make_document(g):
         record("owners", "int32", p.local_vertex_count)
         if g.weighted:
             record("weights", "float64", p.adjacency_count)
-        parts.append({
-            "partition_id": p.partition_id,
-            "device_id": p.device_id,
-            "owned_vertex_count": p.owned_vertex_count,
-            "halo_vertex_count": p.halo_vertex_count,
-            "adjacency_count": p.adjacency_count,
-            "cut_edge_count": p.cut_edge_count,
-            "ownership": {
-                "encoding": "range",
-                "vertex_begin": p.vertex_begin,
-                "vertex_end": p.vertex_end,
-            },
-            "files": files,
-        })
+        parts.append(
+            {
+                "partition_id": p.partition_id,
+                "device_id": p.device_id,
+                "owned_vertex_count": p.owned_vertex_count,
+                "halo_vertex_count": p.halo_vertex_count,
+                "adjacency_count": p.adjacency_count,
+                "cut_edge_count": p.cut_edge_count,
+                "ownership": {
+                    "encoding": "range",
+                    "vertex_begin": p.vertex_begin,
+                    "vertex_end": p.vertex_end,
+                },
+                "files": files,
+            }
+        )
     graph = {
         "id": g.graph_id,
         "generation": g.generation,
@@ -99,7 +103,9 @@ def _partition_array(graph, partition, column, start, stop):
         raise IndexError("Partition outside this graph")
     export = getattr(graph.partition(rank), "_column", None)
     if export is None:
-        raise NotImplementedError("Rebuild the native extension to export NumPy columns")
+        raise NotImplementedError(
+            "Rebuild the native extension to export NumPy columns"
+        )
     return export(column, slice(start, stop))
 
 
@@ -116,7 +122,7 @@ class PreparedInput:
     nodes: object = field(repr=False)
     _index: object = field(repr=False)
     _summary: object = field(default=None, repr=False)
-    _partition: str = field(default='vertices', repr=False)
+    _partition: str = field(default="vertices", repr=False)
     _column: object = field(default=None, repr=False)
     _eggpu_prepared = True
 
@@ -163,8 +169,11 @@ class PreparedInput:
     def topology(self, *, graph_id=None):
         """Share the outgoing CSR with an unweighted BFS or PageRank input."""
         return PreparedInput(
-            self._native._topology(_id(graph_id)), self.nodes, self._index,
-            self._summary, self._partition,
+            self._native._topology(_id(graph_id)),
+            self.nodes,
+            self._index,
+            self._summary,
+            self._partition,
         )
 
     def run(self, sequence="w1", **options):
@@ -341,12 +350,19 @@ def _prepare_projections(
         if summarize:
             from ._planner import _row_summary
 
-            summary = getattr(G, "_summary", None) if offsets is row and getattr(
-                G, "_compact_csr", False
-            ) else None
+            summary = (
+                getattr(G, "_summary", None)
+                if offsets is row and getattr(G, "_compact_csr", False)
+                else None
+            )
             stats = tuple((summary or _row_summary(offsets))[:2])
         return PreparedInput(
-            native, labels, index, stats, partition, weight if weights is not None else None
+            native,
+            labels,
+            index,
+            stats,
+            partition,
+            weight if weights is not None else None,
         )
 
     def weak(name):

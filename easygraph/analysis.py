@@ -10,6 +10,7 @@ class PageRankNotConverged(RuntimeError):
 def _transition(adj, index, weight):
     """Build P.T, with zero rows in P for dangling nodes."""
     import numpy as np
+
     from scipy.sparse import csr_matrix
 
     n = len(index)
@@ -57,6 +58,7 @@ def _rank_multiply(matrix, threshold):
     after the original rows, then combine just these partial sums.
     """
     import numpy as np
+
     from scipy.sparse import csc_matrix
 
     n = matrix.shape[0]

@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _prepared_graph as host
 from easygraph.gpu._cooperative_topology import _materialize
 
@@ -35,17 +36,23 @@ def test_spanning_edges_skip_nan_at_any_depth(kind, algorithm, maximum):
     with pytest.raises(ValueError, match="NaN"):
         list(edges(graph, algorithm, "cost"))
     chosen = list(edges(graph, algorithm, "cost", ignore_nan=True))
-    assert sorted(d["cost"] for u, v, d in chosen) == ([1, 3, 4] if maximum else [1, 2, 3])
+    assert sorted(d["cost"] for u, v, d in chosen) == (
+        [1, 3, 4] if maximum else [1, 2, 3]
+    )
     assert all(u != v for u, v, _ in chosen)
     tree_fn = eg.maximum_spanning_tree if maximum else eg.minimum_spanning_tree
     tree = tree_fn(graph, algorithm=algorithm, weight="cost", ignore_nan=True)
     assert set(tree) == set(graph)
-    assert sorted(d["cost"] for _, _, d in tree.edges) == sorted(d["cost"] for _, _, d in chosen)
+    assert sorted(d["cost"] for _, _, d in tree.edges) == sorted(
+        d["cost"] for _, _, d in chosen
+    )
     tree["a"][2]["cost"] = 7
     assert graph["a"][2]["cost"] == 1
     graph[2]["c"]["cost"] = 0
     updated = list(edges(graph, algorithm, "cost"))
-    assert sorted(d["cost"] for u, v, d in updated) == ([1, 3, 4] if maximum else [0, 1, 2])
+    assert sorted(d["cost"] for u, v, d in updated) == (
+        [1, 3, 4] if maximum else [0, 1, 2]
+    )
     assert len(list(edges(graph, algorithm, weight=None, data=False))) == 3
 
 
@@ -193,7 +200,9 @@ def test_hubs_above_index_budget_preserve_all_ties(compiled):
     row[: 2 * k] = np.arange(2 * k) * k
     side = np.tile(np.arange(k, dtype=np.int32), k)
     g = eg.gpu.from_csr(row, np.r_[side + k, side], directed=False)
-    run = g.run([("ego_metrics", {"metrics": ("constraint", "effective_size")})], output="array")
+    run = g.run(
+        [("ego_metrics", {"metrics": ("constraint", "effective_size")})], output="array"
+    )
     assert run.steps[0].solver == "compiled_csr"
     constraint, size = run.steps[0].value
     np.testing.assert_allclose(constraint[: 2 * k], 1 / k)
@@ -275,8 +284,7 @@ def test_selected_closeness_retries_long_paths(compiled, width):
     sources = [n - 1, 8, n - 2, 8, 0] * 13
     totals = np.r_[0, ((np.arange(n - 1) // width) + 1).cumsum()]
     expected = [
-        r * r / ((n - 1) * totals[r]) if r else 0
-        for r in (n - 1 - s for s in sources)
+        r * r / ((n - 1) * totals[r]) if r else 0 for r in (n - 1 - s for s in sources)
     ]
     run = g.run([("closeness", {"sources": sources})], cycles=2)
     assert len(run.steps) == 2

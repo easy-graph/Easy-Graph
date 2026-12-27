@@ -2,9 +2,10 @@
 
 from math import sqrt
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 from easygraph.classes._native_graphs import _cpp
 

@@ -1,4 +1,5 @@
 import os
+
 from dataclasses import dataclass
 
 
@@ -85,14 +86,18 @@ def prefer_kcore_host(prepared):
         if (
             stats.node_count < env_int("EASYGRAPH_GPU_KCORE_HOST_MID_MAX_NODES", 500000)
             and slots >= env_int("EASYGRAPH_GPU_KCORE_HOST_MID_MIN_EDGE_SLOTS", 300000)
-            and stats.max_degree >= env_int("EASYGRAPH_GPU_KCORE_HOST_MID_MIN_MAX_DEGREE", 2000)
+            and stats.max_degree
+            >= env_int("EASYGRAPH_GPU_KCORE_HOST_MID_MIN_MAX_DEGREE", 2000)
         ):
             return True
-        if stats.max_degree >= env_int("EASYGRAPH_GPU_KCORE_HOST_HUB_MAX_DEGREE", 50000):
+        if stats.max_degree >= env_int(
+            "EASYGRAPH_GPU_KCORE_HOST_HUB_MAX_DEGREE", 50000
+        ):
             return True
-        if (
-            slots >= env_int("EASYGRAPH_GPU_KCORE_HOST_DENSE_MIN_EDGE_SLOTS", 500000)
-            and stats.avg_degree >= float(os.environ.get("EASYGRAPH_GPU_KCORE_HOST_MIN_AVG_DEGREE", "8.0"))
+        if slots >= env_int(
+            "EASYGRAPH_GPU_KCORE_HOST_DENSE_MIN_EDGE_SLOTS", 500000
+        ) and stats.avg_degree >= float(
+            os.environ.get("EASYGRAPH_GPU_KCORE_HOST_MIN_AVG_DEGREE", "8.0")
         ):
             return True
     return False
@@ -119,7 +124,8 @@ def prefer_scc_host(prepared):
         and stats.node_count <= env_int("EASYGRAPH_GPU_SCC_HOST_MAX_NODES", 600000)
         and slots >= env_int("EASYGRAPH_GPU_SCC_HOST_MIN_EDGE_SLOTS", 300000)
         and stats.max_degree >= env_int("EASYGRAPH_GPU_SCC_HOST_MIN_MAX_DEGREE", 2000)
-        and stats.avg_degree >= float(os.environ.get("EASYGRAPH_GPU_SCC_HOST_MIN_AVG_DEGREE", "3.0"))
+        and stats.avg_degree
+        >= float(os.environ.get("EASYGRAPH_GPU_SCC_HOST_MIN_AVG_DEGREE", "3.0"))
     )
 
 

@@ -14,7 +14,8 @@ def inclusive(values):
         return cp.cumsum(values, dtype=values.dtype, out=values)
 
     if not (
-        values.ndim == 1 and values.flags.c_contiguous
+        values.ndim == 1
+        and values.flags.c_contiguous
         and values.dtype in (cp.int32, cp.int64, cp.uint32)
         and 0 < values.size < (1 << 31)
         and not getattr(cp.cuda.runtime, "is_hip", False)

@@ -195,7 +195,9 @@ def core_numbers(graph, devices):
     for device, limit, (lo, hi) in zip(devices, limits, bands):
         with cp.cuda.Device(device):
             if device != first:
-                outgoing = forward(graph, device, topology=(rows, columns), copies=copies)
+                outgoing = forward(
+                    graph, device, topology=(rows, columns), copies=copies
+                )
             pending.append(
                 (device, _peel(graph, device, outgoing, limit, lo, hi, symmetric))
             )

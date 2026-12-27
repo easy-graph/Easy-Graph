@@ -180,7 +180,9 @@ def _plain_bfs(G, source):
 
     """
     # Native pred rebuilds every row on access, even for an isolated source.
-    neighbors = getattr(G, "all_neighbors", None) if getattr(G, "cflag", False) else None
+    neighbors = (
+        getattr(G, "all_neighbors", None) if getattr(G, "cflag", False) else None
+    )
     if getattr(G, "_compact_csr", False):
         from easygraph.gpu._csr_metrics import _Rows
 

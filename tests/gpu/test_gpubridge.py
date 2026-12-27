@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _cooperative as engine
 from easygraph.gpu import _score_output
 
@@ -50,8 +51,12 @@ def test_failed_weight_update_reloads_only_the_dirty_view(monkeypatch, failure):
             with state.lock, cache.request():
                 state.refresh()
                 return cache.get(
-                    state.key, "weight", 0, ("forward.weights", "u1", None),
-                    lambda: graph._weight.copy().view(_Buffer), update,
+                    state.key,
+                    "weight",
+                    0,
+                    ("forward.weights", "u1", None),
+                    lambda: graph._weight.copy().view(_Buffer),
+                    update,
                 )
 
         rows = cache.get(
@@ -91,14 +96,18 @@ def test_device_only_workers_rejected_before_cpu(monkeypatch):
 
 def test_device_only_unsupported_costs_do_not_replay_on_cpu(monkeypatch):
     graph = eg.gpu.from_csr([0, 1, 1], [1], [0])
-    monkeypatch.setattr(graph, "_cpu", lambda *args: pytest.fail("unexpected CPU execution"))
+    monkeypatch.setattr(
+        graph, "_cpu", lambda *args: pytest.fail("unexpected CPU execution")
+    )
     monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace())
     with eg.gpu.use(devices=[0], cache_bytes=0):
         config = engine.current()
         config.devices = (0,)
         monkeypatch.setattr(config, "probe", lambda: config.devices)
         monkeypatch.setattr(config, "compatible", lambda devices: True)
-        with pytest.raises(RuntimeError, match="cupy.*positive finite distances.*array"):
+        with pytest.raises(
+            RuntimeError, match="cupy.*positive finite distances.*array"
+        ):
             graph.run([("closeness", dict(weight="weight"))], output="cupy")
 
 
@@ -148,14 +157,17 @@ def test_other_graph_can_finish_during_cpu_fallback(monkeypatch, mode):
         finally:
             resume.set()
         np.testing.assert_array_equal(one.result(5).last("bfs"), [0, 1])
-    monkeypatch.setattr(other, "_cpu", lambda *args: pytest.fail("unexpected CPU execution"))
+    monkeypatch.setattr(
+        other, "_cpu", lambda *args: pytest.fail("unexpected CPU execution")
+    )
     with pytest.raises(RuntimeError, match="cupy"):
         other.run("bfs", source=0, output="cupy")
 
 
 @pytest.mark.parametrize("count,fail", [(8192, False), (8193, False), (8193, True)])
 def test_no_peer_score_staging(monkeypatch, count, fail):
-    from easygraph.gpu import _cooperative_cuda, _source_reduction
+    from easygraph.gpu import _cooperative_cuda
+    from easygraph.gpu import _source_reduction
 
     n = (1 << 20) + 1
     root = np.arange(n + 1, dtype=np.float64).view(_Buffer)
@@ -188,11 +200,14 @@ def test_no_peer_score_staging(monkeypatch, count, fail):
 
     stream = SimpleNamespace(synchronize=lambda: None)
     cuda = SimpleNamespace(
-        Device=lambda d: nullcontext(), get_current_stream=lambda: stream,
+        Device=lambda d: nullcontext(),
+        get_current_stream=lambda: stream,
         runtime=SimpleNamespace(CUDARuntimeError=RuntimeError),
     )
     cp = SimpleNamespace(
-        cuda=cuda, float64=np.float64, empty=temporary,
+        cuda=cuda,
+        float64=np.float64,
+        empty=temporary,
         zeros=lambda *a, **kw: np.zeros(*a, **kw).view(_Buffer),
     )
     monkeypatch.setitem(sys.modules, "cupy", cp)
@@ -256,11 +271,13 @@ def test_no_peer_score_failure_drains_before_view_release(monkeypatch, failure):
 
     streams = (Stream(0), Stream(1))
     cuda = SimpleNamespace(
-        Device=device, get_current_stream=lambda: streams[current],
+        Device=device,
+        get_current_stream=lambda: streams[current],
         runtime=SimpleNamespace(CUDARuntimeError=CUDARuntimeError),
     )
     cp = SimpleNamespace(
-        cuda=cuda, float64=np.float64,
+        cuda=cuda,
+        float64=np.float64,
         zeros=lambda *a, **kw: np.zeros(*a, **kw).view(Report),
     )
     monkeypatch.setitem(sys.modules, "cupy", cp)
@@ -269,8 +286,13 @@ def test_no_peer_score_failure_drains_before_view_release(monkeypatch, failure):
     monkeypatch.setattr(_score_output, "output_array", np.empty)
     pending = [(d, np.zeros(n).view(_Buffer)) for d in (0, 1)]
     with pytest.raises(CUDARuntimeError, match=f"peer {failure}"), cache.request():
-        cache.get(object(), "weight", 0, ("forward.weights", "u1", None),
-                  lambda: np.ones(16, dtype="u1").view(_Buffer))
+        cache.get(
+            object(),
+            "weight",
+            0,
+            ("forward.weights", "u1", None),
+            lambda: np.ones(16, dtype="u1").view(_Buffer),
+        )
         _source_reduction._scores(pending, True, False, False, n, False, True)
     assert drained == {0: True, 1: True}
     assert not cache.active

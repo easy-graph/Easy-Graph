@@ -1,8 +1,12 @@
 import unittest
+
 from importlib.util import find_spec
 
 import easygraph as eg
-from easygraph.functions.structural_holes.ICC import AP_BICC, BICC, ICC
+
+from easygraph.functions.structural_holes.ICC import AP_BICC
+from easygraph.functions.structural_holes.ICC import BICC
+from easygraph.functions.structural_holes.ICC import ICC
 
 
 class TestICCBICCFunctions(unittest.TestCase):
@@ -113,6 +117,8 @@ class TestICCBICCFunctions(unittest.TestCase):
 
         from easygraph.functions.structural_holes.ICC import (
             bounded_inverse_closeness_centrality,
+        )
+        from easygraph.functions.structural_holes.ICC import (
             inverse_closeness_centrality,
         )
 

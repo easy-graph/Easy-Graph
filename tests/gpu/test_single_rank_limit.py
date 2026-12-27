@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph._gpu_context import cuda_devices_hidden
 from easygraph.utils import gpu_eggpu_backend as backend
 

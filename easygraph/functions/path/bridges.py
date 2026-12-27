@@ -102,11 +102,7 @@ def _cut_events(G, root=None):
                     low[parent] = low[u]
                 if low[u] > entered[parent]:
                     yield "bridge", (parent, u)
-                if (
-                    parent != start
-                    and low[u] >= entered[parent]
-                    and parent not in cuts
-                ):
+                if parent != start and low[u] >= entered[parent] and parent not in cuts:
                     cuts.add(parent)
                     yield "cut", parent
         if children > 1:

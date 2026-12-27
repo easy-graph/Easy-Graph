@@ -8,7 +8,9 @@ import time
 def _timeout(value):
     seconds = float(value)
     if not math.isfinite(seconds) or seconds < 0:
-        raise argparse.ArgumentTypeError("expected a finite nonnegative time in seconds")
+        raise argparse.ArgumentTypeError(
+            "expected a finite nonnegative time in seconds"
+        )
     return seconds
 
 
@@ -17,14 +19,18 @@ def add_wait(parser):
         "--wait",
         type=_timeout,
         default=3.0,
-        help="Seconds to wait for idle readings before timing (default 3, 0 checks once)",
+        help=(
+            "Seconds to wait for idle readings before timing (default 3, 0 checks once)"
+        ),
     )
 
 
 def check_devices(backend, devices, count):
     """Require a real cooperative placement for each GPU step."""
     if backend != "cooperative" or not devices:
-        raise RuntimeError(f"Expected cooperative execution, got {backend} on {devices}")
+        raise RuntimeError(
+            f"Expected cooperative execution, got {backend} on {devices}"
+        )
     if (
         any(type(d) is not int or d < 0 for d in devices)
         or len(set(devices)) != len(devices)
@@ -45,14 +51,17 @@ def ready(read, width, wait, *, prefix=False):
     while True:
         info = read()
         compatible = [
-            card for card in info.devices
+            card
+            for card in info.devices
             if card.supported and (not prefix or card.id in range(width))
         ]
         if len({card.id for card in compatible}) != len(compatible):
             raise ValueError("Duplicate logical device IDs in eg.gpu.info()")
         if len(compatible) < width:
             target = f"IDs 0 through {width - 1}" if prefix else f"{width} GPU(s)"
-            raise ValueError(f"Requested {target} beyond compatible devices. See eg.gpu.info()")
+            raise ValueError(
+                f"Requested {target} beyond compatible devices. See eg.gpu.info()"
+            )
         if sum(card.idle is True for card in compatible) >= width:
             return info
         remaining = deadline - time.monotonic()

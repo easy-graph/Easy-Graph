@@ -9,6 +9,7 @@ from easygraph.gpu import _frontier
 from easygraph.gpu import _rank_overlap
 from easygraph.gpu._rank_overlap import overlap
 
+
 pytestmark = pytest.mark.gpu
 
 

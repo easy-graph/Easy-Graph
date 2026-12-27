@@ -1,8 +1,9 @@
 """Cross-check structural and tensor views after group edits and device moves."""
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 from easygraph.utils.exception import EasyGraphError
 

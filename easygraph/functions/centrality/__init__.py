@@ -1,23 +1,30 @@
+from .. import _CYCLE_RATIO_EXPORTS
 from .betweenness import *
 from .degree import *
 from .ego_betweenness import *
+from .eigenvector import *
 from .flowbetweenness import *
+from .katz_centrality import *
 from .laplacian import *
 from .pagerank import *
-from .katz_centrality import *
-from .eigenvector import *
-from .. import _CYCLE_RATIO_EXPORTS
 
 
 # When Torch is present, the historical wildcard export binds the public
 # name "centrality" to hypergraph.centrality. A saved ordinary module must
 # be able to resolve these names even before that export takes place.
-_HYPERGRAPH_ALIASES = frozenset((
-    "hyepergraph_degree_centrality",
-    "size_independent_hypercoreness", "frequency_based_hypercoreness",
-    "s_betweenness", "s_closeness", "s_eccentricity", "vector_centrality",
-    "hypercoreness", "s_centrality",
-))
+_HYPERGRAPH_ALIASES = frozenset(
+    (
+        "hyepergraph_degree_centrality",
+        "size_independent_hypercoreness",
+        "frequency_based_hypercoreness",
+        "s_betweenness",
+        "s_closeness",
+        "s_eccentricity",
+        "vector_centrality",
+        "hypercoreness",
+        "s_centrality",
+    )
+)
 
 
 def __getattr__(name):

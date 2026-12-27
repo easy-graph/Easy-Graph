@@ -273,8 +273,9 @@ def test_cpu_bfs_after_full_import(tmp_path):
 def test_component_direction_on_compact_graphs(monkeypatch):
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
 
-    import easygraph as eg
     import numpy as np
+
+    import easygraph as eg
 
     from easygraph.classes._csr_view import ReadOnlyCSR
 
@@ -285,7 +286,10 @@ def test_component_direction_on_compact_graphs(monkeypatch):
     bulk._bind(offsets, indices, None, None, directed=False, ordered=True, loops=0)
     with eg.gpu.use():
         for graph in (eg.Graph(), undirected, bulk):
-            for fn in (eg.weakly_connected_components, eg.strongly_connected_components):
+            for fn in (
+                eg.weakly_connected_components,
+                eg.strongly_connected_components,
+            ):
                 with pytest.raises(eg.EasyGraphNotImplemented, match="undirected"):
                     list(fn(G=graph))
     assert list(eg.connected_components(undirected)) == [{0, 1}, {2}]

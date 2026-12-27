@@ -1,11 +1,13 @@
 import os
 import unittest
+
 from unittest import mock
 
-import numpy as np
 import networkx as nx
+import numpy as np
 
 import easygraph as eg
+
 from easygraph.utils import gpu_eggpu_backend
 
 
@@ -76,7 +78,9 @@ class TestCentralityPublicContracts(unittest.TestCase):
         self.assertIs(type(result), list)
         self.assertEqual(len(result), len(sources))
         with EnvGuard(EASYGRAPH_ENABLE_GPU="FALSE"):
-            each = [eg.closeness_centrality(graph, sources=[node])[0] for node in sources]
+            each = [
+                eg.closeness_centrality(graph, sources=[node])[0] for node in sources
+            ]
         np.testing.assert_allclose(result, each, rtol=0, atol=0)
         reference_graph = nx.DiGraph()
         reference_graph.add_edges_from(graph.edges)

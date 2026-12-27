@@ -33,9 +33,7 @@ _FORMATS = {
     "ucinet": ("generate_ucinet", "read_ucinet", "parse_ucinet", "write_ucinet"),
 }
 _OWNERS = {
-    name: module
-    for module, names in _FORMATS.items()
-    for name in (module, *names)
+    name: module for module, names in _FORMATS.items() for name in (module, *names)
 }
 __all__ = list(_OWNERS)
 

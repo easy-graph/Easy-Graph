@@ -5,8 +5,9 @@ from math import pi
 from math import sin
 from math import sqrt
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 from easygraph.tests import require_cpp
 
@@ -57,7 +58,9 @@ def test_weighted_directed_cycle_converges():
 def test_cancelling_weights_do_not_isolate_a_node(native):
     # A zero in nstart sends the public wrapper through Python even on GraphC.
     solve = (
-        require_cpp().cpp_eigenvector_centrality if native else eg.eigenvector_centrality
+        require_cpp().cpp_eigenvector_centrality
+        if native
+        else eg.eigenvector_centrality
     )
     graph = eg.GraphC() if native else eg.Graph()
     graph.add_weighted_edges_from([(0, 1, 1), (0, 2, -1), (1, 1, 2)])
@@ -65,6 +68,4 @@ def test_cancelling_weights_do_not_isolate_a_node(native):
         graph, weight="weight", nstart={0: 0, 1: 1, 2: 0}, max_iter=2, tol=0.3
     )
     # The unnormalized products are (1, 2, 0) and (2, 5, -1).
-    assert scores == pytest.approx(
-        {0: 2 / sqrt(30), 1: 5 / sqrt(30), 2: -1 / sqrt(30)}
-    )
+    assert scores == pytest.approx({0: 2 / sqrt(30), 1: 5 / sqrt(30), 2: -1 / sqrt(30)})

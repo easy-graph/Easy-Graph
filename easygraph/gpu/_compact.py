@@ -128,15 +128,33 @@ class CSRGraph:
         self._initialize(offsets, indices, weights, directed, preload, private=False)
 
     @classmethod
-    def _from_owned(cls, offsets, indices, weights, *, directed, preload=None, mirrored=None):
+    def _from_owned(
+        cls, offsets, indices, weights, *, directed, preload=None, mirrored=None
+    ):
         """Take private columns produced by our decoders, never caller arrays."""
         graph = cls.__new__(cls)
-        graph._initialize(offsets, indices, weights, directed, preload, private=True, mirrored=mirrored)
+        graph._initialize(
+            offsets,
+            indices,
+            weights,
+            directed,
+            preload,
+            private=True,
+            mirrored=mirrored,
+        )
         return graph
 
     def _initialize(
-        self, offsets, indices, weights, directed, preload, *,
-        private, mirrored=None, verify_for=None,
+        self,
+        offsets,
+        indices,
+        weights,
+        directed,
+        preload,
+        *,
+        private,
+        mirrored=None,
+        verify_for=None,
     ):
         if not isinstance(directed, (bool, np.bool_)):
             raise TypeError("directed must be a boolean")
@@ -163,10 +181,15 @@ class CSRGraph:
         if owned is None:
             validate_layout(row, col, n, None)
             self._row = (
-                row if private and row.dtype == np.int32 and row.flags.c_contiguous
+                row
+                if private and row.dtype == np.int32 and row.flags.c_contiguous
                 else np.array(row, dtype=np.int32, copy=True)
             )
-            self._col = col if private and col.dtype == np.int32 else np.array(col, dtype=np.int32, copy=True)
+            self._col = (
+                col
+                if private and col.dtype == np.int32
+                else np.array(col, dtype=np.int32, copy=True)
+            )
         else:
             self._row, self._col, self._summary = owned
         self._row.flags.writeable = self._col.flags.writeable = False
@@ -480,7 +503,9 @@ class CSRGraph:
                 rows = batch
                 if matrix:
                     rows = np.require(
-                        batch, dtype=batch.dtype.newbyteorder("="), requirements=("A", "C")
+                        batch,
+                        dtype=batch.dtype.newbyteorder("="),
+                        requirements=("A", "C"),
                     )
                 result = patch(self._row, self._col, rows, not self._directed)
                 if result is not None:
@@ -585,7 +610,8 @@ class CSRGraph:
                 lo, hi = self._range
                 self._range = (
                     (min(lo, int(values.min())), max(hi, int(values.max())))
-                    if count else (1, 1)
+                    if count
+                    else (1, 1)
                 )
             else:
                 self._range = None
@@ -732,9 +758,7 @@ class CSRGraph:
                 data[start : self._row[hi]] /= sums[lo]
             else:
                 counts = np.diff(self._row[lo : hi + 1])
-                data[start : self._row[hi]] /= np.repeat(
-                    sums[lo:hi], counts
-                )
+                data[start : self._row[hi]] /= np.repeat(sums[lo:hi], counts)
             lo = hi
         return data, dangling
 
@@ -842,7 +866,12 @@ class CSRGraph:
             w = snapshot._values(weight)
             scale = 1.0
             exact = None
-            if op == "closeness" and weight is not None and n > 2 and w.dtype == np.float64:
+            if (
+                op == "closeness"
+                and weight is not None
+                and n > 2
+                and w.dtype == np.float64
+            ):
                 # Preserve Dijkstra's infinity sentinel. A row sums at most
                 # n-1 paths of n-1 edges. Change units exactly, once per query.
                 limit = sys.float_info.max / n / n
@@ -856,7 +885,9 @@ class CSRGraph:
                             w = w * scale
                     except FloatingPointError:
                         # No common FP64 scale preserves both extremes.
-                        from easygraph.functions.centrality.closeness import _exact_closeness
+                        from easygraph.functions.centrality.closeness import (
+                            _exact_closeness,
+                        )
 
                         from ._csr_metrics import _Reference
 
@@ -977,7 +1008,9 @@ class CSRGraph:
             if view is not None:
                 dist = view.distances(i, weight is not None, op == "bfs")
             else:
-                dist = csgraph.dijkstra(a, directed=True, indices=i, unweighted=weight is None)
+                dist = csgraph.dijkstra(
+                    a, directed=True, indices=i, unweighted=weight is None
+                )
             if check_generation and generation != self._mutation_generation:
                 raise RuntimeError("Graph changed during path execution")
             if not dense:
@@ -1053,7 +1086,15 @@ class CSRGraph:
         return run(self, sequence, **options)
 
 
-def from_csr(offsets, indices=None, weights=None, *, directed=True, preload=None, file_format=None):
+def from_csr(
+    offsets,
+    indices=None,
+    weights=None,
+    *,
+    directed=True,
+    preload=None,
+    file_format=None,
+):
     """Copy a canonical square SciPy CSR or zero-based CSR arrays.
 
     Directed input is the default. For directed=False, provide symmetric
@@ -1109,15 +1150,21 @@ def public_query(graph, operation, params):
 
     # Settled prefixes read the costs again to break ties in neighbor order.
     from ._csr_metrics import _Reference
-    from ._path_output import ordered_neighbors, settled_prefix
+    from ._path_output import ordered_neighbors
+    from ._path_output import settled_prefix
 
     weight = params.get("weight")
     with graph._read_costs(op, weight) as snapshot:
         rows = _ENTRIES[op](graph, **params)
-        if weight is not None and snapshot._mutation_generation != graph._mutation_generation:
+        if (
+            weight is not None
+            and snapshot._mutation_generation != graph._mutation_generation
+        ):
             raise RuntimeError(f"Graph changed during {op} execution")
         if op == "bellman_ford":
-            return {s: {target: r[target]} if target in r else r for s, r in rows.items()}
+            return {
+                s: {target: r[target]} if target in r else r for s, r in rows.items()
+            }
         neighbors = ordered_neighbors(_Reference(snapshot), weight)
 
         def prefix(s, row):
@@ -1152,7 +1199,9 @@ def _entry(op, contract):
             _, values = bind((G,), params)
             if engine.current() is None or engine.is_gpu_suspended():
                 return G._cpu(op, values, engine._array_output.get())
-            return engine.fallback(op, lambda: G._cpu(op, values, engine._array_output.get()))
+            return engine.fallback(
+                op, lambda: G._cpu(op, values, engine._array_output.get())
+            )
         return value
 
     submit.__signature__ = sig

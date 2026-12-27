@@ -1,6 +1,7 @@
 """Numerical boundaries and row ownership for cooperative metrics."""
 
 import sys
+
 from fractions import Fraction
 from types import SimpleNamespace
 
@@ -8,11 +9,14 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _cooperative_metrics as metrics
 from easygraph.gpu import _frontier
 from easygraph.gpu import _mutual_cuda
 from easygraph.gpu import _source_reduction
-from easygraph.gpu._prepared_graph import DeviceViews, PreparedGraph, RequestGraph
+from easygraph.gpu._prepared_graph import DeviceViews
+from easygraph.gpu._prepared_graph import PreparedGraph
+from easygraph.gpu._prepared_graph import RequestGraph
 
 
 @pytest.mark.parametrize("a,b", [(1e308, 1e308), (8e307, 4e307), (4e307, 4e307)])
@@ -68,7 +72,9 @@ def test_scaled_replicas_use_the_retained_key(monkeypatch):
     cache = DeviceViews(256 << 20)
     current = [0]
     runtime = SimpleNamespace(getDevice=lambda: current[0])
-    monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace(cuda=SimpleNamespace(runtime=runtime)))
+    monkeypatch.setitem(
+        sys.modules, "cupy", SimpleNamespace(cuda=SimpleNamespace(runtime=runtime))
+    )
     monkeypatch.setattr(_frontier, "forward_copies", lambda *args: {})
     costs = np.broadcast_to(1e308, 1 << 22)
     devices = (1, 0)
@@ -123,9 +129,13 @@ def test_cold_projection_only_consults_workers_with_centers(monkeypatch):
     monkeypatch.setattr(metrics, "_mutual_view", stop)
     for nodes, expected in [([7, 7], (3,)), ([7, 2, 7], (3, 1))]:
         graph = SimpleNamespace(
-            compact=True, directed=True, n=16385, index={7: 7, 2: 2},
+            compact=True,
+            directed=True,
+            n=16385,
+            index={7: 7, 2: 2},
             original=SimpleNamespace(_col=range(1 << 20)),
-            storage=object(), rank_stats={},
+            storage=object(),
+            rank_stats={},
             device_cache=lambda device, key, build: build(),
         )
         attempts.clear()
@@ -241,8 +251,12 @@ def test_huge_finite_paths(cuda, monkeypatch, heap, launches):
             for fuse, output in [(False, "python"), (True, "array"), (True, "cupy")]:
                 launches.clear()
                 run = eg.gpu.centralities(
-                    g, [2, 0, 1, 0], weight="weight", normalized=False,
-                    output=output, fuse=fuse,
+                    g,
+                    [2, 0, 1, 0],
+                    weight="weight",
+                    normalized=False,
+                    output=output,
+                    fuse=fuse,
                 )
                 assert all(step.backend == "cooperative" for step in run.steps)
                 assert run.steps[1].shared_with == ("bc" if fuse else None)
@@ -253,8 +267,10 @@ def test_huge_finite_paths(cuda, monkeypatch, heap, launches):
                 np.testing.assert_array_equal(bc, [0, 2, 0])
                 start = 2 / (2 + second)
                 np.testing.assert_allclose(
-                    np.asarray(close) * 1e308, [0, start, 0.5 / second, start],
-                    rtol=2e-15, atol=0,
+                    np.asarray(close) * 1e308,
+                    [0, start, 0.5 / second, start],
+                    rtol=2e-15,
+                    atol=0,
                 )
             if not heap:
                 # A normal path query must still see the unscaled column.
@@ -270,12 +286,18 @@ def test_mixed_range_and_unreachable_extreme(cuda, heap, monkeypatch, launches):
         g = eg.gpu.from_csr([0, 1, 2, 2], [1, 2], [1e-307, 1e307])
         values = eg.closeness_centrality(g, weight="weight", sources=[0, 1])
         assert launches == {expected}
-        np.testing.assert_allclose(np.asarray(values) * 1e307, [2, 0.5], atol=0, rtol=2e-15)
+        np.testing.assert_allclose(
+            np.asarray(values) * 1e307, [2, 0.5], atol=0, rtol=2e-15
+        )
         g = eg.gpu.from_csr([0, 1, 2, 2, 3, 3], [1, 2, 4], [1, 1, 1e307])
         for fuse in (False, True):
             launches.clear()
-            run = eg.gpu.centralities(g, [0], weight="weight", normalized=False, fuse=fuse)
-            assert expected in launches and all(s.backend == "cooperative" for s in run.steps)
+            run = eg.gpu.centralities(
+                g, [0], weight="weight", normalized=False, fuse=fuse
+            )
+            assert expected in launches and all(
+                s.backend == "cooperative" for s in run.steps
+            )
             np.testing.assert_array_equal(run.last("bc"), [0, 1, 0, 0, 0])
             np.testing.assert_allclose(run.last("closeness"), [1 / 3], atol=0)
         g.update_weights([(0, 1, 1e307)])
@@ -288,12 +310,14 @@ def test_repeat_scaled_upload_on_two_devices(cuda, monkeypatch, launches):
     from easygraph.gpu import _cooperative_cuda
 
     if cuda.cuda.runtime.getDeviceCount() < 2 or not all(
-        cuda.cuda.runtime.getDeviceProperties(d).get("cooperativeLaunch") for d in (0, 1)
+        cuda.cuda.runtime.getDeviceProperties(d).get("cooperativeLaunch")
+        for d in (0, 1)
     ):
         pytest.skip("requires two cooperative CUDA devices")
     n = 2048
     graph = eg.gpu.from_csr(
-        np.arange(n + 1, dtype=np.int32) * n, np.tile(np.arange(n, dtype=np.int32), n),
+        np.arange(n + 1, dtype=np.int32) * n,
+        np.tile(np.arange(n, dtype=np.int32), n),
         np.full(n * n, 1e308),
     )
     stage = _cooperative_cuda._stage
@@ -315,11 +339,15 @@ def test_repeat_scaled_upload_on_two_devices(cuda, monkeypatch, launches):
             assert launches == {"frontier"}
             assert transfers == [64 << 20] * (1 + (turn == 2))
             expected = (n - 1) / (n - 1.5) if turn == 2 else 1
-            np.testing.assert_allclose(np.asarray(scores) * 1e308, [expected, 1], rtol=2e-14, atol=0)
+            np.testing.assert_allclose(
+                np.asarray(scores) * 1e308, [expected, 1], rtol=2e-14, atol=0
+            )
 
 
 @pytest.mark.gpu
-def test_borrowed_session_uses_cuda_for_wide_paths(cuda, tmp_path, monkeypatch, launches):
+def test_borrowed_session_uses_cuda_for_wide_paths(
+    cuda, tmp_path, monkeypatch, launches
+):
     from easygraph.gpu.io import write_partitioned_graph
 
     cpp = pytest.importorskip("cpp_easygraph")
@@ -327,21 +355,28 @@ def test_borrowed_session_uses_cuda_for_wide_paths(cuda, tmp_path, monkeypatch, 
         pytest.skip("requires CUDA-native sessions")
     _route(cuda, monkeypatch, False)
     manifest = write_partitioned_graph(
-        3, np.array([(0, 1), (1, 2)], dtype=np.int64), tmp_path / "g",
-        devices=(0,), directed=True,
+        3,
+        np.array([(0, 1), (1, 2)], dtype=np.int64),
+        tmp_path / "g",
+        devices=(0,),
+        directed=True,
     )
     with eg.gpu.use(devices=(0,)), eg.gpu.Session.native({"g": manifest}, devices=(0,)):
         for a in (1e308, 8e292):
             graph = eg.DiGraph()
             graph.add_weighted_edges_from([(0, 1, a), (1, 2, 1e308)])
             launches.clear()
-            bc = eg.betweenness_centrality(graph, weight="weight", sources=[0], normalized=False)
+            bc = eg.betweenness_centrality(
+                graph, weight="weight", sources=[0], normalized=False
+            )
             assert launches == {"frontier", "dependency"}
             np.testing.assert_array_equal(bc, [0, 1, 0])
             launches.clear()
             close = eg.closeness_centrality(graph, weight="weight", sources=[0])
             assert launches == {"frontier"}
-            assert close[0] * 1e308 == pytest.approx(2 / (1 + 2 * (a / 1e308)), abs=0, rel=2e-15)
+            assert close[0] * 1e308 == pytest.approx(
+                2 / (1 + 2 * (a / 1e308)), abs=0, rel=2e-15
+            )
 
 
 @pytest.mark.gpu
@@ -368,7 +403,13 @@ def test_single_center_then_tiled_centers(cuda, monkeypatch):
         assert step.backend == "cooperative" and step.devices == devices
         np.testing.assert_allclose(
             step.value,
-            [[8192, np.nan, 128], [1, np.nan, 1],
-             [1 / 8192, np.nan, 1 / 128], [0, 0, 0]],
-            atol=1e-13, rtol=1e-13, equal_nan=True,
+            [
+                [8192, np.nan, 128],
+                [1, np.nan, 1],
+                [1 / 8192, np.nan, 1 / 128],
+                [0, 0, 0],
+            ],
+            atol=1e-13,
+            rtol=1e-13,
+            equal_nan=True,
         )

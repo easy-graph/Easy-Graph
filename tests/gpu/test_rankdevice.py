@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+
 from pathlib import Path
 
 import numpy as np
@@ -196,12 +197,28 @@ def test_partitioned_transitions_and_residual(tmp_path):
     source.write_text(_HOST, encoding="utf-8")
     if os.name == "nt":
         exe = tmp_path / "rank.exe"
-        command = [compiler, "/EHsc", "/O2", f"/I{root}", str(source), str(reference), f"/Fe{exe}"]
+        command = [
+            compiler,
+            "/EHsc",
+            "/O2",
+            f"/I{root}",
+            str(source),
+            str(reference),
+            f"/Fe{exe}",
+        ]
     else:
         exe = tmp_path / "rank"
         command = [
-            compiler, "-std=c++11", "-O2", "-pthread", "-I", str(root),
-            str(source), str(reference), "-o", str(exe),
+            compiler,
+            "-std=c++11",
+            "-O2",
+            "-pthread",
+            "-I",
+            str(root),
+            str(source),
+            str(reference),
+            "-o",
+            str(exe),
         ]
     subprocess.run(command, cwd=tmp_path, check=True, timeout=120)
     subprocess.run([str(exe)], cwd=tmp_path, check=True, timeout=30)
@@ -223,26 +240,30 @@ def test_native_rank_stopping_boundary(native_gpu):
     gpu = native_gpu
     inputs = {}
     for exponent in (1016, 0, -1074):
-        s = 2.0 ** exponent
+        s = 2.0**exponent
         key = f"rank{exponent}"
         inputs[key] = gpu.from_csr(
-            [0, 2, 3], [0, 1, 1], [147 * s, 49 * s, 1.]
+            [0, 2, 3], [0, 1, 1], [147 * s, 49 * s, 1.0]
         ).prepare(graph_id=key)
     with gpu.Session.native(inputs, devices=(0,)) as session:
         for key in inputs:
             result = session.query(
-                key, "weighted_pr", {"alpha": .875, "tolerance_l1": .21875, "max_iter": 2}
+                key,
+                "weighted_pr",
+                {"alpha": 0.875, "tolerance_l1": 0.21875, "max_iter": 2},
             )
             assert result.backend_metrics["iterations"] == 1
-            assert result.backend_metrics["residual"] == .21875
-            np.testing.assert_array_equal(result.values, [.390625, .609375])
-            below = float(np.nextafter(.21875, 0.))
+            assert result.backend_metrics["residual"] == 0.21875
+            np.testing.assert_array_equal(result.values, [0.390625, 0.609375])
+            below = float(np.nextafter(0.21875, 0.0))
             result = session.query(
-                key, "weighted_pr", {"alpha": .875, "tolerance_l1": below, "max_iter": 2}
+                key,
+                "weighted_pr",
+                {"alpha": 0.875, "tolerance_l1": below, "max_iter": 2},
             )
             assert result.backend_metrics["iterations"] == 2
             np.testing.assert_allclose(
-                result.values, [.31884765625, .68115234375], rtol=0, atol=2e-16
+                result.values, [0.31884765625, 0.68115234375], rtol=0, atol=2e-16
             )
 
 
@@ -250,15 +271,22 @@ def test_native_rank_stopping_boundary(native_gpu):
 def test_initial_overflow_snapshot_keeps_f64_bits(native_gpu):
     gpu = native_gpu
     # The small sibling rounds to zero in the private PageRank projection.
-    weights = np.array([2.0 ** 1023, 2.0 ** 1023, 2.0 ** -1074, 1.])
+    weights = np.array([2.0**1023, 2.0**1023, 2.0**-1074, 1.0])
     graph = gpu.from_csr([0, 3, 4, 4], [0, 1, 2, 0], weights).prepare()
     with gpu.Session.native({"g": graph}, devices=(0,)) as session:
         session.query("g", "sssp", {"source": 1})
         session.query("g", "weighted_pr")
         with session.snapshot_lease("g") as reader:
-            views = {v["algorithm"]: v["values"] for v in reader.read_weights()["per_view"]}
-            for name, expected in (("sssp", weights), ("weighted_pr", weights[[0, 3, 1, 2]])):
-                np.testing.assert_array_equal(views[name].view("u8"), expected.view("u8"))
+            views = {
+                v["algorithm"]: v["values"] for v in reader.read_weights()["per_view"]
+            }
+            for name, expected in (
+                ("sssp", weights),
+                ("weighted_pr", weights[[0, 3, 1, 2]]),
+            ):
+                np.testing.assert_array_equal(
+                    views[name].view("u8"), expected.view("u8")
+                )
 
 
 @pytest.mark.gpu
@@ -274,21 +302,25 @@ def test_whole_transpose_reuses_both_digests(native_gpu, monkeypatch):
     offsets = np.arange(n + 1, dtype=np.int32) * n
     indices = np.tile(np.arange(n, dtype=np.int32), n)
     weights = np.ones(indices.size)
-    weights[:2] = 2.0 ** 1023
+    weights[:2] = 2.0**1023
     graph = native_gpu.from_csr(offsets, indices, weights).prepare()
     with native_gpu.Session.native({"g": graph}, devices=(0,)) as session:
-        result = session.query("g", "weighted_pr", {"tolerance_l1": .01})
-        np.testing.assert_allclose(result.values.sum(), 1., rtol=0, atol=1e-13)
+        result = session.query("g", "weighted_pr", {"tolerance_l1": 0.01})
+        np.testing.assert_allclose(result.values.sum(), 1.0, rtol=0, atol=1e-13)
         metrics = result.backend_metrics
         assert metrics["host_transpose_method"] == "whole_contiguous_cusparse"
         columns = indices.nbytes + weights.nbytes
-        assert metrics["cusparse_transpose_original_build"]["h2d_bytes"] == offsets.nbytes + columns
+        assert (
+            metrics["cusparse_transpose_original_build"]["h2d_bytes"]
+            == offsets.nbytes + columns
+        )
         assert metrics["digest_reused_bytes_first_prepare"] == columns
         assert metrics["digest_h2d_bytes_first_prepare"] == 0
 
 
 def test_last_iterate_and_isolates(monkeypatch):
     import easygraph as eg
+
     from easygraph.utils import gpu_eggpu_backend as backend
 
     cuda = backend.eggpu_backend_enabled()
@@ -307,9 +339,13 @@ def test_last_iterate_and_isolates(monkeypatch):
     for _ in range(20000):
         expected = (1 - alpha) / 2 + alpha * (expected / (1 + 1e-8))
     for tol in (1e-12, 0.0):
-        result = eg.pagerank(graph, alpha=alpha, weight="weight", max_iter=20000, tol=tol)
+        result = eg.pagerank(
+            graph, alpha=alpha, weight="weight", max_iter=20000, tol=tol
+        )
         assert list(result) == list(graph)
-        np.testing.assert_allclose(list(result.values()), [expected, 1 - expected], rtol=0, atol=2e-12)
+        np.testing.assert_allclose(
+            list(result.values()), [expected, 1 - expected], rtol=0, atol=2e-12
+        )
         if cuda:
             assert backend.get_last_kernel_time("pagerank") > 0
     graph["left"]["right"]["weight"] = 1.0

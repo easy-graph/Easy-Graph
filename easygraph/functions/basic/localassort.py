@@ -1,5 +1,6 @@
-import easygraph as eg
 import numpy as np
+
+import easygraph as eg
 
 
 __all__ = [

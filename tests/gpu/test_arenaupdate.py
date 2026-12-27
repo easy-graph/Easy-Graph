@@ -1,8 +1,9 @@
 """CPU checks of the arena's host snapshots, transfer packets and PR admission."""
 import os
-from pathlib import Path
 import subprocess
 import sys
+
+from pathlib import Path
 
 
 # Import the real arena in isolation so the CuPy stub cannot escape this test.
@@ -44,14 +45,25 @@ def packet(store, plan):
 
 def run_host(tmp_path, script):
     source = Path(__file__).resolve().parents[2]
-    env = dict(os.environ, CUDA_VISIBLE_DEVICES="", PYTHONDONTWRITEBYTECODE="1",
-               PYTHONPATH=os.pathsep.join([str(source), *map(str, sys.path)]))
-    subprocess.run([sys.executable, "-B", "-c", HOST + script], env=env,
-                   cwd=tmp_path, check=True, timeout=30)
+    env = dict(
+        os.environ,
+        CUDA_VISIBLE_DEVICES="",
+        PYTHONDONTWRITEBYTECODE="1",
+        PYTHONPATH=os.pathsep.join([str(source), *map(str, sys.path)]),
+    )
+    subprocess.run(
+        [sys.executable, "-B", "-c", HOST + script],
+        env=env,
+        cwd=tmp_path,
+        check=True,
+        timeout=30,
+    )
 
 
 def test_rank_threshold_across_flushes_and_incremental_transfer(tmp_path):
-    run_host(tmp_path, """
+    run_host(
+        tmp_path,
+        """
 from easygraph.gpu._arena.round7_recovery.host_authority_v2 import VectorJournalStore
 from easygraph.gpu._arena.round8_cold.authority import ColdStore
 from easygraph.gpu._arena.round8_columns.authority import Store
@@ -119,11 +131,14 @@ for factory in (VectorJournalStore, HostStore, ColdStore, Store):
     for weight in (0., tiny):
         store.commit(ref, [Mutation('set', 0, v, weight) for v in range(2, 9)])
         assert store.flush(ref).new_snapshot.host_state.sums[0] == (threshold if not weight else total)
-""")
+""",
+    )
 
 
 def test_first_sparse_assignments_keep_compact_csr(tmp_path):
-    run_host(tmp_path, """
+    run_host(
+        tmp_path,
+        """
 m = 4096
 nodes = np.arange(m + 1)
 for count in (63, 64):
@@ -151,11 +166,14 @@ for count in (63, 64):
         current = store._record(ref).base_edges
         assert current._expanded_pairs is None and current._expanded_keys is None
         assert store.index.count['builds'] == 0
-""")
+""",
+    )
 
 
 def test_sparse_packets_with_room_for_only_one_direction(tmp_path):
-    run_host(tmp_path, """
+    run_host(
+        tmp_path,
+        """
 nodes = np.arange(512)
 row = np.arange(513)*8
 col = np.tile(np.arange(8), 512)
@@ -178,11 +196,14 @@ for offset in (2., 1e-15):
     np.testing.assert_array_equal(plan.new_snapshot.host_state.sums[src], expected)
 stats = store.stats()['host_index']
 assert stats.get('evictions', 0) == 0 and stats.get('builds', 0) <= 1, stats
-""")
+""",
+    )
 
 
 def test_attribute_positions_and_shortest_path_inputs_at_index_cutoff(tmp_path):
-    run_host(tmp_path, """
+    run_host(
+        tmp_path,
+        """
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
@@ -214,11 +235,14 @@ for count in (63, 64):
     np.testing.assert_array_equal(dijkstra(matrix, indices=0), np.r_[0., expected.cumsum()])
     expected[1] += 1.
     np.testing.assert_array_equal(new.sums, np.r_[expected, 0.])
-""")
+""",
+    )
 
 
 def test_missing_delete_keeps_compact_csr_and_version(tmp_path):
-    run_host(tmp_path, """
+    run_host(
+        tmp_path,
+        """
 nodes = np.array([-10, -2, 1, 1 << 40])
 store, ref = register(nodes, [0, 2, 2, 3, 3], [1, 3, 3], [0., 5., 7.])
 base = store._record(ref).base_edges
@@ -240,4 +264,5 @@ store.commit(ref, [Mutation('delete', -10, -2), Mutation('delete', 1, 1 << 40)])
 empty = store.flush(ref).new_snapshot.host_state
 np.testing.assert_array_equal(empty.outgoing.row, np.zeros(5))
 np.testing.assert_array_equal(empty.sums, np.zeros(4))
-""")
+""",
+    )

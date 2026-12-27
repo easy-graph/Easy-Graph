@@ -4,9 +4,10 @@ import zlib
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile
 
-import easygraph as eg
 import numpy as np
 import scipy.sparse as sp
+
+import easygraph as eg
 
 from .graph_dataset_base import EasyGraphBuiltinDataset
 from .utils import extract_archive

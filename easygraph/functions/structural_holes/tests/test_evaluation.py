@@ -1,8 +1,9 @@
 import math
 import unittest
 
-import easygraph as eg
 import numpy as np
+
+import easygraph as eg
 
 from easygraph.functions.structural_holes import constraint
 from easygraph.functions.structural_holes import effective_size

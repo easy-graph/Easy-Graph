@@ -53,7 +53,9 @@ class TestLouvainCommunities(unittest.TestCase):
         self.assertSetEqual(flat, set(self.G_simple.nodes))
 
     def test_louvain_weighted(self):
-        communities = cpeg.cpp_louvain_communities(self.G_weighted.cpp(), weight="weight")
+        communities = cpeg.cpp_louvain_communities(
+            self.G_weighted.cpp(), weight="weight"
+        )
         self.assertIsInstance(communities, list)
         flat = {node for comm in communities for node in comm}
         self.assertSetEqual(flat, set(self.G_weighted.nodes))
@@ -113,7 +115,9 @@ class TestLouvainCommunitiesSerial(unittest.TestCase):
         self.assertSetEqual(flat, set(self.G_simple.nodes))
 
     def test_louvain_serial_weighted(self):
-        communities = cpeg.cpp_louvain_communities_serial(self.G_weighted.cpp(), weight="weight")
+        communities = cpeg.cpp_louvain_communities_serial(
+            self.G_weighted.cpp(), weight="weight"
+        )
         self.assertIsInstance(communities, list)
         flat = {node for comm in communities for node in comm}
         self.assertSetEqual(flat, set(self.G_weighted.nodes))
@@ -164,7 +168,10 @@ class TestLouvainCommunitiesSerial(unittest.TestCase):
                 for v in range(u + 1, 4):
                     w = 4 if u // 2 == v // 2 else 3
                     graph.add_edge(u, v, cost=scale * w)
-            for method in (cpeg.cpp_louvain_communities, cpeg.cpp_louvain_communities_serial):
+            for method in (
+                cpeg.cpp_louvain_communities,
+                cpeg.cpp_louvain_communities_serial,
+            ):
                 self.assertEqual(method(graph, weight="cost"), [{0, 1, 2, 3}])
                 self.assertCountEqual(
                     method(graph, weight="cost", threshold=0.2), [{0, 1}, {2, 3}]

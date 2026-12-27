@@ -5,20 +5,21 @@ import contextlib
 import hashlib
 import json
 import sys
+
 from unittest.mock import patch
 
 import numpy as np
+
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
 import easygraph as eg
-from easygraph.gpu import (
-    _compact_workflow,
-    _cooperative,
-    _cooperative_paths,
-    _cooperative_rank,
-    _components,
-)
+
+from easygraph.gpu import _compact_workflow
+from easygraph.gpu import _components
+from easygraph.gpu import _cooperative
+from easygraph.gpu import _cooperative_paths
+from easygraph.gpu import _cooperative_rank
 
 
 def inputs(n, directed, ordinary):

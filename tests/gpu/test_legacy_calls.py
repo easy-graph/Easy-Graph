@@ -58,7 +58,9 @@ def test_duplicate_group_preserves_the_faster_plan_in_either_order():
         assert _native_run._common(((1, plans),), max_slowdown=0) == (0, 2)
 
 
-def test_original_query_signature_keeps_committed_weights_separate(tmp_path, monkeypatch):
+def test_original_query_signature_keeps_committed_weights_separate(
+    tmp_path, monkeypatch
+):
     path = write_partitioned_graph(
         3, [(0, 1), (1, 2)], tmp_path / "input", graph_id="A", weights=[2, 1]
     )
@@ -103,7 +105,8 @@ def test_only_mutable_graph_passes_a_logical_version(monkeypatch):
             reused_input_bytes=0,
         )
         return SimpleNamespace(
-            values=np.array([0.0, 1.0]), backend_metrics={"resource_management": resource}
+            values=np.array([0.0, 1.0]),
+            backend_metrics={"resource_management": resource},
         )
 
     monkeypatch.setattr(_sequence, "planned_query", query)

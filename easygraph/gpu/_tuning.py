@@ -1,8 +1,10 @@
 """Opt-in, process-local, versioned calibration of actual GPU placements."""
 
 import os
+
 from collections import OrderedDict
-from collections.abc import Collection, Iterator
+from collections.abc import Collection
+from collections.abc import Iterator
 from inspect import signature
 from operator import index
 from threading import RLock
@@ -10,8 +12,13 @@ from time import perf_counter
 from weakref import WeakKeyDictionary
 
 from ._inventory import mygpu
-from ._operations import array_mode, ego_names, function, operation, workflow_graph
+from ._operations import array_mode
+from ._operations import ego_names
+from ._operations import function
+from ._operations import operation
+from ._operations import workflow_graph
 from ._tuning_view import selection
+
 
 _lock = RLock()
 _profiles = WeakKeyDictionary()
@@ -223,9 +230,16 @@ def tune(
     Passing save writes a local JSON timing file for load_tuning(). It adds
     one graph scan outside the measured interval. No results are written.
     """
-    from ._cooperative import current, use
-    from ._pipeline import _compile, run
-    from ._planner import _count, _device_memory, _placement_set, _rank, _sizing_params, graph_profile
+    from ._cooperative import current
+    from ._cooperative import use
+    from ._pipeline import _compile
+    from ._pipeline import run
+    from ._planner import _count
+    from ._planner import _device_memory
+    from ._planner import _placement_set
+    from ._planner import _rank
+    from ._planner import _sizing_params
+    from ._planner import graph_profile
 
     op = operation(name)
     if search not in ("width", "all"):
@@ -327,7 +341,10 @@ def tune(
                     last_check = perf_counter()
                 start = perf_counter()
                 result = run(
-                    G, [(op, request)], output=output, keep="none",
+                    G,
+                    [(op, request)],
+                    output=output,
+                    keep="none",
                     weight=request.get("weight", "weight"),
                 )
                 elapsed = (perf_counter() - start) * 1000

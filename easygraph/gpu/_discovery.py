@@ -8,8 +8,10 @@ NVIDIA Compute Sanitizer during process teardown, after a successful run.
 import atexit
 import os
 import sys
+
 from contextvars import ContextVar
-from threading import RLock, Thread
+from threading import RLock
+from threading import Thread
 
 from easygraph._gpu_context import cuda_devices_hidden
 

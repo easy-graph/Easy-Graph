@@ -1,14 +1,20 @@
 """CPU checks for the inputs and evidence used by CUDA verification scripts."""
 
 import sys
+
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from scripts.gpu import verify_bucket_queue
+from scripts.gpu import verify_compact_workflow
+from scripts.gpu import verify_csr_preload
+
 import easygraph as eg
-from easygraph.gpu import _cooperative, _prepared_graph
-from scripts.gpu import verify_bucket_queue, verify_compact_workflow, verify_csr_preload
+
+from easygraph.gpu import _cooperative
+from easygraph.gpu import _prepared_graph
 
 
 @pytest.mark.parametrize("cost, hits", [(None, 5), (1, 5), (0, 7)])
@@ -24,7 +30,8 @@ def test_compact_w1_layout_reads(monkeypatch, cost, hits):
             return np.zeros(1, dtype="f8" if op == "sssp" else "i4"), 0
 
     native = SimpleNamespace(
-        _CompactWorkflow=lambda *args: FakeReader(), _compact_cooperative=lambda d: d == 1
+        _CompactWorkflow=lambda *args: FakeReader(),
+        _compact_cooperative=lambda d: d == 1,
     )
     card = SimpleNamespace(id=1, supported=True, free_bytes=1 << 30)
     monkeypatch.delitem(sys.modules, "cupy", raising=False)

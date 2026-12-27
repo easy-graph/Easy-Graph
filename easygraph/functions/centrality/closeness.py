@@ -16,7 +16,8 @@ __all__ = [
 def _closeness(G, node, weight, size):
     try:
         distances = (
-            single_source_bfs(G, node) if weight is None
+            single_source_bfs(G, node)
+            if weight is None
             else single_source_dijkstra(G, node, weight=weight)
         )
         total = sum(distances.values())
@@ -160,9 +161,7 @@ def closeness_centrality(G, weight=None, sources=None, n_workers=None):
             nodes = split_len(nodes, step=30000)
         else:
             nodes = split(nodes, n_workers)
-        local_function = partial(
-            closeness_centrality_parallel, G=G, weight=weight
-        )
+        local_function = partial(closeness_centrality_parallel, G=G, weight=weight)
         with Pool(n_workers) as p:
             ret = p.imap(local_function, nodes)
             res = [x for i in ret for x in i]

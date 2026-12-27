@@ -1,14 +1,20 @@
 """Device identity, live placement inputs and visibility without CUDA hardware."""
 
 import sys
+
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from types import SimpleNamespace
 
-import easygraph as eg
 import pytest
 
-from easygraph.gpu import Device, Inventory, Link, _discovery, _inventory
+import easygraph as eg
+
+from easygraph.gpu import Device
+from easygraph.gpu import Inventory
+from easygraph.gpu import Link
+from easygraph.gpu import _discovery
+from easygraph.gpu import _inventory
 
 
 def _card():
@@ -33,7 +39,9 @@ def _card():
 
 
 @pytest.mark.parametrize("mask", ["6", "6,2,5"])
-def test_info_matches_visible_uuids_before_reading_topology(monkeypatch, tmp_path, mask):
+def test_info_matches_visible_uuids_before_reading_topology(
+    monkeypatch, tmp_path, mask
+):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", mask)
     uuids = ("six",) if mask == "6" else ("six", "two", "missing")
@@ -71,8 +79,10 @@ def test_info_matches_visible_uuids_before_reading_topology(monkeypatch, tmp_pat
         nvmlDeviceGetPowerUsage=lambda h: 42300 + h * 100,
         nvmlDeviceGetTemperature=lambda h, sensor: 42 + h,
         nvmlDeviceGetTotalEnergyConsumption=lambda h: 12300 + h,
-        nvmlDeviceGetMemoryAffinity=lambda h, n, s: order.append(("numa", h, n, s)) or [9],
-        nvmlDeviceGetTopologyCommonAncestor=lambda a, b: order.append(("link", a, b)) or 50,
+        nvmlDeviceGetMemoryAffinity=lambda h, n, s: order.append(("numa", h, n, s))
+        or [9],
+        nvmlDeviceGetTopologyCommonAncestor=lambda a, b: order.append(("link", a, b))
+        or 50,
     )
     monkeypatch.setitem(sys.modules, "pynvml", nv)
     monkeypatch.setattr(_discovery, "_driver", lambda: object())
@@ -91,13 +101,13 @@ def test_info_matches_visible_uuids_before_reading_topology(monkeypatch, tmp_pat
     lookups = ["GPU-six"]
     if len(devices) > 1:
         lookups.extend(["GPU-two", "MIG-two", "GPU-missing", "MIG-missing"])
-    assert order[:len(lookups)] == [("uuid", key) for key in lookups]
-    rest = order[len(lookups):]
-    assert sorted(rest[:len(handles)]) == sorted(("load", h) for h in handles)
+    assert order[: len(lookups)] == [("uuid", key) for key in lookups]
+    rest = order[len(lookups) :]
+    assert sorted(rest[: len(handles)]) == sorted(("load", h) for h in handles)
     topology = [("numa", h, 1, 2) for h in handles]
     if len(handles) == 2:
         topology.append(("link", 6, 2))
-    assert rest[len(handles):] == topology
+    assert rest[len(handles) :] == topology
     for d, h in zip(info.devices, handles):
         assert d.host_numa_nodes == (0, 3) and d.used_bytes == 1 << 30
         assert d.compute_processes == 0 and d.temperature_c == 42 + h
@@ -191,7 +201,8 @@ def test_anonymous_process_footprints_match_and_disappear(monkeypatch):
 
 @pytest.mark.parametrize("mask", ["", "-1"])
 def test_cpu_mask_overrides_cached_runtime_and_cached_selection(monkeypatch, mask):
-    from easygraph._gpu_context import cuda_devices_hidden, require_cuda_visibility
+    from easygraph._gpu_context import cuda_devices_hidden
+    from easygraph._gpu_context import require_cuda_visibility
     from easygraph.gpu import _cooperative
 
     cfg = _cooperative.Configuration(None, None)
@@ -315,16 +326,22 @@ def test_stale_energy_is_cleared_on_fallback(monkeypatch):
         ({"utilization": None}, None, "GPU activity unavailable"),
         ({"compute_processes": None}, None, "process count unavailable"),
         ({"free_bytes": None}, None, "free VRAM unavailable"),
-        ({"compute_processes": None, "free_bytes": 0}, False,
-         "under 95% of usable VRAM free"),
-        ({"utilization": None, "memory_utilization": 85}, False,
-         "memory I/O above 5%"),
+        (
+            {"compute_processes": None, "free_bytes": 0},
+            False,
+            "under 95% of usable VRAM free",
+        ),
+        ({"utilization": None, "memory_utilization": 85}, False, "memory I/O above 5%"),
     ],
 )
 def test_load_reason_follows_live_status(changes, idle, reason):
     base = replace(
-        _card(), total_bytes=211, reserved_bytes=11, free_bytes=190,
-        utilization=5, memory_utilization=5,
+        _card(),
+        total_bytes=211,
+        reserved_bytes=11,
+        free_bytes=190,
+        utilization=5,
+        memory_utilization=5,
     )
     card = replace(base, **changes)
     inv = Inventory((card,), (), 1, "NVML", "test", True)

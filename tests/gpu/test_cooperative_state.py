@@ -4,9 +4,10 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from types import SimpleNamespace
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 from easygraph.gpu._prepared_graph import DeviceViews
 from easygraph.gpu._prepared_graph import PreparedGraph
@@ -362,8 +363,14 @@ def test_clustering_projection_counts_zero_weight_arcs_and_repeated_edits(
     # Reciprocal arcs, triangles with two different centers, an isolate and
     # a self-loop whose cost defines the normalization, but not the degree.
     cost = np.array(
-        [[64, 8, 1, 1, 0], [1, 0, 1, 0, 0], [0, 1, 0, 8, 0],
-         [1, 0, 0, 0, 0], [0, 0, 0, 0, 0]], dtype=np.float64
+        [
+            [64, 8, 1, 1, 0],
+            [1, 0, 1, 0, 0],
+            [0, 1, 0, 8, 0],
+            [1, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0],
+        ],
+        dtype=np.float64,
     )
     if not directed:
         cost = np.maximum(cost, cost.T)

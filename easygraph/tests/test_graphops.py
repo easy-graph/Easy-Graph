@@ -3,8 +3,9 @@ import pickle
 from collections import UserDict
 from collections import defaultdict
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 from easygraph.classes.operation import topological_generations
 from easygraph.tests.test_edge_attr_factory import validated_factory
@@ -38,7 +39,9 @@ def test_topology_counts_arcs_and_preserves_source_order(graph_type):
     graph.add_edge("middle", "end", weight=-1)
 
     assert list(topological_generations(graph)) == [
-        [source, "alone", 7], ["middle"], ["end"]
+        [source, "alone", 7],
+        ["middle"],
+        ["end"],
     ]
     assert list(eg.topological_sort(graph)) == [source, "alone", 7, "middle", "end"]
     assert graph.in_degree()["middle"] == (-1 if graph.is_multigraph() else 2)
@@ -47,9 +50,10 @@ def test_topology_counts_arcs_and_preserves_source_order(graph_type):
         list(eg.topological_sort(graph))
 
 
-@pytest.mark.parametrize("graph_type, factory", [
-    (eg.DiGraph, dict), (eg.MultiDiGraph, dict), (eg.MultiDiGraph, UserDict)
-])
+@pytest.mark.parametrize(
+    "graph_type, factory",
+    [(eg.DiGraph, dict), (eg.MultiDiGraph, dict), (eg.MultiDiGraph, UserDict)],
+)
 def test_reverse_view_tracks_topology_and_weights(graph_type, factory):
     graph = graph_type()
     graph.edge_attr_dict_factory = factory

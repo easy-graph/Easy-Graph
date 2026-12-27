@@ -7,14 +7,25 @@ import numpy as np
 import pytest
 
 import easygraph as eg
-from easygraph.gpu import _cooperative, _native_run
+
+from easygraph.gpu import _cooperative
+from easygraph.gpu import _native_run
 
 
 def inventory(*sizes, links=()):
     cards = tuple(
         eg.gpu.Device(
-            i, "GPU", "", "", (8, 0), 80, size, free_bytes=size,
-            utilization=0, compute_processes=0, supported=True,
+            i,
+            "GPU",
+            "",
+            "",
+            (8, 0),
+            80,
+            size,
+            free_bytes=size,
+            utilization=0,
+            compute_processes=0,
+            supported=True,
         )
         for i, size in enumerate(sizes)
     )
@@ -48,9 +59,13 @@ def test_one_owner_sends_the_same_vertices_to_seven_partitions(monkeypatch):
     monkeypatch.setattr(_native_run, "_native", lambda: extension)
     monkeypatch.setenv("EGGPU_WCC_LABEL_WIRE", "u32")
     with pytest.raises(RuntimeError, match="common compatible"):
-        preview(graph, partition="work", count=8, snapshot=inventory(*([246_000_000] * 8)))
+        preview(
+            graph, partition="work", count=8, snapshot=inventory(*([246_000_000] * 8))
+        )
     cards = inventory(*([250_000_000] * 8))
-    assert preview(graph, partition="work", count=8, snapshot=cards).devices == tuple(range(8))
+    assert preview(graph, partition="work", count=8, snapshot=cards).devices == tuple(
+        range(8)
+    )
     monkeypatch.setenv("EGGPU_WCC_LABEL_WIRE", "u64")
     with pytest.raises(ValueError, match="Insufficient free memory"):
         preview(graph, partition="work", devices=range(8), snapshot=cards)
@@ -96,7 +111,9 @@ def test_legacy_work_preview_matches_prepared_weak_graph(monkeypatch):
 def test_only_active_host_routes_contribute_to_price():
     graph = eg.gpu.from_csr([0, 1, 1, 1, 1, 1, 1], [2])
     links = tuple(
-        eg.gpu.Link(a, b, False, "SYS", transfer_gbs=1 if (a, b) in ((0, 1), (2, 3)) else 10)
+        eg.gpu.Link(
+            a, b, False, "SYS", transfer_gbs=1 if (a, b) in ((0, 1), (2, 3)) else 10
+        )
         for a, b in combinations(range(4), 2)
     )
     cards = inventory(*([1 << 30] * 4), links=links)

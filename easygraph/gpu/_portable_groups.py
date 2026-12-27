@@ -6,6 +6,7 @@ to the current request. The ordinary planner scores every surviving group.
 """
 
 import sys
+
 from functools import lru_cache
 from itertools import chain
 from itertools import combinations

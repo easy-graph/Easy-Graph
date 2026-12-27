@@ -8,10 +8,13 @@ import argparse
 import hashlib
 import json
 import os
+
 from unittest.mock import patch
 
 import numpy as np
+
 from scipy.sparse import csr_matrix
+
 import easygraph as eg
 
 

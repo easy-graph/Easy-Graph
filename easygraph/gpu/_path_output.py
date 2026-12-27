@@ -1,7 +1,8 @@
 """Preserve EasyGraph's settled-node order when projecting GPU distances."""
 
 from collections import deque
-from heapq import heappop, heappush
+from heapq import heappop
+from heapq import heappush
 from itertools import count
 from math import isfinite
 

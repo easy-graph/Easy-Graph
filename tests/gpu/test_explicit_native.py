@@ -231,7 +231,10 @@ def test_native_directed_scores(checked, routes):
     cc = eg.closeness_centrality(g, weight="cost", sources=[1009, "s", "alone", 1009])
     _dense(checked("closeness", cc), [9 / 35, 8 / 35, 0, 9 / 35])
     _dense(checked("closeness", eg.closeness_centrality(g, sources=[]), empty=True), [])
-    _dense(checked("bc", eg.betweenness_centrality(g, sources=[]), empty=True), [0.] * len(g))
+    _dense(
+        checked("bc", eg.betweenness_centrality(g, sources=[]), empty=True),
+        [0.0] * len(g),
+    )
     groups = checked("scc", eg.strongly_connected_components(g))
     assert isinstance(groups, list) and all(isinstance(c, set) for c in groups)
     expected = [{END}, {0, -7}, {1009}, {"s"}, {"alone"}]
@@ -307,19 +310,21 @@ def test_native_directed_component_and_forest_contract(monkeypatch):
     assert eg.is_strongly_connected(g)
     assert eg.minimum_spanning_tree(g).edges == [(2, 1, {"weight": -1})]
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
-    with eg.gpu.use(count=1), pytest.raises(eg.EasyGraphNotImplemented, match="undirected"):
+    with eg.gpu.use(count=1), pytest.raises(
+        eg.EasyGraphNotImplemented, match="undirected"
+    ):
         eg.minimum_spanning_tree(g)
 
 
 def test_signed_cancellation_and_unreachable_cycle(checked):
     g = eg.DiGraphC()
-    g.add_weighted_edges_from([(0, 1, 1e20), (1, 2, 1.), (2, 3, -1e20)])
-    g.add_edge(9, 9, weight=-1.)
+    g.add_weighted_edges_from([(0, 1, 1e20), (1, 2, 1.0), (2, 3, -1e20)])
+    g.add_edge(9, 9, weight=-1.0)
     run = eg.multi_source_bellman_ford
     paths = checked("bellman_ford", run(g, [0, 3]))
     assert paths[0][3] == 1 and paths[3] == {3: 0}
-    g.add_edge(3, 0, weight=-1.)
+    g.add_edge(3, 0, weight=-1.0)
     assert checked("bellman_ford", run(g, [0]))[0][3] == 1
-    g[1][2]["weight"] = -1.
+    g[1][2]["weight"] = -1.0
     with pytest.raises(eg.EasyGraphError, match="Negative weight cycle"):
         run(g, [0])

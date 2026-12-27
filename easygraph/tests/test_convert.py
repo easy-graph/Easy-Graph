@@ -1,5 +1,6 @@
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 
 @pytest.fixture(scope="module")
@@ -10,9 +11,7 @@ def pd():
 def assert_complete_unit_graph(G, n):
     assert not G.is_directed()
     assert list(G) == list(range(n))
-    assert G.edges == [
-        (u, v, {"weight": 1}) for u in range(n) for v in range(u + 1, n)
-    ]
+    assert G.edges == [(u, v, {"weight": 1}) for u in range(n) for v in range(u + 1, n)]
 
 
 class TestConvertNumpyArray:

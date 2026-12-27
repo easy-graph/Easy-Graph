@@ -7,6 +7,7 @@ import pytest
 
 import easygraph as eg
 
+
 pytestmark = pytest.mark.gpu
 
 
@@ -51,7 +52,7 @@ def _graph(cpp, directed, *, costs=True):
 def test_full_bulk_label_domain_and_owned_rank(native, costs):
     g = _graph(native, False, costs=costs)
     previous = []
-    for key in ([None, "weight", None] if costs else [None]):
+    for key in [None, "weight", None] if costs else [None]:
         params = dict(alpha=0.85, max_iterator=51, threshold=0.0, weight=key)
         d = native.cpp_gpu_pagerank(g, **params)["values"]
         x = native.cpp_gpu_pagerank_dense(g, **params)["values_dense"]
@@ -89,15 +90,14 @@ def _projected_graph(native, n, edges=()):
 def test_clustering_owned_results(native, kind):
     labels = range(7)
     if kind == "projected":
-        g = _projected_graph(
-            native, 7, [(0, 1), (1, 2), (2, 0), (2, 3), (4, 5)]
-        )
+        g = _projected_graph(native, 7, [(0, 1), (1, 2), (2, 0), (2, 3), (4, 5)])
     elif kind == "graph":
         g = native.Graph()
         labels = list("abcdefg")
         g.add_nodes_from(labels)
-        g.add_edges_from([("a", "b"), ("b", "c"), ("c", "a"), ("c", "d"),
-                          ("c", "d"), ("e", "f")])
+        g.add_edges_from(
+            [("a", "b"), ("b", "c"), ("c", "a"), ("c", "d"), ("c", "d"), ("e", "f")]
+        )
     else:
         g = _graph(native, False, costs=kind == "weighted")
     expected = [1, 1, 1 / 3, 0, 0, 0, 0]
@@ -146,7 +146,9 @@ def test_clustering_requires_projection(native):
 @pytest.mark.parametrize("strong", [False, True])
 def test_bulk_components_and_isolate(native, strong):
     g = _graph(native, True)
-    expected = [{0, 1, 2}, {3}, {4}, {5}, {6}] if strong else [{0, 1, 2, 3}, {4, 5}, {6}]
+    expected = (
+        [{0, 1, 2}, {3}, {4}, {5}, {6}] if strong else [{0, 1, 2, 3}, {4, 5}, {6}]
+    )
     groups = native.cpp_gpu_connected_components_sets(g, directed=strong)["components"]
     mapping = native.cpp_gpu_connected_component_labels(g, directed=strong)["labels"]
     assert sorted(map(sorted, groups)) == sorted(map(sorted, expected))
@@ -164,10 +166,10 @@ def path_graph(native, request):
 
 def test_implicit_unit_and_weighted_paths_with_reused_device_csr(native, path_graph):
     graph, costs = path_graph
-    for key in (["weight", None, "weight", None] if costs else [None]):
-        result = native.cpp_dijkstra_multisource(
-            graph, iter([0, 4]), weight=key
-        )["values"]
+    for key in ["weight", None, "weight", None] if costs else [None]:
+        result = native.cpp_dijkstra_multisource(graph, iter([0, 4]), weight=key)[
+            "values"
+        ]
         assert set(result) == {0, 4}
         assert result[0] == dict(enumerate([0, 7, 9, 18] if key else [0, 1, 2, 3]))
         assert result[4] == {4: 0.0, 5: 3.0 if key else 1.0}
@@ -199,8 +201,10 @@ def test_bulk_cooperative_paths(path_graph, cupy):
         last = eg.gpu.last_execution()
         assert last["operation"] == run.steps[-1].operation == "sssp"
         assert last["devices"] == run.steps[-1].devices == (0,)
-        assert last.get("shared_with") == run.steps[-1].shared_with == (
-            None if costs else "bfs"
+        assert (
+            last.get("shared_with")
+            == run.steps[-1].shared_with
+            == (None if costs else "bfs")
         )
 
 
@@ -248,7 +252,9 @@ def test_native_partial_rows_hide_tentative_distances(native):
     np.testing.assert_equal(result[0], [0, 2, np.inf, np.inf])
     assert np.isnan(result[1]).all()
     np.testing.assert_equal(result[2], [np.inf, 0, np.inf, np.inf])
-    np.testing.assert_equal(eg.multi_source_dijkstra(g, [0], "cost")[0], [0, 2, 4, np.inf])
+    np.testing.assert_equal(
+        eg.multi_source_dijkstra(g, [0], "cost")[0], [0, 2, 4, np.inf]
+    )
     g[0][1]["cost"] = -1
     with pytest.raises(ValueError, match="finite nonnegative"):
         eg.multi_source_dijkstra(g, [0], "cost")
@@ -286,12 +292,17 @@ def test_bulk_settles_equal_costs_in_public_order(native):
     ptr = np.array([0, 2, 3, 3, 3], dtype=np.int32)
     col = np.array([1, 2, 3], dtype=np.int32)
     g = native.cpp_graph_from_csr_arrays(
-        ptr, col, directed=True, weights=np.array([1., 1., 0.])
+        ptr, col, directed=True, weights=np.array([1.0, 1.0, 0.0])
     )
     for key in (None, "weight"):
-        for t, want in [(0, [0, np.inf, np.inf, np.inf]), (1, [0, 1, np.inf, np.inf]),
-                        (2, [0, 1, 1, np.inf])]:
-            result = native.cpp_gpu_dijkstra_multisource_dense(g, [0], weight=key, target=t)
+        for t, want in [
+            (0, [0, np.inf, np.inf, np.inf]),
+            (1, [0, 1, np.inf, np.inf]),
+            (2, [0, 1, 1, np.inf]),
+        ]:
+            result = native.cpp_gpu_dijkstra_multisource_dense(
+                g, [0], weight=key, target=t
+            )
             np.testing.assert_equal(result["values_dense"], [want])
 
 

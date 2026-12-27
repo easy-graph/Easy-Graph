@@ -9,7 +9,9 @@ import json
 import os
 import re
 import tempfile
+
 from pathlib import Path
+
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs/gpu"

@@ -1,8 +1,8 @@
 """Partition files and snapshot metadata for the native CSR loader."""
 
-from .partition_manifest import ArrayFile
 from .partition_manifest import MANIFEST_FORMAT
 from .partition_manifest import MANIFEST_VERSION
+from .partition_manifest import ArrayFile
 from .partition_manifest import ManifestContentError
 from .partition_manifest import ManifestError
 from .partition_manifest import ManifestFileError
@@ -17,6 +17,7 @@ from .state import GraphSnapshot
 from .state import PartitionMetadata
 from .state import ViewKey
 from .state import validate_partition_set
+
 
 __all__ = [
     "ArrayFile",

@@ -8,7 +8,9 @@ import numpy as np
 import pytest
 
 import easygraph as eg
-from easygraph.gpu import _csr_metrics, _prepared_graph
+
+from easygraph.gpu import _csr_metrics
+from easygraph.gpu import _prepared_graph
 from easygraph.gpu._compact_workflow import _Execution
 from easygraph.gpu._cooperative import Configuration
 
@@ -41,8 +43,13 @@ def test_loop_ties_and_isolates_match_public_scores(host):
     assert list(rows) == request["metrics"]
     for name in rows:
         assert list(rows[name]) == [2, 1, 0, 3]
-        np.testing.assert_equal(list(rows[name].values()), [np.nan, expected[name][1], 0, 0])
-    assert graph.run([("ego_metrics", {"nodes": []})]).last("ego_metrics").shape == (4, 0)
+        np.testing.assert_equal(
+            list(rows[name].values()), [np.nan, expected[name][1], 0, 0]
+        )
+    assert graph.run([("ego_metrics", {"nodes": []})]).last("ego_metrics").shape == (
+        4,
+        0,
+    )
 
 
 def test_star_does_not_rescan_the_hub_per_leaf(host, monkeypatch):
@@ -106,7 +113,9 @@ def test_float_patch_on_uint64_keeps_positive_distances_and_degrees(value):
     assert graph.in_degree() == {0: 0, 1: value}
     assert graph.out_degree() == {0: value, 1: 0}
     assert graph.degree() == eg.gpu.from_coo([0], [1], [value]).degree()
-    np.testing.assert_array_equal(graph.run("sssp", source=0).last("sssp"), [[0, value]])
+    np.testing.assert_array_equal(
+        graph.run("sssp", source=0).last("sssp"), [[0, value]]
+    )
 
 
 @pytest.mark.parametrize("op", ["sssp", "bellman_ford", "closeness"])
@@ -132,10 +141,14 @@ def test_weight_edit_between_scipy_sources(host, monkeypatch, op):
         except RuntimeError as exc:
             assert "Graph changed" in str(exc)
         else:
-            np.testing.assert_equal(before, [1, 1] if op == "closeness" else [[0, 1], [1, 0]])
+            np.testing.assert_equal(
+                before, [1, 1] if op == "closeness" else [[0, 1], [1, 0]]
+            )
     assert calls
     after = graph.run(jobs).last(op)
-    np.testing.assert_equal(after, [0.5, 0.5] if op == "closeness" else [[0, 2], [2, 0]])
+    np.testing.assert_equal(
+        after, [0.5, 0.5] if op == "closeness" else [[0, 2], [2, 0]]
+    )
 
 
 def test_target_projection_cannot_mix_distances_and_new_weights(monkeypatch):
@@ -218,7 +231,9 @@ def test_prepared_views_without_device_storage_refresh_after_edits():
 
 
 @pytest.mark.parametrize("devices", [(0,), (1, 0)])
-def test_bounded_patches_refresh_every_replica_and_preserve_topology(monkeypatch, devices):
+def test_bounded_patches_refresh_every_replica_and_preserve_topology(
+    monkeypatch, devices
+):
     # Exercise the real retention policy with host arrays standing in for uploads.
     monkeypatch.setattr(_prepared_graph, "_PATCH_BYTES", 4 * 3)
     graph = eg.gpu.from_coo([0] * 32, range(1, 33), np.ones(32, "u1"))
@@ -240,14 +255,28 @@ def test_bounded_patches_refresh_every_replica_and_preserve_topology(monkeypatch
                 costs[slice(None) if positions is None else positions] = values
 
         return SimpleNamespace(
-            copies=copies, _update_costs=update, _update_shape=(33, 32),
-            _device_allocation=(2, 32), _device_allocations=((2, 32),) * len(devices),
+            copies=copies,
+            _update_costs=update,
+            _update_shape=(33, 32),
+            _device_allocation=(2, 32),
+            _device_allocations=((2, 32),) * len(devices),
         )
 
     def read():
         query = _Execution(
-            graph._mutation_generation, None, config, graph, build, None, devices,
-            [("sssp", {"weighted": True})], [], None, True, [], snapshot=len(devices) > 1,
+            graph._mutation_generation,
+            None,
+            config,
+            graph,
+            build,
+            None,
+            devices,
+            [("sssp", {"weighted": True})],
+            [],
+            None,
+            True,
+            [],
+            snapshot=len(devices) > 1,
         )
         with state.lock, cache.request():
             state.refresh()

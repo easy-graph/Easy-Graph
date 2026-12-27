@@ -2,8 +2,9 @@ import unittest
 
 from importlib.util import find_spec
 
-import easygraph as eg
 import numpy as np
+
+import easygraph as eg
 
 from easygraph.utils.exception import EasyGraphError
 
@@ -95,7 +96,9 @@ class test_assortativity(unittest.TestCase):
                 self.assertEqual(eg.degree_assortativity(pair, exact=exact), 0.0)
                 with self.assertRaisesRegex(EasyGraphError, "two or more"):
                     eg.degree_assortativity(single, exact=exact)
-            self.assertEqual(eg.degree_assortativity(self.hg_singleton, exact=True), 0.0)
+            self.assertEqual(
+                eg.degree_assortativity(self.hg_singleton, exact=True), 0.0
+            )
 
     def test_sample_is_validated_before_drawing_even_one_edge(self):
         with self.assertRaisesRegex(EasyGraphError, "exact=True"):

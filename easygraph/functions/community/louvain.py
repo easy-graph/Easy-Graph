@@ -170,7 +170,13 @@ def louvain_partitions(G, weight="weight", threshold=0.0000001):
 
 
 def _one_level(
-    G, m, partition, resolution=1, is_directed=False, seed=None, tes=0,
+    G,
+    m,
+    partition,
+    resolution=1,
+    is_directed=False,
+    seed=None,
+    tes=0,
     level_mod=float("-inf"),
 ):
     """Calculate one level of the Louvain partitions tree

@@ -91,7 +91,9 @@ class Run:
         kept = sum(s.value is not None for s in self.steps)
         devices = sorted({d for step in self.steps for d in step.devices})
         calls = sum(
-            bool(s.devices) and s.backend in ("cooperative", "native") and s.shared_with is None
+            bool(s.devices)
+            and s.backend in ("cooperative", "native")
+            and s.shared_with is None
             for s in self.steps
         )
         from ._allocation_report import _size
@@ -167,7 +169,8 @@ def _expand(graphs, sequence, cycles):
 
 def _csr_batch(batch):
     """Reject booleans before position lookup or last-write deduplication."""
-    from ._weight_updates import _OwnedBatch, packed_batch
+    from ._weight_updates import _OwnedBatch
+    from ._weight_updates import packed_batch
 
     if type(batch) is _OwnedBatch or packed_batch(batch):
         return batch
@@ -186,7 +189,9 @@ def _csr_batch(batch):
         # Do not load an extension or allocate lookup buffers just to reject
         # a bad row. The bulk reader still checks bounds and edge existence.
         if len(batch) >= 64:
-            plain = getattr(sys.modules.get("cpp_easygraph"), "_graph_plain_edits", None)
+            plain = getattr(
+                sys.modules.get("cpp_easygraph"), "_graph_plain_edits", None
+            )
             if plain is not None and plain(batch):
                 return batch
         for row in batch:
@@ -255,8 +260,8 @@ def _rank_options(graph, preset, weight):
 
 def _compact_jobs(graphs, steps, preset, weight, sources, output):
     """Bind a built-in CSR workflow without re-parsing every operator name."""
-    from ._compact import CSRGraph
     from ._compact import _ENTRIES
+    from ._compact import CSRGraph
 
     # Check exactly the inputs on which compact preset validation depends.
     # Custom requests, borrowed uploads and user classes keep full validation.
@@ -388,7 +393,9 @@ def _dense_cpu(G, op, output, kw):
         return np.asarray(output, dtype=np.int64 if op == "kcore" else np.float64)
     if op in ("lcc", "constraint", "effective_size", "efficiency", "hierarchy"):
         nodes = G if kw.get("nodes") is None else kw["nodes"]
-        return np.fromiter((output[v] for v in nodes), dtype=np.float64, count=len(nodes))
+        return np.fromiter(
+            (output[v] for v in nodes), dtype=np.float64, count=len(nodes)
+        )
     if op in ("sssp", "bellman_ford"):
         return np.asarray(
             [[output[s].get(v, np.inf) for v in G] for s in kw["sources"]],
@@ -501,8 +508,10 @@ def _can_preload_weights(graphs, jobs):
 
 def _fresh_preload(active, outer, graphs, jobs):
     return (
-        active is not None and active is not outer
-        and active.budget is None and active.cache.per_device_limit is None
+        active is not None
+        and active is not outer
+        and active.budget is None
+        and active.cache.per_device_limit is None
         and _can_preload_weights(graphs, jobs)
     )
 
@@ -732,7 +741,11 @@ def run(
         from ._offline import read_snapshot
 
         offline = read_snapshot(snapshot)
-    if not isinstance(rank_start, str) or rank_start not in ("uniform", "previous", "resident"):
+    if not isinstance(rank_start, str) or rank_start not in (
+        "uniform",
+        "previous",
+        "resident",
+    ):
         raise ValueError("Expected rank_start='uniform', 'previous' or 'resident'")
     if isinstance(sequence, str) and sequence.lower() == "q3":
         if cycles is None and updates is not None:
@@ -753,7 +766,9 @@ def run(
     if partition == "work" and backend != "native":
         raise ValueError("partition='work' requires backend='native'")
     if type(transfer_cache_bytes) is not int or not 0 <= transfer_cache_bytes < 2**63:
-        raise ValueError("transfer_cache_bytes must be a nonnegative integer below 2**63")
+        raise ValueError(
+            "transfer_cache_bytes must be a nonnegative integer below 2**63"
+        )
     if transfer_cache_bytes and backend != "native":
         raise ValueError("transfer_cache_bytes requires backend='native'")
     if backend not in ("auto", "native"):
@@ -813,19 +828,35 @@ def run(
     limit = _budget(graphs, beta, weight, changes) if beta is not None else None
     outer = engine.current() if offline is None else None
     if (
-        preset == "w1" and fuse and cycles >= 2 and consumer is None
+        preset == "w1"
+        and fuse
+        and cycles >= 2
+        and consumer is None
         and max_slowdown == _width_policy.DEFAULT
-        and output == "array" and keep == "all" and outer is None
-        and devices is None and count is None and cache_bytes is None
-        and limit is None and retention in (None, "demand")
+        and output == "array"
+        and keep == "all"
+        and outer is None
+        and devices is None
+        and count is None
+        and cache_bytes is None
+        and limit is None
+        and retention in (None, "demand")
         and getattr(graphs[0], "_compact_csr", False)
         and not graphs[0].is_directed()
     ):
         from ._parallel_w1 import try_w1
 
         result = try_w1(
-            engine, graphs[0], jobs, cycles, sources[0], weight,
-            rank_precision, dry_run, start, offline=offline,
+            engine,
+            graphs[0],
+            jobs,
+            cycles,
+            sources[0],
+            weight,
+            rank_precision,
+            dry_run,
+            start,
+            offline=offline,
         )
         if result is not None:
             return result
@@ -836,7 +867,9 @@ def run(
     else:
         from ._offline import preview_scope
 
-        placement = preview_scope(offline, devices, count, cache_bytes, limit, retention)
+        placement = preview_scope(
+            offline, devices, count, cache_bytes, limit, retention
+        )
     paths = {}
     path_plan = None
     layouts, offsets = jobs, None
@@ -860,7 +893,9 @@ def run(
         from . import _unit_paths
 
         path_plan = _unit_paths.plan
-        paths, layouts, offsets = path_plan(jobs, changes is not None or consumer is not None)
+        paths, layouts, offsets = path_plan(
+            jobs, changes is not None or consumer is not None
+        )
     if dry_run:
         from ._preview import preview
 
@@ -876,9 +911,15 @@ def run(
 
         previous = engine._last.set(None)
         try:
-            with placement, engine.rank_policy(rank_precision), _width_policy.use(max_slowdown):
+            with placement, engine.rank_policy(rank_precision), _width_policy.use(
+                max_slowdown
+            ):
                 active = engine.current()
-                compiler = request._compiler(engine, active, layouts) if request is not None else None
+                compiler = (
+                    request._compiler(engine, active, layouts)
+                    if request is not None
+                    else None
+                )
                 if request is not None and compiler is None and path_plan is not None:
                     paths, layouts, _ = path_plan(jobs, consumer is not None)
                 snapshot = (request, *compiler[:2]) if compiler else None
@@ -893,9 +934,20 @@ def run(
                     from ._compact_dispatch import single_request
 
                     single_use = single_request(
-                        active, outer, graphs[0], layouts, cycles, consumer, changes, paired
+                        active,
+                        outer,
+                        graphs[0],
+                        layouts,
+                        cycles,
+                        consumer,
+                        changes,
+                        paired,
                     )
-                calls = _layout_calls(layouts, cycles) if active is not outer or snapshot else {}
+                calls = (
+                    _layout_calls(layouts, cycles)
+                    if active is not outer or snapshot
+                    else {}
+                )
                 return preview(
                     active,
                     graphs,
@@ -934,11 +986,12 @@ def run(
         if device_results:
             if active is None or not active.probe():
                 raise RuntimeError(
-                    "output='cupy' requires a visible CUDA device. Use output='array' to"
-                    " permit CPU execution."
+                    "output='cupy' requires a visible CUDA device. Use output='array'"
+                    " to permit CPU execution."
                 )
         elif (
-            changes is not None and active is not None
+            changes is not None
+            and active is not None
             and (active.requested is not None or active.count is not None)
             and not engine.is_gpu_suspended()
         ):
@@ -955,9 +1008,11 @@ def run(
         hints = None
         if active is not None and active.cache.policy == "planned":
             # Keep positions aligned without counting another physical read.
-            hinted = jobs if layouts is jobs else [
-                None if k - 1 in paths else job for k, job in enumerate(jobs)
-            ]
+            hinted = (
+                jobs
+                if layouts is jobs
+                else [None if k - 1 in paths else job for k, job in enumerate(jobs)]
+            )
             hints = stack.enter_context(active.cache.plan(hinted, cycles))
         schedule = None
         pack = ()
@@ -1001,12 +1056,15 @@ def run(
             if job is not None and job[2] in ("bfs", "sssp", "dijkstra", "wcc")
         }
         if compiled is None and not device_results and len(graphs) == 1:
-            from ._compact_dispatch import select, single_request
+            from ._compact_dispatch import select
+            from ._compact_dispatch import single_request
 
             if single_request(
                 active, outer, graphs[0], layouts, cycles, consumer, changes, paired
             ):
-                compiled = select(engine, active, graphs[0], layouts, dense, single_use=True)
+                compiled = select(
+                    engine, active, graphs[0], layouts, dense, single_use=True
+                )
             else:
                 if offsets and paired:
                     compiled_pairs = {offsets[j] for j in paired}
@@ -1088,8 +1146,14 @@ def run(
                         value = list(value)
                     if generation is not None:
                         next_path = _unit_paths.collect(
-                            graph, paths[j], generation, value, dense, info,
-                            deferred=deferred, exposed=consumer is not None,
+                            graph,
+                            paths[j],
+                            generation,
+                            value,
+                            dense,
+                            info,
+                            deferred=deferred,
+                            exposed=consumer is not None,
                         )
                         if next_path is None and offsets:
                             compiled = None
@@ -1097,10 +1161,14 @@ def run(
                     if info.get("shared_with") in ("bc", "bfs"):
                         shared += 1
                     info.update(
-                        graph_index=slot, cycle=cycle,
+                        graph_index=slot,
+                        cycle=cycle,
                         generation=getattr(graph, "_mutation_generation", 0),
                     )
-                    if "elapsed_ms" not in info and info.get("backend") != "cooperative":
+                    if (
+                        "elapsed_ms" not in info
+                        and info.get("backend") != "cooperative"
+                    ):
                         info.update(operation=op, elapsed_ms=elapsed_ms)
                         info.setdefault("backend", "default")
                         info.setdefault("devices", ())
@@ -1165,7 +1233,8 @@ def run(
             stats.update(new_input_bytes=new_input, reused_input_bytes=reused_input)
         if window is not None and window.count:
             stats.update(
-                pipelined_steps=window.count + window.followers, peak_pending=window.peak
+                pipelined_steps=window.count + window.followers,
+                peak_pending=window.peak,
             )
             if window.followers:
                 stats["pipelined_traversals"] = window.count

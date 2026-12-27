@@ -31,14 +31,19 @@ class DeviceMemory:
         if type(self.bytes) is not int or self.bytes < 0:
             raise ValueError("Invalid retained bytes")
         fields = (
-            self.allocations, self.exclusive_bytes, self.shared_bytes,
-            self.catalog_only_bytes, self.duplicate_reference_bytes, self.active_bytes,
+            self.allocations,
+            self.exclusive_bytes,
+            self.shared_bytes,
+            self.catalog_only_bytes,
+            self.duplicate_reference_bytes,
+            self.active_bytes,
         )
         if all(x is None for x in fields):
             return
         if (
             any(type(x) is not int or x < 0 for x in fields)
-            or self.exclusive_bytes + self.shared_bytes + self.catalog_only_bytes != self.bytes
+            or self.exclusive_bytes + self.shared_bytes + self.catalog_only_bytes
+            != self.bytes
             or self.active_bytes > self.bytes
             or self.duplicate_reference_bytes < self.shared_bytes
             or (not self.shared_bytes and self.duplicate_reference_bytes)
@@ -128,7 +133,14 @@ def _device(device, expected, allocations):
         if active:
             busy += size
     return DeviceMemory(
-        int(device), int(expected), buffers, exclusive, shared, idle, duplicates, busy,
+        int(device),
+        int(expected),
+        buffers,
+        exclusive,
+        shared,
+        idle,
+        duplicates,
+        busy,
     )
 
 
@@ -172,7 +184,9 @@ def _native(snapshot, *, completed=False):
         if row.get("allocations") is None and row.get("owners") is None:
             return DeviceMemory(int(number), int(size))
         if row.get("allocations") is None or row.get("owners") is None:
-            raise RuntimeError(f"Incomplete native allocation inventory on GPU {number}")
+            raise RuntimeError(
+                f"Incomplete native allocation inventory on GPU {number}"
+            )
         return _device(number, size, amounts(row))
 
     try:

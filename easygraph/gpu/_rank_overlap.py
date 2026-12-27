@@ -4,6 +4,7 @@ from contextlib import contextmanager
 
 import numpy as np
 
+
 _CHUNK = 8 << 20
 _SLOTS = 4
 

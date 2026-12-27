@@ -3,6 +3,7 @@
 import math
 import shutil
 import subprocess
+
 from pathlib import Path
 
 import numpy as np
@@ -139,10 +140,17 @@ int main() {
     )
     subprocess.run(
         [
-            nvcc, "-I.", "-Icommon", "-Ifunctions", source,
-            "functions/components/components.cpp", "functions/components/connected.cu",
-            "common/device_graph_cache.cu", "common/adaptive_transfer_policy.cpp",
-            "-o", program,
+            nvcc,
+            "-I.",
+            "-Icommon",
+            "-Ifunctions",
+            source,
+            "functions/components/components.cpp",
+            "functions/components/connected.cu",
+            "common/device_graph_cache.cu",
+            "common/adaptive_transfer_policy.cpp",
+            "-o",
+            program,
         ],
         cwd=Path(__file__).resolve().parents[2] / "gpu_easygraph",
         check=True,
@@ -184,7 +192,10 @@ def test_mst_special_weights():
 def test_native_mst_weights_and_replacement(native):
     g = native.cpp_graph_from_easygraph(_weighted_graph())
     expected = [
-        ("a", "b", 2), ("b", "c", 3), ("c", "d", -math.inf), ("d", "e", math.inf)
+        ("a", "b", 2),
+        ("b", "c", 3),
+        ("c", "d", -math.inf),
+        ("d", "e", math.inf),
     ]
     assert sorted(native.cpp_gpu_mst_edges(g)["edges"]) == expected
     for u, v in [("alone", "alone"), ("a", "c")]:
@@ -228,21 +239,30 @@ def test_components_and_mst_reuse(native, switch):
     lower = ints([0, 2, 3, 3, 3])
     targets = ints([1, 2, 2])
     projection = dict(
-        unique_edge_count=3, lower_V=lower, lower_E=targets,
-        upper_V=ints([0, 0, 1, 3, 3]), upper_E=ints([0, 0, 1]),
-        degree=ints([2, 2, 2, 0]), forward_V=lower, forward_E=targets,
+        unique_edge_count=3,
+        lower_V=lower,
+        lower_E=targets,
+        upper_V=ints([0, 0, 1, 3, 3]),
+        upper_E=ints([0, 0, 1]),
+        degree=ints([2, 2, 2, 0]),
+        forward_V=lower,
+        forward_E=targets,
         weights=np.array([high, 1.0, low]),
     )
     graphs = [
         native.cpp_graph_from_csr_arrays(
-            ints([0, 2, 4, 6, 6]), ints([1, 2, 0, 2, 0, 1]),
+            ints([0, 2, 4, 6, 6]),
+            ints([1, 2, 0, 2, 0, 1]),
             weights=np.array([high, 1.0, high, low, 1.0, low]),
             undirected_projection=view,
         )
         for view in (None, projection)
     ]
     components = native.cpp_gpu_connected_components_sets
-    assert sorted(map(sorted, components(pairs, True)["components"])) == [[0, 1], [2, 3]]
+    assert sorted(map(sorted, components(pairs, True)["components"])) == [
+        [0, 1],
+        [2, 3],
+    ]
 
     def check():
         for strong in (False, True):

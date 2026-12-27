@@ -9,10 +9,11 @@ directly into the native EGGPU graph container.
 
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import os
 import time
+
 from pathlib import Path
 
 import numpy as np
@@ -50,9 +51,7 @@ def _load_undirected_projection(
 ):
     if projection_metadata_path is None:
         return None, None, None, 0
-    projection_metadata_path = (
-        Path(projection_metadata_path).expanduser().resolve()
-    )
+    projection_metadata_path = Path(projection_metadata_path).expanduser().resolve()
     with projection_metadata_path.open("r", encoding="utf-8") as handle:
         projection = json.load(handle)
     if projection.get("format") != _PROJECTION_FORMAT:
@@ -61,14 +60,10 @@ def _load_undirected_projection(
             f"{projection.get('format')!r}; expected {_PROJECTION_FORMAT!r}"
         )
     if int(projection["num_nodes"]) != num_nodes:
-        raise ValueError(
-            "undirected projection node count differs from the source CSR"
-        )
+        raise ValueError("undirected projection node count differs from the source CSR")
     unique_edge_count = int(projection["unique_edge_count"])
     if unique_edge_count < 0 or unique_edge_count >= _INT32_LIMIT:
-        raise ValueError(
-            "undirected projection unique_edge_count exceeds int32"
-        )
+        raise ValueError("undirected projection unique_edge_count exceeds int32")
     if (
         projection.get("offset_dtype") != "int32"
         or projection.get("index_dtype") != "int32"
@@ -85,21 +80,16 @@ def _load_undirected_projection(
         for role, field in (("offsets", "offsets_path"), ("indices", "indices_path")):
             expected = source_record.get(role, {}).get("sha256")
             current = (
-                source_metadata.get("csr_artifacts", {})
-                .get(role, {})
-                .get("sha256")
+                source_metadata.get("csr_artifacts", {}).get(role, {}).get("sha256")
             )
             if expected and current and expected != current:
                 raise ValueError(
-                    "undirected projection was built from different source "
-                    f"CSR {role}"
+                    f"undirected projection was built from different source CSR {role}"
                 )
         expected_manifest_sha = source_record.get("manifest_sha256")
         topology_checksums_available = all(
             source_record.get(role, {}).get("sha256")
-            and source_metadata.get("csr_artifacts", {})
-            .get(role, {})
-            .get("sha256")
+            and source_metadata.get("csr_artifacts", {}).get(role, {}).get("sha256")
             for role in ("offsets", "indices")
         )
         if (
@@ -108,8 +98,7 @@ def _load_undirected_projection(
             and _sha256(source_metadata_path) != expected_manifest_sha
         ):
             raise ValueError(
-                "undirected projection was built from a different source "
-                "CSR manifest"
+                "undirected projection was built from a different source CSR manifest"
             )
 
     path_fields = (
@@ -139,14 +128,11 @@ def _load_undirected_projection(
     include_projection_weights = bool(
         projection_weights_value
         and source_metadata.get("weights_path")
-        and source_weight_key
-        == str(projection.get("weight_key", "weight"))
+        and source_weight_key == str(projection.get("weight_key", "weight"))
     )
     if include_projection_weights:
         if projection.get("weight_dtype") != "float64":
-            raise ValueError(
-                "undirected projection weights must use float64"
-            )
+            raise ValueError("undirected projection weights must use float64")
         paths["weights_path"] = _resolved_path(
             projection_metadata_path, projection_weights_value
         )
@@ -203,10 +189,15 @@ class EGGPUBulkGraph(ReadOnlyCSR):
                 f"unsupported EGGPU CSR format {metadata.get('format')!r}; "
                 f"expected {_FORMAT!r}"
             )
-        if metadata.get("offset_dtype") != "int32" or metadata.get("index_dtype") != "int32":
+        if (
+            metadata.get("offset_dtype") != "int32"
+            or metadata.get("index_dtype") != "int32"
+        ):
             raise ValueError("EGGPU bulk CSR requires int32 offsets and int32 indices")
         if metadata.get("node_labels") != "zero_based_contiguous":
-            raise ValueError("EGGPU bulk CSR requires zero-based contiguous node labels")
+            raise ValueError(
+                "EGGPU bulk CSR requires zero-based contiguous node labels"
+            )
 
         num_nodes = int(metadata["num_nodes"])
         num_entries = int(metadata["num_entries"])
@@ -247,7 +238,9 @@ class EGGPUBulkGraph(ReadOnlyCSR):
                 raise ValueError("weight_key must be non-empty")
 
         if validate is None:
-            validate = os.environ.get("EASYGRAPH_GPU_BULK_VALIDATE", "TRUE").strip().upper() in {
+            validate = os.environ.get(
+                "EASYGRAPH_GPU_BULK_VALIDATE", "TRUE"
+            ).strip().upper() in {
                 "1",
                 "TRUE",
                 "ON",
@@ -255,9 +248,7 @@ class EGGPUBulkGraph(ReadOnlyCSR):
             }
 
         if undirected_projection_path is None:
-            undirected_projection_path = metadata.get(
-                "undirected_projection_manifest"
-            )
+            undirected_projection_path = metadata.get("undirected_projection_manifest")
             if undirected_projection_path is not None:
                 undirected_projection_path = _resolved_path(
                     metadata_path, undirected_projection_path
@@ -276,11 +267,14 @@ class EGGPUBulkGraph(ReadOnlyCSR):
         try:
             import cpp_easygraph
         except ImportError as exc:
-            raise RuntimeError("EGGPUBulkGraph requires the compiled EasyGraph extension") from exc
+            raise RuntimeError(
+                "EGGPUBulkGraph requires the compiled EasyGraph extension"
+            ) from exc
         loader = getattr(cpp_easygraph, "cpp_graph_from_csr_files", None)
         if loader is None:
             raise RuntimeError(
-                "the compiled EasyGraph extension does not include the EGGPU bulk CSR loader; rebuild it"
+                "the compiled EasyGraph extension does not include the EGGPU bulk CSR"
+                " loader; rebuild it"
             )
 
         started = time.perf_counter()
@@ -345,17 +339,14 @@ class EGGPUBulkGraph(ReadOnlyCSR):
             raise RuntimeError(
                 "EGGPUBulkGraph requires the compiled EasyGraph extension"
             ) from exc
-        info = cpp_easygraph.cpp_graph_undirected_projection_info(
-            self._cpp_graph
-        )
+        info = cpp_easygraph.cpp_graph_undirected_projection_info(self._cpp_graph)
         return dict(info)
 
     def memory_estimate(self):
         """Return the persistent host CSR footprint recorded by the format."""
 
-        base_total = (
-            (self.num_nodes + 1 + self.num_entries) * 4
-            + (self.num_entries * 8 if self.weights_path else 0)
+        base_total = (self.num_nodes + 1 + self.num_entries) * 4 + (
+            self.num_entries * 8 if self.weights_path else 0
         )
         return {
             "host_offsets_bytes": (self.num_nodes + 1) * 4,

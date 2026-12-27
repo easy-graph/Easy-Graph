@@ -1,12 +1,17 @@
 """Placement on a captured machine must be independent of the reader's GPUs."""
 
 import json
+
 from dataclasses import replace
 
 import pytest
 
 import easygraph as eg
-from easygraph.gpu import Device, Inventory, Link, _planner
+
+from easygraph.gpu import Device
+from easygraph.gpu import Inventory
+from easygraph.gpu import Link
+from easygraph.gpu import _planner
 
 
 def pair():
@@ -40,7 +45,8 @@ def pair():
 
 
 def test_snapshot_roundtrip_does_not_leak_local_state(tmp_path, monkeypatch):
-    from easygraph.gpu import _cooperative, _tuning
+    from easygraph.gpu import _cooperative
+    from easygraph.gpu import _tuning
 
     def forbid(*args, **kwargs):
         raise AssertionError("offline planning touched live state")
@@ -105,7 +111,9 @@ def test_public_snapshot_reads_a_saved_inventory_once(tmp_path, monkeypatch):
     state = eg.gpu.read_snapshot(path)
     assert state == eg.gpu.read_snapshot(pair()) == eg.gpu.read_snapshot(saved)
     assert state.telemetry == "snapshot"
-    assert all(d.pci_bus == d.uuid == "" and not d.context_active for d in state.devices)
+    assert all(
+        d.pci_bus == d.uuid == "" and not d.context_active for d in state.devices
+    )
     assert state.available == (2, 7)
     graph = eg.path_graph(120)
     for op in ("bfs", "pagerank"):
@@ -116,7 +124,10 @@ def test_public_snapshot_reads_a_saved_inventory_once(tmp_path, monkeypatch):
     path.write_text(json.dumps(saved))
     assert eg.gpu.read_snapshot(path).available == (7,)
     path.unlink()
-    assert eg.gpu.recommend(graph, "pagerank", snapshot=state, count=2).devices == (2, 7)
+    assert eg.gpu.recommend(graph, "pagerank", snapshot=state, count=2).devices == (
+        2,
+        7,
+    )
     with pytest.raises(ValueError, match="snapshot"):
         eg.gpu.run(graph, "w1", source=0, snapshot=state)
     assert eg.gpu.run(graph, "w1", source=0, snapshot=state, dry_run=True).offline
@@ -146,15 +157,26 @@ def test_replay_rechecks_load_and_rebuilds_only_public_fields():
     assert read_snapshot(original).available == (2, 7)
 
     annotated = replace(
-        primary, uuid="private-id", pci_bus="private-bus", context_active=True,
-        reason="local", temperature_c=66, energy_mj=1, host_numa_nodes=(3,),
+        primary,
+        uuid="private-id",
+        pci_bus="private-bus",
+        context_active=True,
+        reason="local",
+        temperature_c=66,
+        energy_mj=1,
+        host_numa_nodes=(3,),
     )
     local = replace(original, devices=(annotated, backup), driver="unrelated")
     assert read_snapshot(local) == original
     normalized = read_snapshot(
-        replace(original, links=(replace(link, transfer_gbs=3),),
-                devices=(replace(primary, capability=list(primary.capability),
-                                 upload_gbs=4), backup))
+        replace(
+            original,
+            links=(replace(link, transfer_gbs=3),),
+            devices=(
+                replace(primary, capability=list(primary.capability), upload_gbs=4),
+                backup,
+            ),
+        )
     )
     assert type(normalized.devices[0].capability) is tuple
     assert type(normalized.devices[0].upload_gbs) is float
@@ -167,7 +189,9 @@ def test_replay_validates_new_links_and_preserves_direction():
     original = read_snapshot(pair())
     original_link = original.links[0]
     reversed_link = replace(original_link, source=7, target=2, peer=False)
-    assert read_snapshot(replace(original, links=(reversed_link,))).links == (reversed_link,)
+    assert read_snapshot(replace(original, links=(reversed_link,))).links == (
+        reversed_link,
+    )
     for patch in (dict(peer=1), dict(nvlinks=True), dict(path="NV2"), dict(target=4)):
         with pytest.raises(ValueError, match="snapshot"):
             read_snapshot(replace(original, links=(replace(original_link, **patch),)))
@@ -277,7 +301,8 @@ def test_preview_compact_repetitions_uses_the_runtime_layout_cost(monkeypatch):
 
 
 def test_live_planning_and_calibration_cannot_expand_a_reservation(monkeypatch):
-    from easygraph.gpu import _cooperative, _tuning
+    from easygraph.gpu import _cooperative
+    from easygraph.gpu import _tuning
 
     graph = eg.path_graph(12)
     live = pair()

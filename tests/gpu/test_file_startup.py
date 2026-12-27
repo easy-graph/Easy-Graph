@@ -74,8 +74,15 @@ def test_wildcard_preserves_format_exports_and_identities():
 
     expected = {}
     for owner in (
-        "edgelist", "gexf", "gml", "graphml", "graphviz",
-        "json_graph", "pajek", "pickle", "ucinet",
+        "edgelist",
+        "gexf",
+        "gml",
+        "graphml",
+        "graphviz",
+        "json_graph",
+        "pajek",
+        "pickle",
+        "ucinet",
     ):
         module = import_module("easygraph.readwrite." + owner)
         expected[owner] = module

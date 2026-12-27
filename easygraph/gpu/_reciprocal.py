@@ -1,10 +1,12 @@
 """Check reverse edges on a private CSR copy for an explicit GPU preload."""
 
-from functools import lru_cache
 import os
+
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
+
 
 _TYPES = {
     "u1": "unsigned char",
@@ -65,7 +67,9 @@ def _select(active, required):
 
 def _check(graph, active, device, cost_type, required, keep_costs):
     import cupy as cp
-    from ._cooperative_cuda import upload_vector, pool_slack
+
+    from ._cooperative_cuda import pool_slack
+    from ._cooperative_cuda import upload_vector
 
     n = len(graph)
     width = 4 if len(graph._col) < 8 * n else 32

@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
@@ -19,8 +20,13 @@ def test_workspace_lifetime(tmp_path):
     source.write_text(_WORKSPACE)
     compiler = os.environ.get("CXX", "cl" if os.name == "nt" else "c++")
     binary = tmp_path / ("workspace.exe" if os.name == "nt" else "workspace")
-    sources = [source, runtime / "partitioned_bfs_state.cpp", runtime / "partitioned_bfs_plan.cpp",
-               runtime / "runtime_types.cpp", runtime / "shared_device_array_catalog.cpp"]
+    sources = [
+        source,
+        runtime / "partitioned_bfs_state.cpp",
+        runtime / "partitioned_bfs_plan.cpp",
+        runtime / "runtime_types.cpp",
+        runtime / "shared_device_array_catalog.cpp",
+    ]
     if Path(compiler).stem.lower() in ("cl", "clang-cl"):
         flags = ["/EHsc", f"/I{tmp_path}", f"/I{runtime}", f"/Fe{binary}"]
     else:
@@ -28,9 +34,14 @@ def test_workspace_lifetime(tmp_path):
     subprocess.run([compiler, *flags, *sources], cwd=tmp_path, check=True)
     for policy in ("per_view", "per_worker"):
         subprocess.run(
-            [binary], cwd=tmp_path, check=True,
-            env=dict(os.environ, EGMGPU_WORKSPACE_POLICY=policy,
-                     EGMGPU_PARTITION_STATE_CACHE_ENTRIES="4"),
+            [binary],
+            cwd=tmp_path,
+            check=True,
+            env=dict(
+                os.environ,
+                EGMGPU_WORKSPACE_POLICY=policy,
+                EGMGPU_PARTITION_STATE_CACHE_ENTRIES="4",
+            ),
         )
 
 
@@ -296,14 +307,20 @@ def _check_pinning(first, second, reuse):
     for result in (first, second):
         assert result["host_pinned_reuse"] == reuse
         size = result["host_pinned_working_bytes"]
-        assert size > 0 and result["host_pinned_retained_bytes"] == (size if reuse else 0)
+        assert size > 0 and result["host_pinned_retained_bytes"] == (
+            size if reuse else 0
+        )
 
 
 def _check_serial(cpp, reuse):
     serial = cpp.cpp_egmgpu_partitioned_bfs_serial
     graph = cpp.cpp_egmgpu_prepare_csr(
-        np.minimum(np.arange(9, dtype="i4"), 6), np.arange(1, 7, dtype="i4"),
-        None, list(range(8)), "virtual", True,
+        np.minimum(np.arange(9, dtype="i4"), 6),
+        np.arange(1, 7, dtype="i4"),
+        None,
+        list(range(8)),
+        "virtual",
+        True,
     )
     stats = cpp.cpp_egmgpu_partitioned_host_plan_cache_stats
     before = stats()["bfs"]
@@ -311,13 +328,21 @@ def _check_serial(cpp, reuse):
         serial(graph, 8)
     assert stats()["bfs"] == before
     sparse = serial(graph, 0, frontier_policy="sparse")
-    with patch.dict(os.environ, EGMGPU_BFS_HOST_ASSEMBLY="workers", EGMGPU_BFS_RESULT_ASSEMBLY="zeroed"):
+    with patch.dict(
+        os.environ,
+        EGMGPU_BFS_HOST_ASSEMBLY="workers",
+        EGMGPU_BFS_RESULT_ASSEMBLY="zeroed",
+    ):
         with np.testing.assert_raises_regex(ValueError, "direct result assembly"):
             serial(graph, 0)
-        os.environ.update(EGMGPU_BFS_RESULT_ASSEMBLY="direct", EGMGPU_BFS_SERIAL_PROFILE="1")
+        os.environ.update(
+            EGMGPU_BFS_RESULT_ASSEMBLY="direct", EGMGPU_BFS_SERIAL_PROFILE="1"
+        )
         dense = serial(graph, 0, frontier_policy="dense")
         assert dense["serial_partition_device_seconds"]["owner_combine"] >= 0
-        with np.testing.assert_raises_regex(RuntimeError, "did not finish within max_iterations"):
+        with np.testing.assert_raises_regex(
+            RuntimeError, "did not finish within max_iterations"
+        ):
             serial(graph, 0, max_iterations=1)
     _check_pinning(sparse, dense, reuse)
     for result in (sparse, dense):
@@ -337,7 +362,9 @@ def _check_exchange(cpp, devices, backend, reuse):
     # One directed cut followed by one local edge. Rank 1 never sends back.
     row = np.ones(71, dtype="i4")
     row[0], row[-1] = 0, 2
-    graph = cpp.cpp_egmgpu_prepare_csr(row, np.array([69, 68], "i4"), None, devices, "cut", True)
+    graph = cpp.cpp_egmgpu_prepare_csr(
+        row, np.array([69, 68], "i4"), None, devices, "cut", True
+    )
     expected = np.full(70, np.inf)
     expected[[0, 69, 68]] = [0, 1, 2]
     isolate = np.full(70, np.inf)
@@ -348,7 +375,13 @@ def _check_exchange(cpp, devices, backend, reuse):
     def run(source, policy, concurrent=False):
         if concurrent:
             ready.wait()
-        result = bfs(graph, source, frontier_policy=policy, dense_output=True, public_fp64_output=True)
+        result = bfs(
+            graph,
+            source,
+            frontier_policy=policy,
+            dense_output=True,
+            public_fp64_output=True,
+        )
         assert result["communication_backend"] == backend
         assert tuple(p["device_id"] for p in result["per_device"]) == devices
         assert all("output_pinned_allocation_cpu" in p for p in result["per_device"])
@@ -361,10 +394,15 @@ def _check_exchange(cpp, devices, backend, reuse):
     _check_pinning(first, second, reuse)
     logical = 8 if len(devices) > 1 else 0  # 35 destination IDs in two words.
     assert first["dense_logical_communication_bytes"] == logical
-    assert first["payload_transfer_bytes"] == logical * (2 if backend == "host_staging" else 1)
+    assert first["payload_transfer_bytes"] == logical * (
+        2 if backend == "host_staging" else 1
+    )
     assert second["payload_transfer_bytes"] == 0
     with ThreadPoolExecutor(2) as pool:
-        jobs = [pool.submit(run, 0, "sparse", True), pool.submit(run, 68, "dense", True)]
+        jobs = [
+            pool.submit(run, 0, "sparse", True),
+            pool.submit(run, 68, "dense", True),
+        ]
         sparse, dense = (job.result() for job in jobs)
         assert sparse["sparse_logical_messages"] == len(devices) - 1
         assert dense["reachable_vertex_count"] == 1
@@ -372,24 +410,40 @@ def _check_exchange(cpp, devices, backend, reuse):
             # Use long traversals and compare actual worker intervals, excluding
             # caller-side preparation and time waiting for the pinned lease.
             n = 4096
-            lanes = [cpp.cpp_egmgpu_prepare_csr(
-                np.minimum(np.arange(n + 1, dtype="i4"), n - 1),
-                np.arange(1, n, dtype="i4"), None, [d], "lane", True,
-            ) for d in devices]
+            lanes = [
+                cpp.cpp_egmgpu_prepare_csr(
+                    np.minimum(np.arange(n + 1, dtype="i4"), n - 1),
+                    np.arange(1, n, dtype="i4"),
+                    None,
+                    [d],
+                    "lane",
+                    True,
+                )
+                for d in devices
+            ]
+
             def traverse(g, source):
                 ready.wait()
                 return bfs(g, source, frontier_policy="sparse", dense_output=True)
 
-            with patch.dict(os.environ, EGMGPU_BFS_HOST_USAGE_PROFILE="1", EGMGPU_BFS_PROFILE="0"):
+            with patch.dict(
+                os.environ, EGMGPU_BFS_HOST_USAGE_PROFILE="1", EGMGPU_BFS_PROFILE="0"
+            ):
                 jobs = [pool.submit(traverse, g, s) for s, g in enumerate(lanes)]
                 results = [job.result() for job in jobs]
-            windows = [r["per_device"][0]["thread_usage"]["worker_total"] for r in results]
+            windows = [
+                r["per_device"][0]["thread_usage"]["worker_total"] for r in results
+            ]
             assert max(w["begin"]["steady_ns"] for w in windows) < min(
                 w["end"]["steady_ns"] for w in windows
             )
             for source, result in enumerate(results):
-                np.testing.assert_array_equal(result["values_dense"], np.arange(n) - source)
-    with np.testing.assert_raises_regex(RuntimeError, "did not finish within max_iterations"):
+                np.testing.assert_array_equal(
+                    result["values_dense"], np.arange(n) - source
+                )
+    with np.testing.assert_raises_regex(
+        RuntimeError, "did not finish within max_iterations"
+    ):
         bfs(graph, 0, max_iterations=1)
     assert list(bfs(graph, 0)["values"].items()) == [(0, 0), (68, 2), (69, 1)]
     copied = bfs(graph, 0, dense_output=True)["values_dense"]
@@ -399,13 +453,21 @@ def _check_exchange(cpp, devices, backend, reuse):
     np.testing.assert_array_equal(sparse["values_dense"], expected)
     np.testing.assert_array_equal(dense["values_dense"], isolate)
 
-    undirected = cpp.cpp_egmgpu_prepare_csr(row, np.array([69, 0], "i4"), None, devices, "pair", False)
-    empty = cpp.cpp_egmgpu_prepare_csr(np.zeros(71, "i4"), np.empty(0, "i4"), None, devices, "empty", False)
+    undirected = cpp.cpp_egmgpu_prepare_csr(
+        row, np.array([69, 0], "i4"), None, devices, "pair", False
+    )
+    empty = cpp.cpp_egmgpu_prepare_csr(
+        np.zeros(71, "i4"), np.empty(0, "i4"), None, devices, "empty", False
+    )
     assert bfs(empty, 0, frontier_policy="dense")["payload_transfer_bytes"] == 0
     with patch.dict(os.environ, EGMGPU_BFS_DENSE_DIRECTION="pull"):
         assert bfs(empty, 0, frontier_policy="dense")["values"] == {0: 0}
-        for result in (bfs(undirected, 0, frontier_policy="dense", dense_output=True),
-                       cpp.cpp_egmgpu_partitioned_bfs_serial(undirected, 0, frontier_policy="dense")):
+        for result in (
+            bfs(undirected, 0, frontier_policy="dense", dense_output=True),
+            cpp.cpp_egmgpu_partitioned_bfs_serial(
+                undirected, 0, frontier_policy="dense"
+            ),
+        ):
             np.testing.assert_array_equal(result["values_dense"], [0] + [-1] * 68 + [1])
 
 
@@ -417,8 +479,9 @@ def _check_levels(cpp):
     driver = ctypes.CDLL("libcuda.so.1")
     device, cooperative = ctypes.c_int(), ctypes.c_int()
     # CU_DEVICE_ATTRIBUTE_COOPERATIVE_LAUNCH
-    if (driver.cuDeviceGet(ctypes.byref(device), 0) or
-            driver.cuDeviceGetAttribute(ctypes.byref(cooperative), 95, device)):
+    if driver.cuDeviceGet(ctypes.byref(device), 0) or driver.cuDeviceGetAttribute(
+        ctypes.byref(cooperative), 95, device
+    ):
         raise RuntimeError("CUDA cooperative launch capability query failed")
     if not cooperative.value:
         print("SKIP cooperative BFS levels: device 0 lacks cooperative launch")
@@ -430,26 +493,41 @@ def _check_levels(cpp):
             row[1:] = n - 2
             expected[1:-1], expected[-1] = 1, np.inf
         graph = cpp.cpp_egmgpu_prepare_csr(
-            row, np.arange(1, row[-1] + 1, dtype="i4"), None, [0], f"levels{n}", True,
+            row,
+            np.arange(1, row[-1] + 1, dtype="i4"),
+            None,
+            [0],
+            f"levels{n}",
+            True,
         )
         modes = ("0", "1") if cooperative.value and n >= 4096 else ("0",)
         for local in modes:
-            with patch.dict(os.environ, EGGPU_BFS_LOCAL_LEVELS=local, EGGPU_BFS_PACK_OUTPUT="1",
-                            EGMGPU_BFS_PROFILE="0", EGMGPU_BFS_SPARSE_SCHEDULE="warp",
-                            EGMGPU_BFS_DENSE_DIRECTION="push"):
+            with patch.dict(
+                os.environ,
+                EGGPU_BFS_LOCAL_LEVELS=local,
+                EGGPU_BFS_PACK_OUTPUT="1",
+                EGMGPU_BFS_PROFILE="0",
+                EGMGPU_BFS_SPARSE_SCHEDULE="warp",
+                EGMGPU_BFS_DENSE_DIRECTION="push",
+            ):
                 os.environ.pop("EGMGPU_BFS_EDGE_SCHEDULE", None)
                 measure = n == 4097 and not tracemalloc.is_tracing()
                 if measure:
                     tracemalloc.start()
                 try:
                     result = cpp.cpp_egmgpu_partitioned_bfs(
-                        graph, 0, max_iterations=2 if star else 0,
+                        graph,
+                        0,
+                        max_iterations=2 if star else 0,
                         frontier_policy="sparse" if n == 3000 else "adaptive",
-                        dense_output=True, public_fp64_output=True,
+                        dense_output=True,
+                        public_fp64_output=True,
                     )
                     if measure:
                         # Even one empty Python dict per level would exceed this.
-                        assert tracemalloc.get_traced_memory()[1] < n * sys.getsizeof({})
+                        assert tracemalloc.get_traced_memory()[1] < n * sys.getsizeof(
+                            {}
+                        )
                 finally:
                     if measure:
                         tracemalloc.stop()
@@ -469,16 +547,28 @@ def _check_levels(cpp):
             else:
                 assert levels == (1 if star else n)
                 assert batches == (1 if star else 3)
-                assert result["edge_schedule"] == ("cooperative_then_warp" if star else "cooperative_thread")
+                assert result["edge_schedule"] == (
+                    "cooperative_then_warp" if star else "cooperative_thread"
+                )
 
 
 @patch.dict(os.environ)
 def _native_checks(reuse):
     import cpp_easygraph as cpp
-    from test_bfs_levels import check_overlap, check_pull
 
-    for option in ("PROFILE", "SERIAL_PROFILE", "EDGE_SCHEDULE", "SPARSE_SCHEDULE",
-                   "DENSE_DIRECTION", "OUTPUT_MODE", "RESULT_ASSEMBLY", "HOST_ASSEMBLY"):
+    from test_bfs_levels import check_overlap
+    from test_bfs_levels import check_pull
+
+    for option in (
+        "PROFILE",
+        "SERIAL_PROFILE",
+        "EDGE_SCHEDULE",
+        "SPARSE_SCHEDULE",
+        "DENSE_DIRECTION",
+        "OUTPUT_MODE",
+        "RESULT_ASSEMBLY",
+        "HOST_ASSEMBLY",
+    ):
         os.environ.pop("EGMGPU_BFS_" + option, None)
     topology = cpp.cpp_egmgpu_probe_topology()
     assert topology["runtime_available"] and topology["device_count"] > 0, topology
@@ -508,7 +598,8 @@ if __name__ == "__main__":
     if len(sys.argv) == 1:
         for setting in ("0", "1"):
             subprocess.run(
-                [sys.executable, __file__, setting], check=True,
+                [sys.executable, __file__, setting],
+                check=True,
                 env=dict(os.environ, EGMGPU_BFS_PINNED_REUSE=setting),
             )
     else:

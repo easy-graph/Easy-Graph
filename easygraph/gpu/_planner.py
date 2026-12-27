@@ -134,7 +134,9 @@ class Recommendation:
         ):
             return asdict(self)
         data = {f.name: getattr(self, f.name) for f in fields(self)}
-        data["graph"] = {f.name: getattr(self.graph, f.name) for f in fields(self.graph)}
+        data["graph"] = {
+            f.name: getattr(self.graph, f.name) for f in fields(self.graph)
+        }
         names = tuple(f.name for f in fields(Candidate))
         data["candidates"] = tuple(
             {key: getattr(c, key) for key in names} for c in self.candidates
@@ -196,7 +198,9 @@ def _native_graph(G):
     """Only built-in mutable native classes have the exact native row order."""
     if not getattr(G, "cflag", False):
         return None
-    from easygraph.classes._native_graphs import DiGraphC, GraphC, _cpp
+    from easygraph.classes._native_graphs import DiGraphC
+    from easygraph.classes._native_graphs import GraphC
+    from easygraph.classes._native_graphs import _cpp
 
     if type(G) in (GraphC, DiGraphC, GraphC.__base__, DiGraphC.__base__) and callable(
         getattr(G, "_gpu_csr", None)
@@ -483,7 +487,9 @@ def _ordinary_reason(graph, op, params, profile=None):
         or getattr(graph, "_mutation_generation", None) is None
     ):
         return "Native graph input uses the ordinary backend"
-    if (op == "scc" and not graph.is_directed()) or (op == "mst" and graph.is_directed()):
+    if (op == "scc" and not graph.is_directed()) or (
+        op == "mst" and graph.is_directed()
+    ):
         return "Graph direction requires the ordinary backend"
     if (
         (op == "ego_metrics" or op in EGO_NAMES)
@@ -493,13 +499,16 @@ def _ordinary_reason(graph, op, params, profile=None):
         # Undirected CSR stores each loop once and every other edge twice.
         loops = (
             2 * profile.edges - profile.arcs
-            if profile is not None else getattr(graph, "_loops", None)
+            if profile is not None
+            else getattr(graph, "_loops", None)
         )
         if loops:
             nodes = params.get("nodes")
             n = profile.nodes if profile is not None else len(graph)
             # A local selection can avoid building the full mutual projection.
-            if nodes is None or (len(nodes) >= n and _cardinality(profile, op, params) == n):
+            if nodes is None or (
+                len(nodes) >= n and _cardinality(profile, op, params) == n
+            ):
                 return "Self-loop structural-hole queries use the ordinary backend"
     return None
 
@@ -509,7 +518,8 @@ def _sizing_params(graph, op, params):
     if op == "lcc" and params.get("nodes") is not None and params["nodes"] in graph:
         return dict(params, nodes=(params["nodes"],))
     if getattr(graph, "_eggpu_bulk_csr", False):
-        from ._prepared_graph import _bulk_adjacency, _bulk_path_params
+        from ._prepared_graph import _bulk_adjacency
+        from ._prepared_graph import _bulk_path_params
 
         return _bulk_path_params(_bulk_adjacency(graph), op, params)
     return params
@@ -522,7 +532,11 @@ def _cardinality(p, op, params, dense=False):
     items = params.get(key)
     if items is None:
         return 1 if op in ("sssp", "bellman_ford") else p.nodes
-    if not dense and (op == "ego_metrics" or op in EGO_NAMES) and not isinstance(items, range):
+    if (
+        not dense
+        and (op == "ego_metrics" or op in EGO_NAMES)
+        and not isinstance(items, range)
+    ):
         # Python ego scores are keyed by label. Dense columns are already unique.
         return len(set(items))
     try:
@@ -554,8 +568,13 @@ def _work(p, op, count, weighted):
         "lcc",
     ):
         if (
-            op == "ego_metrics" and p.compact and not p.directed and not weighted
-            and count == p.nodes and p.nodes <= 1 << 18 and p.arcs <= 1 << 21
+            op == "ego_metrics"
+            and p.compact
+            and not p.directed
+            and not weighted
+            and count == p.nodes
+            and p.nodes <= 1 << 18
+            and p.arcs <= 1 << 21
         ):
             # The compiled kernel splits a center's neighbors across a warp.
             # Estimate all two-hop visits from the degree moments already in
@@ -577,7 +596,12 @@ def _work(p, op, count, weighted):
 
 def _weighted(p, op, params):
     if p.unit_weights and op in (
-        "bc", "closeness", "sssp", "dijkstra", "bellman_ford", "pr"
+        "bc",
+        "closeness",
+        "sssp",
+        "dijkstra",
+        "bellman_ford",
+        "pr",
     ):
         return False
     return p.weight_bytes > 0 and (
@@ -592,8 +616,17 @@ def _weighted(p, op, params):
 def _neighborhood_bytes(p, op, weighted, items):
     """Upper bound for the checked local CSR path, independent of graph size."""
     if (
-        op not in ("effective_size", "efficiency", "constraint", "hierarchy", "ego_metrics")
-        or not p.compact or p.nodes < 1 << 15 or max(p.nodes, p.arcs) >= 1 << 31
+        op
+        not in (
+            "effective_size",
+            "efficiency",
+            "constraint",
+            "hierarchy",
+            "ego_metrics",
+        )
+        or not p.compact
+        or p.nodes < 1 << 15
+        or max(p.nodes, p.arcs) >= 1 << 31
         or not 0 < items <= min(4096, p.nodes // 64)
         or (weighted and p.weight_bytes != 1)
     ):
@@ -627,8 +660,12 @@ def _memory(p, op, width, weighted, items=1, *, device_rows=False):
     n, m = p.nodes, p.arcs
     overhead = 192 << 20
     if (
-        op in ("constraint", "hierarchy", "ego_metrics") and not weighted
-        and not p.directed and 128 < p.max_degree and n <= 1 << 18 and m <= 1 << 21
+        op in ("constraint", "hierarchy", "ego_metrics")
+        and not weighted
+        and not p.directed
+        and 128 < p.max_degree
+        and n <= 1 << 18
+        and m <= 1 << 21
     ):
         # Inverse degrees, row locations and at most one bitmap per 256 arcs.
         # All shards use the same mutual projection, even for a small output.
@@ -687,9 +724,12 @@ def _memory(p, op, width, weighted, items=1, *, device_rows=False):
         )
         base = overhead + arc_bytes * m + n * (40 + grouping)
         return int(base * 1.2)
-    if (
-        p.compact
-        and op in ("constraint", "hierarchy", "ego_metrics", "efficiency", "effective_size")
+    if p.compact and op in (
+        "constraint",
+        "hierarchy",
+        "ego_metrics",
+        "efficiency",
+        "effective_size",
     ):
         # Every card holds the full mutual projection. Opposite arcs can
         # double the entry count. Integer ties keep int32 neighbor IDs.
@@ -710,7 +750,9 @@ def _memory(p, op, width, weighted, items=1, *, device_rows=False):
             view = offsets + 4 * entries
             if p.directed:
                 view += entries + 16 * n
-        planes = 3 if op in ("ego_metrics", "hierarchy") else 2 if op == "constraint" else 1
+        planes = (
+            3 if op in ("ego_metrics", "hierarchy") else 2 if op == "constraint" else 1
+        )
         tiles = 4 * (n + 1) + (4 + 8 * planes) * groups
         output = 8 * min(items, n) * (4 if op == "ego_metrics" else 1)
         base = overhead + view + tiles + 8 * min(items, n) + output
@@ -789,7 +831,8 @@ def _rates(devices, op, speeds=None):
         return None
     rates = (
         tuple(_speed(d, op) for d in devices)
-        if speeds is None else tuple(speeds[d.id] for d in devices)
+        if speeds is None
+        else tuple(speeds[d.id] for d in devices)
     )
     return rates if max(rates) >= 1.10 * min(rates) else None
 
@@ -821,7 +864,9 @@ def _closeness_peaks(p, items, weighted, dense, width, workspace, rates=None):
     peaks[0] += _owner_bytes(p, "closeness", items, dense, width)
     # A named column on an ordinary graph can prove unit at execution.
     # Fixed devices can try bitsets before a diameter sample is attached.
-    if (not weighted or not p.compact) and bit_parallel_closeness(p.nodes, p.arcs, items):
+    if (not weighted or not p.compact) and bit_parallel_closeness(
+        p.nodes, p.arcs, items
+    ):
         # Bitsets keep int32 IDs and a trailing depth scalar. Even a single
         # shard is a view, so rows() copies it before checking the result.
         # A depth-limit retry can instead use the ordinary split above.
@@ -966,8 +1011,10 @@ def _with_history(candidates, measured, feasible, width):
         yield group
     for group in measured:
         if (
-            len(group) == width and group not in seen
-            and len(set(group)) == width and valid.issuperset(group)
+            len(group) == width
+            and group not in seen
+            and len(set(group)) == width
+            and valid.issuperset(group)
         ):
             yield group
 
@@ -976,9 +1023,7 @@ def _staged_bytes(p):
     sinks = 0.2 if p.sink_fraction is None else p.sink_fraction
     shared = p.nodes >= 1 << 18 and p.arcs >= 6 * p.nodes
     changed = sinks * (0.35 if (p.remote_source_fraction or 0.0) < 0.25 else 0.60)
-    return (
-        min(4, 8 * changed) if shared else (4.0 if p.nodes < 1 << 18 else 1.0)
-    )
+    return min(4, 8 * changed) if shared else (4.0 if p.nodes < 1 << 18 else 1.0)
 
 
 def _component_fabric(p, subset, routes, fixed=False):
@@ -998,7 +1043,9 @@ def _component_fabric(p, subset, routes, fixed=False):
         return subset, path, rate, measured, cost
 
     def incoming(root):
-        return [routes[(root, k) if root < k else (k, root)] for k in subset if k != root]
+        return [
+            routes[(root, k) if root < k else (k, root)] for k in subset if k != root
+        ]
 
     def transfer(links):
         # Equal spokes can arrive in different orders. A last-bit difference
@@ -1012,7 +1059,8 @@ def _component_fabric(p, subset, routes, fixed=False):
         return transfer(links), -min(r[1] for r in links)
 
     root, spokes = min(
-        ((d, incoming(d)) for d in (subset[:1] if fixed else subset)), key=lambda pair: score(pair[1])
+        ((d, incoming(d)) for d in (subset[:1] if fixed else subset)),
+        key=lambda pair: score(pair[1]),
     )
     order = (root,) + tuple(k for k in subset if k != root)
     path, rate, _ = min(spokes, key=lambda r: r[1])
@@ -1134,8 +1182,12 @@ def _shared_rank_input(p, devices, sweeps, preload_weights):
     # spilled L2. Keep the gather penalty in the compute term and bound the
     # cold discount to the tested range of the two-device pipeline.
     return (
-        preload_weights and sweeps >= 40 and len(devices) == 2
-        and p.compact and p.weight_bytes == 1 and p.arcs >= 32 << 20
+        preload_weights
+        and sweeps >= 40
+        and len(devices) == 2
+        and p.compact
+        and p.weight_bytes == 1
+        and p.arcs >= 32 << 20
         and all(d.l2_bytes and 8 * p.nodes <= 5 * d.l2_bytes for d in devices)
     )
 
@@ -1457,7 +1509,7 @@ def _admission(p, op, items, weighted, width, dense=False):
     if op == "closeness":
         # Even the largest shard fits if a whole local vector plus a
         # gather fits. Below this bound the cut depends on the team.
-        local, = _closeness_peaks(p, items, weighted, dense, 1, max(sizes))
+        (local,) = _closeness_peaks(p, items, weighted, dense, 1, max(sizes))
         return tuple(sizes), None, (local + _owner_bytes(p, op, items, dense, width),)
     cuts = set(sizes[1:])
     if matrix:
@@ -1481,7 +1533,9 @@ def _eligible(inventory, allowed=None, active=()):
     """Read one fixed inventory once per dry run, never across admissions."""
     rows = []
     for d in inventory.devices:
-        if not _supported(inventory, d) or (allowed is not None and d.id not in allowed):
+        if not _supported(inventory, d) or (
+            allowed is not None and d.id not in allowed
+        ):
             continue
         # Our own context is not evidence of a competing job. Still check
         # available memory on every snapshot, down to the byte.
@@ -1537,7 +1591,7 @@ def _snapshot_launch(p, op, group, calls, sweeps, staged):
         reference = _rank_sweep_cost(p, unit, lambda d: 1.0, None)[0]
         service = (3 * nodes + 0.4 * arcs) * (sweeps / (20 * calls))
     else:
-        reference = _component_cost(p, unit, lambda d: 1.0, 0.)[0]
+        reference = _component_cost(p, unit, lambda d: 1.0, 0.0)[0]
         service = 1.25 * nodes
     # Cold context/dispatcher overhead, separate from the CSR upload that
     # the ordinary model already charges. A peer path can avoid staging.
@@ -1624,7 +1678,11 @@ def _rank(
         sizes,
         limited,
         bool(
-            transient_csr and not count and not measured and p.compact and layout_calls
+            transient_csr
+            and not count
+            and not measured
+            and p.compact
+            and layout_calls
             and (op == "wcc" or (sweeps and p.remote_source_fraction is not None))
         ),
         max_slowdown,
@@ -1668,9 +1726,26 @@ def _row_table(ids, width, p, op, count, weighted, dense, devices, available):
 
 
 def _score(
-    p, op, items, weighted, cards, fabric, count, dense, layout_calls, sweeps, measured,
-    preload_weights=False, common_limit=None, sizes=(), limited=None, transient_csr=False,
-    max_slowdown=_width_policy.DEFAULT, order=None, *, widths_seen=None,
+    p,
+    op,
+    items,
+    weighted,
+    cards,
+    fabric,
+    count,
+    dense,
+    layout_calls,
+    sweeps,
+    measured,
+    preload_weights=False,
+    common_limit=None,
+    sizes=(),
+    limited=None,
+    transient_csr=False,
+    max_slowdown=_width_policy.DEFAULT,
+    order=None,
+    *,
+    widths_seen=None,
 ):
     measured = measured or {}
     links = {
@@ -1697,7 +1772,8 @@ def _score(
         ids = [k for k in order if k in devices]
         if measured:
             measured = {
-                group: ms for group, ms in measured.items()
+                group: ms
+                for group, ms in measured.items()
                 if all(k in positions for k in group)
                 and tuple(sorted(group, key=positions.__getitem__)) == group
             }
@@ -1707,13 +1783,24 @@ def _score(
 
     host_costs = _host_costs(p, op, devices, items, weighted)
     batch_paths = op in ("sssp", "bellman_ford") and items > 1
-    even = op == "closeness" and not _rates([d for d in cards if d.sm_count], op, speeds)
+    even = op == "closeness" and not _rates(
+        [d for d in cards if d.sm_count], op, speeds
+    )
     independent = op in ROW_METRICS or batch_paths
     if widths_seen is not None and count in widths_seen:
         options, bounded = widths_seen[count]
         return _describe(
-            p, op, options[0], options, devices, uniform, independent, host_costs,
-            bounded, f"user requested {count} GPU(s)", max_slowdown,
+            p,
+            op,
+            options[0],
+            options,
+            devices,
+            uniform,
+            independent,
+            host_costs,
+            bounded,
+            f"user requested {count} GPU(s)",
+            max_slowdown,
         )
     work = _work(p, op, items, weighted)
     limit = len(ids)
@@ -1791,7 +1878,13 @@ def _score(
                 compute += 28.0 * items * p.nodes / 1.0e6
         elif op == "pr" and p.remote_source_fraction is not None:
             compute, launch, exchange = _rank_sweep_cost(
-                p, group, available, rate, sweeps, path == "host staging", preload_weights
+                p,
+                group,
+                available,
+                rate,
+                sweeps,
+                path == "host staging",
+                preload_weights,
             )
         elif op == "kcore" and max(p.arcs, p.nodes) < 1 << 31:
             compute, launch, exchange = _core_cost(
@@ -1802,9 +1895,7 @@ def _score(
                 p, group, available, rate, layout_calls
             )
         elif op == "wcc":
-            compute, launch, exchange = _component_cost(
-                p, group, available, traffic
-            )
+            compute, launch, exchange = _component_cost(p, group, available, traffic)
             if (
                 layout_calls
                 and width > 1
@@ -1871,9 +1962,9 @@ def _score(
         if width > len(ids):
             continue
         need = limited or (
-            sizes[width] if sizes else _memory(
-                p, op, width, weighted, items, device_rows=dense == "cupy"
-            )
+            sizes[width]
+            if sizes
+            else _memory(p, op, width, weighted, items, device_rows=dense == "cupy")
         )
         owner = _owner_bytes(p, op, items, dense, width)
         # When all groups have the same split, include the local vectors
@@ -1996,10 +2087,12 @@ def _score(
                 for i in range(width if owner and order is None else 1):
                     if devices[subset[i]].available_bytes < first:
                         continue
-                    team = (subset[i],) + subset[:i] + subset[i + 1:] if i else subset
+                    team = (subset[i],) + subset[:i] + subset[i + 1 :] if i else subset
                     group = [devices[k] for k in team]
                     rates = _rates(group, op, speeds)
-                    required = _closeness_peaks(p, items, weighted, dense, width, need, rates)
+                    required = _closeness_peaks(
+                        p, items, weighted, dense, width, need, rates
+                    )
                     if all(d.available_bytes >= n for d, n in zip(group, required)):
                         subset = team
                         peak = max(required)
@@ -2079,7 +2172,11 @@ def _score(
     if timed:
         condition = _fit_detail(bounded)
         best = min(
-            (x for x in timed if x.measured_ms <= (1 + max_slowdown) * timed[0].measured_ms),
+            (
+                x
+                for x in timed
+                if x.measured_ms <= (1 + max_slowdown) * timed[0].measured_ms
+            ),
             key=lambda x: (len(x.devices), x.measured_ms, priority(x)),
         )
         return Recommendation(
@@ -2181,8 +2278,17 @@ def _score(
     if count is not None:
         reason = f"user requested {count} GPU(s)"
     return _describe(
-        p, op, best, tuple(proposals), devices, uniform, independent, host_costs,
-        bounded, reason, max_slowdown,
+        p,
+        op,
+        best,
+        tuple(proposals),
+        devices,
+        uniform,
+        independent,
+        host_costs,
+        bounded,
+        reason,
+        max_slowdown,
     )
 
 
@@ -2191,7 +2297,16 @@ def _fit_detail(bounded):
 
 
 def _describe(
-    p, op, best, proposals, devices, uniform, independent, host_costs, bounded, reason,
+    p,
+    op,
+    best,
+    proposals,
+    devices,
+    uniform,
+    independent,
+    host_costs,
+    bounded,
+    reason,
     max_slowdown,
 ):
     if op == "wcc" and len(best.devices) > 1:
@@ -2211,8 +2326,13 @@ def _describe(
     elif best.estimated_link_gbs is not None and not independent:
         reason += f", estimated link {best.estimated_link_gbs:.2f} GB/s"
     return Recommendation(
-        op, best.devices, reason + _fit_detail(bounded), p, proposals,
-        requires_neighborhood=bounded, max_slowdown=max_slowdown,
+        op,
+        best.devices,
+        reason + _fit_detail(bounded),
+        p,
+        proposals,
+        requires_neighborhood=bounded,
+        max_slowdown=max_slowdown,
     )
 
 
@@ -2254,7 +2374,8 @@ def _placement_set(scope, inventory):
 
 def _planning_inventory(config, read):
     """Fresh discovery honors the CUDA mask. Recheck it before reusing live IDs."""
-    from ._cooperative import _reservation, cuda_devices_hidden
+    from ._cooperative import _reservation
+    from ._cooperative import cuda_devices_hidden
 
     scope = _reservation.get()
     if scope is not None:
@@ -2268,8 +2389,15 @@ def _planning_inventory(config, read):
 
 
 def recommend(
-    G, name="pagerank", *, count=None, output=None, snapshot=None, cycles=None,
-    max_slowdown=_width_policy.DEFAULT, **params
+    G,
+    name="pagerank",
+    *,
+    count=None,
+    output=None,
+    snapshot=None,
+    cycles=None,
+    max_slowdown=_width_policy.DEFAULT,
+    **params,
 ):
     """Rank compatible subsets by graph, operation, device load and peer links.
 
@@ -2298,7 +2426,8 @@ def recommend(
     op = operation(name)
     profile = None
     if isinstance(G, GraphProfile):
-        from ._profile_input import _ProfileView, read_profile
+        from ._profile_input import _ProfileView
+        from ._profile_input import read_profile
 
         profile = read_profile(G)
         G = _ProfileView(profile)
@@ -2333,8 +2462,13 @@ def recommend(
         if _count(count) is not None:
             raise _NoPlacement(f"Cannot fit the request on {count} GPU(s). {reason}")
         return Recommendation(
-            op, (), reason, profile if profile is not None else graph_profile(G), (),
-            offline=offline, max_slowdown=max_slowdown,
+            op,
+            (),
+            reason,
+            profile if profile is not None else graph_profile(G),
+            (),
+            offline=offline,
+            max_slowdown=max_slowdown,
         )
     if getattr(G, "_eggpu_bulk_csr", False) and params.get("target") is None:
         # Match dispatch before resolving missing columns for placement and tune().
@@ -2348,7 +2482,9 @@ def recommend(
         allowed = _placement_set(config, inventory)
         if profile is None:
             # A tuple vertex is one row, but its original label keys calibration.
-            measured = _lookup(G, op, params if op == "lcc" else sizing, dense, inventory)
+            measured = _lookup(
+                G, op, params if op == "lcc" else sizing, dense, inventory
+            )
     try:
         plan = _rank(
             profile if profile is not None else graph_profile(G),
@@ -2368,4 +2504,6 @@ def recommend(
         if offline:
             raise _NoPlacement(f"{OFFLINE}{exc}") from exc
         raise
-    return replace(plan, reason=OFFLINE + plan.reason, offline=True) if offline else plan
+    return (
+        replace(plan, reason=OFFLINE + plan.reason, offline=True) if offline else plan
+    )

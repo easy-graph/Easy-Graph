@@ -5,9 +5,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from easygraph.gpu import Session, StaleRequestError
+from easygraph.gpu import Session
+from easygraph.gpu import StaleRequestError
 from easygraph.gpu._controller import StateSwitchController
-from easygraph.gpu.contracts import GraphDescriptor, GraphVersion, NodeDomain
+from easygraph.gpu.contracts import GraphDescriptor
+from easygraph.gpu.contracts import GraphVersion
+from easygraph.gpu.contracts import NodeDomain
 
 
 class Worker:
@@ -15,17 +18,26 @@ class Worker:
 
     def __init__(self, policy="closure", budgets=True):
         self.controller = StateSwitchController(
-            None, [0], budgets={0: 128} if budgets else None, policy=policy)
-        self.metadata = {k: {"id": "tree", "generation": i}
-                         for i, k in enumerate("abc", 1)}
+            None, [0], budgets={0: 128} if budgets else None, policy=policy
+        )
+        self.metadata = {
+            k: {"id": "tree", "generation": i} for i, k in enumerate("abc", 1)
+        }
         self.log = []
         self.failure = False
 
     def describe(self, key):
         row = self.metadata[key]
-        return GraphDescriptor(row["id"], key, "managed",
+        return GraphDescriptor(
+            row["id"],
+            key,
+            "managed",
             GraphVersion(0, row["generation"], 0, 0, "checked"),
-            NodeDomain.from_nodes(np.arange(3)), True, True, {})
+            NodeDomain.from_nodes(np.arange(3)),
+            True,
+            True,
+            {},
+        )
 
     def capability_descriptor(self):
         return SimpleNamespace(algorithms=("bfs", "sssp", "pr", "weighted_pr"))
@@ -43,14 +55,25 @@ class Worker:
 
 
 def calls():
-    return [("a", "sssp", {"source": 0}), ("b", "pr"),
-            ("a", "bfs", {"source": 1}), ("c", "sssp", {"source": 2})]
+    return [
+        ("a", "sssp", {"source": 0}),
+        ("b", "pr"),
+        ("a", "bfs", {"source": 1}),
+        ("c", "sssp", {"source": 2}),
+    ]
 
 
 @pytest.mark.parametrize("lookahead", [0, 1, 2, 32])
-@pytest.mark.parametrize("policy,budgets", [
-    ("closure", True), ("closure", False), ("gdsf", True),
-    ("closure_search", True), ("closure_refault", True)])
+@pytest.mark.parametrize(
+    "policy,budgets",
+    [
+        ("closure", True),
+        ("closure", False),
+        ("gdsf", True),
+        ("closure_search", True),
+        ("closure_refault", True),
+    ],
+)
 def test_stream_bounded_and_isolated(lookahead, policy, budgets):
     w = Worker(policy, budgets)
     read = []
@@ -65,18 +88,19 @@ def test_stream_bounded_and_isolated(lookahead, policy, budgets):
         assert not read and not w.log
         count = lookahead if budgets and policy == "closure" else 0
         first = next(results)
-        assert len(read) == min(1+count, 4)
+        assert len(read) == min(1 + count, 4)
         assert not w.controller._upcoming
         session.query("b", "pr")
         assert w.log[1][-1] == ()
         last = list(results)
-        record = w.log[:1]+w.log[2:]
+        record = w.log[:1] + w.log[2:]
         assert len(last) == 3 and len(record) == 4 and not w.controller._upcoming
         for i, (key, op, _, hints) in enumerate(record):
             assert calls()[i][:2] == (key, op)
             assert list(hints) == [
                 w.controller.future_key("tree", w.metadata[j[0]]["generation"], j[1])
-                for j in calls()[i+1:i+1+count]]
+                for j in calls()[i + 1 : i + 1 + count]
+            ]
         assert not np.shares_memory(first.values, last[1].values)
     np.testing.assert_array_equal(first.values, [0, 1, 2])
 
@@ -115,7 +139,7 @@ def test_bad_input_does_not_run_ahead():
         for x in (-1, 33, True, 1.2):
             with pytest.raises(ValueError):
                 session.sequence(calls(), lookahead=x)
-        for bad in ("ab", [("a",)], ["ab"], [None], [("a","pr",{},0)]):
+        for bad in ("ab", [("a",)], ["ab"], [None], [("a", "pr", {}, 0)]):
             with pytest.raises(TypeError):
                 list(session.sequence(bad))
         with pytest.raises(NotImplementedError):
@@ -132,14 +156,22 @@ def test_next_use_respects_version_and_worker_compatibility():
     owners = {
         i: dict(owner_id=i, kind=kind, graph_id=key, generation=g, algorithm=op)
         for i, kind, key, g, op in (
-            (0, "view", "tree", 2, "pr"), (1, "view", "tree", 1, "sssp"),
-            (2, "view", "tree", 3, "pr"), (3, "workspace", "", 0, "pagerank"),
+            (0, "view", "tree", 2, "pr"),
+            (1, "view", "tree", 1, "sssp"),
+            (2, "view", "tree", 3, "pr"),
+            (3, "workspace", "", 0, "pagerank"),
         )
     }
     choices = [
-        dict(closure_owner_ids=group, owner_ids=group, demand_score=1.,
-             last_use=1, predicted_freed_bytes=2)
-        for group in ((0,), (1,), (2,), (3,), (2, 3))]
+        dict(
+            closure_owner_ids=group,
+            owner_ids=group,
+            demand_score=1.0,
+            last_use=1,
+            predicted_freed_bytes=2,
+        )
+        for group in ((0,), (1,), (2,), (3,), (2, 3))
+    ]
     ordered = ctrl._planned_order(choices, owners)
     assert [x["next_use"] for x in ordered] == [None, 2, 1, 1, 1]
     assert ordered[0]["owner_ids"] == (2,)
@@ -157,7 +189,9 @@ def test_native_plan_respects_updates_cycles_and_physical_methods():
     work = [unit, None, path, scan, path]
     assert list(_upcoming(work, 0, 2, routes)) == []
     assert list(_upcoming(work, 2, 2, routes)) == [
-        ("c", "bfs"), ("b", "sssp"), ("a", "bfs")
+        ("c", "bfs"),
+        ("b", "sssp"),
+        ("a", "bfs"),
     ]
     assert list(_upcoming(work, 3, 1, routes)) == [("b", "sssp")]
     assert list(_upcoming(work, 4, 1, routes)) == []
@@ -175,7 +209,7 @@ def test_native_hints_match_streaming_and_restore_state(budgets):
         reference = list(worker.log)
         worker.log.clear()
         for index, (key, method, *params) in enumerate(jobs):
-            future = (j[:2] for j in jobs[index + 1:])
+            future = (j[:2] for j in jobs[index + 1 :])
             planned_query(session, key, method, params[0] if params else {}, future)
             assert worker.controller._upcoming == ()
         assert worker.log == reference

@@ -1,9 +1,12 @@
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 
 @pytest.mark.parametrize("graph_type", [eg.Graph, eg.DiGraph])
-@pytest.mark.parametrize("batch", [False, True], ids=["remove_node", "remove_nodes_from"])
+@pytest.mark.parametrize(
+    "batch", [False, True], ids=["remove_node", "remove_nodes_from"]
+)
 def test_remove_nan_selfloop(graph_type, batch):
     x, y = float("nan"), float("nan")
     G = graph_type()

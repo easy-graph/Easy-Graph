@@ -68,6 +68,7 @@ def _strongly_connected_components(G, threshold, nodes=None):
        Information Processing Letters 49(1): 9-14, (1994)..
 
     """
+
     def strong_neighbors(v):
         for w, attrs in G[v].items():
             if nodes is not None and w not in nodes:

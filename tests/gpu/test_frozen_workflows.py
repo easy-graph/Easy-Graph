@@ -4,10 +4,14 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _cooperative as engine
 from easygraph.gpu import _native_run as native
 from easygraph.gpu._frozen_run import bind
-from easygraph.gpu._pipeline import _compile, _expand, _validate_updates
+from easygraph.gpu._pipeline import _compile
+from easygraph.gpu._pipeline import _expand
+from easygraph.gpu._pipeline import _validate_updates
+
 
 cpp = pytest.importorskip("cpp_easygraph")
 pytestmark = pytest.mark.skipif(
@@ -20,14 +24,19 @@ def freeze(directed=True, devices=(1, 0), partition="vertices", *, weighted=True
     graph.add_weighted_edges_from([("a", "b", 4), ("b", "c", 6), ("a", "c", 12)])
     graph.add_node("isolate")
     snap = eg.gpu.prepare(
-        graph, devices=devices, weight="weight" if weighted else None, partition=partition
+        graph,
+        devices=devices,
+        weight="weight" if weighted else None,
+        partition=partition,
     )
     graph.remove_node("b")
     return snap
 
 
 def preview(inputs, sequence="w1", **options):
-    return eg.gpu.run(inputs, sequence, dry_run=True, output="array", source="b", **options)
+    return eg.gpu.run(
+        inputs, sequence, dry_run=True, output="array", source="b", **options
+    )
 
 
 @pytest.mark.parametrize("directed", [True, False])
@@ -35,7 +44,9 @@ def preview(inputs, sequence="w1", **options):
 def test_ready_layout_skips_rebuild(monkeypatch, directed, partition):
     snaps = [freeze(directed, partition=partition) for _ in range(3)]
     monkeypatch.setattr(engine, "mygpu", lambda: pytest.fail("fixed device queried"))
-    monkeypatch.setattr(native, "_prepare_projections", lambda *a, **kw: pytest.fail("rebuild"))
+    monkeypatch.setattr(
+        native, "_prepare_projections", lambda *a, **kw: pytest.fail("rebuild")
+    )
     single = preview(snaps[0])
     assert single.retained_array_bytes == 48 * 4
     assert [t.operation for t in single.steps] == ["pr", "wcc", "bfs", "sssp"]
@@ -78,7 +89,8 @@ def test_private_commits_keep_the_supplied_snapshot(directed, source):
     if engine.cuda_devices_hidden():
         pytest.skip("CUDA devices are hidden")
     devices = tuple(
-        d["device_id"] for d in probe()["devices"]
+        d["device_id"]
+        for d in probe()["devices"]
         if int(d["compute_capability"].split(".")[0]) >= 6
     )[:1]
     if not devices:
@@ -143,7 +155,9 @@ def test_prepared_numeric_batches_match_iterators(directed):
     vertices = np.arange(n, dtype=np.int32)
     neighbors = np.column_stack(((vertices - 1) % n, (vertices + 1) % n))
     graph = eg.gpu.from_csr(
-        2 * np.arange(n + 1), np.sort(neighbors).ravel(), np.ones(n * 2),
+        2 * np.arange(n + 1),
+        np.sort(neighbors).ravel(),
+        np.ones(n * 2),
         directed=directed,
     )
     snap = graph.prepare(devices=(1, 0))

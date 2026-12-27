@@ -3,8 +3,10 @@ import unittest
 
 from unittest.mock import patch
 
-import easygraph as eg
 import numpy as np
+
+import easygraph as eg
+
 
 try:
     from easygraph.functions.graph_embedding.line import LINE

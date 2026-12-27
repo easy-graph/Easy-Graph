@@ -2,7 +2,8 @@
 
 import pytest
 
-from scripts.gpu import verify_exchange, verify_guides
+from scripts.gpu import verify_exchange
+from scripts.gpu import verify_guides
 
 
 @pytest.mark.parametrize("devices", [(0, 1), (1, 0)])
@@ -65,8 +66,9 @@ def run_guide(tmp_path, monkeypatch):
 
 def test_networkx_example_runs_alone(run_guide):
     pytest.importorskip("networkx")
-    assert run_guide(
-        """
+    assert (
+        run_guide(
+            """
 import easygraph as eg
 import networkx as nx
 
@@ -76,8 +78,10 @@ r = eg.gpu.run(g, "w1", source="A", cycles=1)
 assert r.last("bfs")["C"] == 1
 assert r.last("sssp")["A"]["C"] == 3
 """,
-        name="README.md",
-    ) == (1, 0)
+            name="README.md",
+        )
+        == (1, 0)
+    )
 
 
 def test_q3_example_checks_updated_distance_and_original_weight(run_guide):
@@ -98,20 +102,24 @@ assert trial.last("sssp")["A"]["C"] == 1, "wrong distance"
 
 
 def test_guide_reads_csv_only(run_guide, tmp_path):
-    assert run_guide(
-        """
+    assert (
+        run_guide(
+            """
 import easygraph as eg
 graph, ids = eg.gpu.from_edgelist("stops.csv", relabel="text")
 assert ids == ("001", "1", "上海,站")
 assert graph.run("sssp", source=0).last("sssp")[0, 2] == 3.5
 """
-    ) == (1, 0)
+        )
+        == (1, 0)
+    )
     assert not (tmp_path / "stops-graph.npz").exists()
 
 
 def test_guide_saves_csv_then_reads_its_own_archive(run_guide):
-    assert run_guide(
-        """
+    assert (
+        run_guide(
+            """
 import easygraph as eg
 graph, ids = eg.gpu.from_edgelist("stops.csv", relabel="text")
 graph.update_weights([(0, 2, 1)])
@@ -119,26 +127,31 @@ graph.save_npz(
     'stops-graph.npz', ids=ids
 )
 """,
-        """
+            """
 saved, names = eg.gpu.from_npz("stops-graph.npz", return_ids=True)
 assert names == ids
 assert saved.run("sssp", source=0).last("sssp")[0, 2] == 1
-"""
-    ) == (2, 0)
+""",
+        )
+        == (2, 0)
+    )
 
 
 def test_guide_reads_archive_only_in_order(run_guide):
-    assert run_guide(
-        """
+    assert (
+        run_guide(
+            """
 import easygraph as eg
 node = eg.gpu.read_snapshot("node.json")
 assert not node.devices
 graph, labels = eg.gpu.from_npz("stops-graph.npz", return_ids=True)
 assert labels == ("001", "1", "上海,站")
 """,
-        """
+            """
 run = graph.run(["bfs", "sssp"], source=labels.index("001"))
 assert run.last("bfs")[2] == 1
 assert run.last("sssp")[0, 2] == 3.5
-"""
-    ) == (2, 0)
+""",
+        )
+        == (2, 0)
+    )

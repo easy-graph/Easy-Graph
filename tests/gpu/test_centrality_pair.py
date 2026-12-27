@@ -1,7 +1,8 @@
 """A paired traversal preserves operation order and the two public shapes."""
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 from easygraph._gpu_context import call_without_gpu
 
@@ -29,9 +30,7 @@ def check(result, weighted):
 def test_cpu_preserves_semantics_without_fusion(compact, weight):
     g = small(compact)
     out = call_without_gpu(
-        lambda: eg.gpu.centralities(
-            g, iter([0, 2, 0, 3]), weight=weight, fuse=False
-        )
+        lambda: eg.gpu.centralities(g, iter([0, 2, 0, 3]), weight=weight, fuse=False)
     )
     check(out, weight)
     assert "shared_traversals" not in out.cache

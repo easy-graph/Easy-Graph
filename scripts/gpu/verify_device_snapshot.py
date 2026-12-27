@@ -11,10 +11,12 @@ import json
 import sys
 
 import cpp_easygraph as cpp
-import easygraph as eg
 import numpy as np
+
 from scipy.sparse import csr_matrix
 from verify_compact_workflow import reference
+
+import easygraph as eg
 
 
 def malformed(device):
@@ -145,6 +147,7 @@ def automatic(allowed):
     import gc
     import tempfile
     import weakref
+
     from pathlib import Path
 
     visible = {d.id for d in eg.gpu.info().devices if d.supported}
@@ -169,7 +172,7 @@ def automatic(allowed):
                 ["bfs", "sssp", "bfs"],
                 weights=arrays[2],
                 source=0,
-                **options
+                **options,
             )
             del arrays
             gc.collect()
@@ -254,7 +257,7 @@ def large_cost_edits(device):
 
     def read(patched):
         run = graph.run("sssp", source=0)
-        step, = run.steps
+        (step,) = run.steps
         assert step.solver == "verified_device_csr" and step.devices == (device,)
         assert step.new_input_bytes == (0 if patched else size)
         assert step.reused_input_bytes == (size if patched else 0)

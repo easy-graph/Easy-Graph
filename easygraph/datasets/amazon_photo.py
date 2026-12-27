@@ -1,8 +1,9 @@
 import os
 
-import easygraph as eg
 import numpy as np
 import scipy.sparse as sp
+
+import easygraph as eg
 
 from easygraph.classes.graph import Graph
 

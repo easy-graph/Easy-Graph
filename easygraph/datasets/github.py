@@ -23,8 +23,9 @@ import csv
 import json
 import os
 
-import easygraph as eg
 import numpy as np
+
+import easygraph as eg
 
 from .graph_dataset_base import EasyGraphBuiltinDataset
 

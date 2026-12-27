@@ -1,7 +1,8 @@
 """Public edge-list readers preserve input order and per-row callbacks."""
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 
 @pytest.mark.parametrize("kind", [eg.Graph, eg.DiGraph])
@@ -74,10 +75,15 @@ def test_alternating_weights_preserve_order_and_duplicates(kind, data):
 
 
 @pytest.mark.parametrize("kind", [eg.Graph, eg.DiGraph])
-@pytest.mark.parametrize("hook", [
-    "node_attr_dict_factory", "adjlist_inner_dict_factory", "edge_attr_dict_factory",
-    "add_edge",
-])
+@pytest.mark.parametrize(
+    "hook",
+    [
+        "node_attr_dict_factory",
+        "adjlist_inner_dict_factory",
+        "edge_attr_dict_factory",
+        "add_edge",
+    ],
+)
 def test_generator_rejection_after_plain_prefix(monkeypatch, kind, hook):
     def reject(*args, **kwargs):
         raise ValueError("rejected during insertion")
@@ -92,7 +98,9 @@ def test_generator_rejection_after_plain_prefix(monkeypatch, kind, hook):
 
     lines = rows()
     with pytest.raises(ValueError, match="rejected during insertion"):
-        eg.parse_edgelist(lines, create_using=kind, nodetype=int, data=[("weight", float)])
+        eg.parse_edgelist(
+            lines, create_using=kind, nodetype=int, data=[("weight", float)]
+        )
     assert next(lines) == "bad next line"
 
 

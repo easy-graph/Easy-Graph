@@ -224,7 +224,9 @@ def component_count(labels):
     block, n = 1 << 18, len(labels)
     dtype = np.int32 if n < 1 << 31 and labels.dtype == np.int32 else np.int64
     return sum(
-        np.count_nonzero(labels[i : i + block] == np.arange(i, min(n, i + block), dtype=dtype))
+        np.count_nonzero(
+            labels[i : i + block] == np.arange(i, min(n, i + block), dtype=dtype)
+        )
         for i in range(0, n, block)
     )
 
@@ -288,7 +290,9 @@ def degree_values(graph, weight, incoming, outgoing):
     # integral when combining a uint64 diagonal with signed degree counts.
     if weights is not None and weights.dtype == np.uint64:
         weights = weights.view(np.int64)
-    dtype = np.float64 if weights is not None and weights.dtype.kind == "f" else np.int64
+    dtype = (
+        np.float64 if weights is not None and weights.dtype.kind == "f" else np.int64
+    )
     if not graph.is_directed():
         incoming, outgoing = False, True
     result = np.zeros(n, dtype=dtype)
@@ -395,7 +399,9 @@ def _ego(graph, op, params, dense):
             result = dict(zip(names, values))
         else:
             result = {name: {} for name in names}
-        simple = weight is None and params.get("n_workers") is None and not ref.is_directed()
+        simple = (
+            weight is None and params.get("n_workers") is None and not ref.is_directed()
+        )
         if simple and ("effective_size" in names or "efficiency" in names):
             from easygraph.functions.structural_holes.evaluation import _unweighted_size
 

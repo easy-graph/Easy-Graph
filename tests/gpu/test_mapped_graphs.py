@@ -2,8 +2,9 @@
 
 from collections import OrderedDict
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 
 @pytest.mark.parametrize("kind", [eg.Graph, eg.DiGraph, eg.MultiGraph, eg.MultiDiGraph])
@@ -149,6 +150,7 @@ def test_induced_graph_keeps_custom_factories_and_mixed_labels():
         assert part[u][v] is part.pred[v][u]
         part[u][v]["weight"] = 1
         assert g[(1, 2)][4]["weight"] == 6
+
 
 @pytest.mark.parametrize("kind", [eg.DiGraph, eg.Graph, eg.MultiGraph, eg.MultiDiGraph])
 @pytest.mark.parametrize("n", [10, 260])

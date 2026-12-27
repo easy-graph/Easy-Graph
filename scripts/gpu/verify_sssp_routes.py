@@ -5,14 +5,17 @@ import hashlib
 import json
 import os
 import tempfile
+
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
 import easygraph as eg
+
 from easygraph.gpu.io import write_partitioned_csr
 
 
@@ -116,18 +119,20 @@ def check(case, compact, devices):
                     if case == "switch" and src == 0 and mode == "auto":
                         # Rank 0 packs the root sparsely and scans its dense wave.
                         assert touched[0] == 1
-                    rows.append({
-                        "case": case,
-                        "compact": compact,
-                        "mode": mode,
-                        "source": src,
-                        "wire": data["wire_encoding"],
-                        "effective": wanted,
-                        "touched": touched,
-                        "avoided_slots": slots,
-                        "messages": data["logical_relaxation_messages"],
-                        "sha": hashlib.sha256(value).hexdigest(),
-                    })
+                    rows.append(
+                        {
+                            "case": case,
+                            "compact": compact,
+                            "mode": mode,
+                            "source": src,
+                            "wire": data["wire_encoding"],
+                            "effective": wanted,
+                            "touched": touched,
+                            "avoided_slots": slots,
+                            "messages": data["logical_relaxation_messages"],
+                            "sha": hashlib.sha256(value).hexdigest(),
+                        }
+                    )
     np.testing.assert_array_equal(*held)
     return rows
 
@@ -153,12 +158,14 @@ def main():
             assert reachable[-1] == 1
             if case == "one_way":
                 assert reachable == [len(graph) - 2, 1, 1]
-            records.append({
-                "case": case,
-                "n": len(graph),
-                "m": matrix.nnz,
-                "reachable": reachable,
-            })
+            records.append(
+                {
+                    "case": case,
+                    "n": len(graph),
+                    "m": matrix.nnz,
+                    "reachable": reachable,
+                }
+            )
             continue
         for compact in (True, False):
             if case == "fraction" and compact:

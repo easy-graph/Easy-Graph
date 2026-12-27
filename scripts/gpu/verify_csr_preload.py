@@ -1,18 +1,23 @@
 """Check exact preloaded CSR admission, retained columns and edit invalidation."""
 
 import argparse
-from contextlib import ExitStack
 import gc
 import hashlib
 import json
+
+from contextlib import ExitStack
 from unittest.mock import patch
 
 import numpy as np
+
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
 import easygraph as eg
-from easygraph.gpu import _compact, _cooperative, _reciprocal
+
+from easygraph.gpu import _compact
+from easygraph.gpu import _cooperative
+from easygraph.gpu import _reciprocal
 
 
 def fixture(narrow):
@@ -50,9 +55,9 @@ def check_bfs(g, devices, reference):
     for d in devices:
         pair = cache.borrow_topology(key, d, "forward.i32")
         assert pair is not None, f"Missing forward.i32 on device {d} after BFS"
-        assert (pair[0].data.ptr, pair[1].data.ptr) == pointers[d], (
-            f"Changed forward.i32 on device {d} during BFS"
-        )
+        assert (pair[0].data.ptr, pair[1].data.ptr) == pointers[
+            d
+        ], f"Changed forward.i32 on device {d} during BFS"
     return batch
 
 

@@ -22,10 +22,14 @@ def test_huge_equal_paths_keep_source_order_and_ties(workers):
     bc = eg.betweenness_centrality(graph, normalized=False, **params)
     assert bc == [0, 1, 1, 0]
     close = eg.closeness_centrality(graph, **params)
-    np.testing.assert_allclose(np.asarray(close) * h, [6 / 7, 0, 6 / 7], atol=0, rtol=1e-15)
+    np.testing.assert_allclose(
+        np.asarray(close) * h, [6 / 7, 0, 6 / 7], atol=0, rtol=1e-15
+    )
 
 
-@pytest.mark.parametrize("kind", [np.uint64, lambda v: np.array(v, dtype=np.uint64), float])
+@pytest.mark.parametrize(
+    "kind", [np.uint64, lambda v: np.array(v, dtype=np.uint64), float]
+)
 def test_increment_does_not_turn_into_a_tie(kind):
     graph = OrdinaryGraph()
     graph.add_weighted_edges_from(

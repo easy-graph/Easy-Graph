@@ -1,8 +1,10 @@
 """Exercise vector starts on weighted and unweighted graphs with sinks."""
 import json
-import numpy as np
-import easygraph as eg
+
 import cpp_easygraph as cpp
+import numpy as np
+
+import easygraph as eg
 
 
 def check(devices, weighted, mode, partition):
@@ -89,7 +91,8 @@ def check(devices, weighted, mode, partition):
 
 def update_run(devices, directed, compact, start, backend, partition):
     from scipy.sparse import csr_matrix
-    from scipy.sparse.csgraph import connected_components, shortest_path
+    from scipy.sparse.csgraph import connected_components
+    from scipy.sparse.csgraph import shortest_path
 
     n = 193
     rng = np.random.default_rng(42411)

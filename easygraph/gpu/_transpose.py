@@ -5,10 +5,9 @@ from pathlib import Path
 
 import numpy as np
 
-from ._prefix import inclusive
-
 from ._cooperative_cuda import replicas
 from ._cooperative_cuda import upload_vector
+from ._prefix import inclusive
 
 
 _SOURCE = Path(__file__).with_name("_transpose.cuh").read_text(encoding="utf-8")

@@ -5,10 +5,13 @@ from types import SimpleNamespace
 import pytest
 
 from easygraph import Graph
-from easygraph.gpu import _cooperative, _decision, _planner
+from easygraph.gpu import _cooperative
+from easygraph.gpu import _decision
+from easygraph.gpu import _planner
 from easygraph.gpu._placement import PlacementHistory
 from easygraph.gpu._planner import Candidate
-from tests.gpu.test_gpuprofile import calibrate as calibrate, inventory
+from tests.gpu.test_gpuprofile import calibrate as calibrate
+from tests.gpu.test_gpuprofile import inventory
 
 
 class HashableList(list):

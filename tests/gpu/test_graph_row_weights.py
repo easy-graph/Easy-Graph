@@ -1,8 +1,10 @@
 """Host-side edge input and weight extraction for ordinary graphs."""
 
+import pytest
+
 import easygraph as eg
 import easygraph.functions._host_paths as _host_paths
-import pytest
+
 from easygraph.gpu import _prepared_graph as views
 
 
@@ -16,11 +18,13 @@ def cpp():
 
 @pytest.mark.parametrize("kind", [eg.Graph, eg.DiGraph])
 def test_integer_metadata_in_weight_columns(kind, cpp):
-    graph = kind([
-        (0, 1, {7: 4, "weight": 0}),
-        (0, 2, {"weight": 2.5, -3: 1}),
-        (1, 2, {1 << 100: "missing"}),
-    ])
+    graph = kind(
+        [
+            (0, 1, {7: 4, "weight": 0}),
+            (0, 2, {"weight": 2.5, -3: 1}),
+            (1, 2, {1 << 100: "missing"}),
+        ]
+    )
     state = views.PreparedGraph(graph, None)
     state._snapshot_edges("weight")
     before = state._weights["weight"]
@@ -115,7 +119,7 @@ def test_late_collision_after_identical_weight_key(cpp, metadata, warm):
         import numpy as np
 
         with pytest.raises(LookupError, match="late collision"):
-            state.cached_path_order(0, np.array([0., 1.]), key)
+            state.cached_path_order(0, np.array([0.0, 1.0]), key)
     assert cpp._graph_weights([attrs], key, 2, type(attrs)) is None
     assert cpp._graph_weights([{key: 1, True: 2}], key, 2, dict) is None
     for call in (
@@ -144,7 +148,9 @@ class SwitchableKey:
 
 @pytest.mark.parametrize("kind", [eg.Graph, eg.DiGraph])
 @pytest.mark.parametrize("python", [False, True])
-def test_live_key_after_snapshot_only_rechecks_affected_edges(kind, python, monkeypatch):
+def test_live_key_after_snapshot_only_rechecks_affected_edges(
+    kind, python, monkeypatch
+):
     if python:
         import easygraph.classes._native_graphs as native
 
@@ -205,7 +211,7 @@ def test_copy_during_list_build_sees_committed_loop(cpp, monkeypatch):
 
     monkeypatch.setattr(cpp, "_graph_stream_rows", observe)
     graph.add_weighted_edges_from([[0, 0, 7]] + [[i, i + 1, 2] for i in range(4000)])
-    (flag, clone), = copies
+    ((flag, clone),) = copies
     assert flag and clone.extra_selfloop
     assert clone._raw_selfloop_dict[0] is clone[0][0]
     assert clone[0][0]["weight"] == 7 and len(clone) == 1
@@ -270,6 +276,7 @@ def test_list_subclass_sees_committed_loop_before_failure(cpp):
 @pytest.mark.parametrize("kind", [eg.Graph, eg.DiGraph])
 def test_custom_mapping_costs_stay_live_across_queries(kind):
     from collections import UserDict
+
     from easygraph.gpu._compact_workflow import _columns
 
     graph = kind()

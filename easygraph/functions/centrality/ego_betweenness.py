@@ -3,6 +3,7 @@ from collections import Counter
 from easygraph.functions._node_checks import warn_missing
 from easygraph.utils.decorators import not_implemented_for
 
+
 __all__ = ["ego_betweenness"]
 
 
@@ -43,7 +44,9 @@ def ego_betweenness(G, node):
         if not pairs:
             continue
         alternatives = Counter(
-            v for middle in direct for v in rows[middle]
+            v
+            for middle in direct
+            for v in rows[middle]
             if v != u and v in targets and v not in direct
         )
         score += pairs - len(alternatives)

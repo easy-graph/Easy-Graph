@@ -5,11 +5,12 @@ from operator import index
 
 import numpy as np
 
-from easygraph.utils.exception import EasyGraphError
-from easygraph.utils.sparse import _sorted_coo
 from scipy.sparse import csc_matrix
 from scipy.sparse import csr_array
 from scipy.sparse import triu
+
+from easygraph.utils.exception import EasyGraphError
+from easygraph.utils.sparse import _sorted_coo
 
 
 def members(edges, size):

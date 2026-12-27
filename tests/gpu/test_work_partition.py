@@ -6,7 +6,9 @@ import numpy as np
 import pytest
 
 import easygraph as eg
-from easygraph.gpu.io import _partition_cuts, write_partitioned_graph
+
+from easygraph.gpu.io import _partition_cuts
+from easygraph.gpu.io import write_partitioned_graph
 
 
 def test_empty_rows_and_int32_suffix_constraints():
@@ -94,10 +96,9 @@ def test_unbalanced_graph_matches_files_and_position_updates(
     assert p.devices == devices
     for key in ("graph", "view"):
         assert p.document[key] == doc[key]
-    assert (
-        [x["ownership"] for x in doc["partitions"]]
-        == [x["ownership"] for x in p.document["partitions"]]
-    )
+    assert [x["ownership"] for x in doc["partitions"]] == [
+        x["ownership"] for x in p.document["partitions"]
+    ]
     if projection != "stored":
         return
     original = g.prepare(devices=devices)

@@ -5,10 +5,15 @@ arrays or result caches. Every PR step retains the original global-L1 stopping
 rule. Row cooperation is selected from the current device CSR at execution.
 """
 import time
-from easygraph.gpu._arena.gpu_runtime import cp
-from easygraph.gpu._arena.low_degree import LowDegreeExecutor,SOURCE
 
-HYBRID=SOURCE+r'''
+from easygraph.gpu._arena.gpu_runtime import cp
+from easygraph.gpu._arena.low_degree import SOURCE
+from easygraph.gpu._arena.low_degree import LowDegreeExecutor
+
+
+HYBRID = (
+    SOURCE
+    + r"""
 extern "C" __global__ void rank_hybrid(const int n,const int* row,const int* col,
  const double* weight,const double* scaled,const double* x,double* y,double* stat,
  const int* ctl,const double alpha,const int weighted) {
@@ -44,21 +49,35 @@ extern "C" __global__ void rank_hybrid(const int n,const int* row,const int* col
   diff=block_sum(diff);
   if(threadIdx.x==0) atomicAdd(stat+1,diff);
 }
-'''
+"""
+)
+
 
 class HybridRowsExecutor(LowDegreeExecutor):
-    def __init__(self,base,checkpoint_iterations=8,max_in_degree=16):
-        super().__init__(base,checkpoint_iterations=checkpoint_iterations,vector_width=4,max_in_degree=max_in_degree)
+    def __init__(self, base, checkpoint_iterations=8, max_in_degree=16):
+        super().__init__(
+            base,
+            checkpoint_iterations=checkpoint_iterations,
+            vector_width=4,
+            max_in_degree=max_in_degree,
+        )
 
     def _load(self):
-        if self._kernels is not None:return 0.
-        start=time.perf_counter();module=cp.RawModule(code=HYBRID,options=('--std=c++17',),backend='nvrtc')
-        self._kernels={n:module.get_function(n) for n in ('init_lean','scale','finish_lean','fused4')}
-        self._kernels['rank4']=module.get_function('rank_hybrid')
-        return time.perf_counter()-start
+        if self._kernels is not None:
+            return 0.0
+        start = time.perf_counter()
+        module = cp.RawModule(code=HYBRID, options=("--std=c++17",), backend="nvrtc")
+        self._kernels = {
+            n: module.get_function(n)
+            for n in ("init_lean", "scale", "finish_lean", "fused4")
+        }
+        self._kernels["rank4"] = module.get_function("rank_hybrid")
+        return time.perf_counter() - start
 
-    def _rank(self,*args,**kwargs):
-        output,metrics=super()._rank(*args,**kwargs)
-        metrics['row_cooperation']='4 lanes for degree<=128;32 lanes for longer rows within same warp'
-        metrics['additional_device_array_bytes']=0
-        return output,metrics
+    def _rank(self, *args, **kwargs):
+        output, metrics = super()._rank(*args, **kwargs)
+        metrics[
+            "row_cooperation"
+        ] = "4 lanes for degree<=128;32 lanes for longer rows within same warp"
+        metrics["additional_device_array_bytes"] = 0
+        return output, metrics

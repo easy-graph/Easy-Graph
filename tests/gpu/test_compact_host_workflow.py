@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _compact
 
 
@@ -56,8 +57,10 @@ def test_clustering_rejects_malformed_arrays_before_traversal(compiled):
 
 def test_paths_labels_and_edits_survive_reuse(compiled):
     graph = eg.gpu.from_coo(
-        [0, 0, 1, 3, 4, 5], [1, 2, 2, 1, 4, 6],
-        np.array([255, 40, 0, 3, 0, 2], dtype=np.uint8), num_nodes=8,
+        [0, 0, 1, 3, 4, 5],
+        [1, 2, 2, 1, 4, 6],
+        np.array([255, 40, 0, 3, 0, 2], dtype=np.uint8),
+        num_nodes=8,
     )
     jobs = [("sssp", {"sources": [0, 3, 0]}), "wcc", "bfs", "pr"]
     before = graph.run(jobs, source=0)
@@ -70,14 +73,18 @@ def test_paths_labels_and_edits_survive_reuse(compiled):
     )
     assert graph._cpu("bfs", {"source": 3}, False) == {1: 1, 2: 2, 3: 0}
     assert graph._cpu("dijkstra", {"source": 0, "weight": None}, False) == {
-        0: 0.0, 1: 1.0, 2: 1.0
+        0: 0.0,
+        1: 1.0,
+        2: 1.0,
     }
     fork = pickle.loads(pickle.dumps(graph))
     graph.update_weights([(0, 1, 1.25)])
     changed = graph.run(jobs, source=0)
     np.testing.assert_array_equal(changed.last("sssp")[0, :3], [0, 1.25, 1.25])
     np.testing.assert_array_equal(changed.last("pr"), before.last("pr"))
-    np.testing.assert_array_equal(fork.run(jobs, source=0).last("sssp"), before.last("sssp"))
+    np.testing.assert_array_equal(
+        fork.run(jobs, source=0).last("sssp"), before.last("sssp")
+    )
 
 
 @pytest.mark.parametrize("hub", [True, False])
@@ -97,17 +104,23 @@ def test_rank_both_orientations_and_zero_strength(compiled, hub, cost):
             w[0] = 0.25
         for weighted in (True, True, False, True):
             matrix = np.zeros((n, n))
-            matrix[u, v] = w if weighted else 1.
+            matrix[u, v] = w if weighted else 1.0
             scale = matrix.max(axis=1)
             matrix[scale > 0] /= scale[scale > 0, None]
-            matrix[scale == 0] = 1.
+            matrix[scale == 0] = 1.0
             matrix /= matrix.sum(axis=1, keepdims=True)
-            expected = np.linalg.solve(np.eye(n) - .85 * matrix.T, np.full(n, .15 / n))
-            options = {"weight": "weight" if weighted else None, "tol": 1e-15, "max_iter": 1000}
+            expected = np.linalg.solve(
+                np.eye(n) - 0.85 * matrix.T, np.full(n, 0.15 / n)
+            )
+            options = {
+                "weight": "weight" if weighted else None,
+                "tol": 1e-15,
+                "max_iter": 1000,
+            }
             scores = graph._cpu("pr", options, True)
             np.testing.assert_allclose(scores, expected, atol=1e-13, rtol=1e-12)
             assert graph._centrality_rows.rank is not None
-            scores[:] = -1.  # Never cache the returned vector.
+            scores[:] = -1.0  # Never cache the returned vector.
 
 
 def test_small_budget_drops_to_sparse_algorithms(compiled, monkeypatch):
@@ -118,7 +131,9 @@ def test_small_budget_drops_to_sparse_algorithms(compiled, monkeypatch):
     after = fresh.run("w1", source=0)
     assert not hasattr(fresh, "_centrality_rows")
     for op in ("bfs", "sssp", "pr", "wcc"):
-        np.testing.assert_allclose(after.last(op), before.last(op), rtol=1e-12, atol=1e-14)
+        np.testing.assert_allclose(
+            after.last(op), before.last(op), rtol=1e-12, atol=1e-14
+        )
 
 
 @pytest.mark.parametrize("stride", [1, 2])
@@ -126,7 +141,7 @@ def test_untrusted_native_columns_are_checked_and_owned(compiled, stride):
     ptr = np.array([0, 1, 2, 2], dtype=np.int32)
     col = np.array([1, 2], dtype=np.int32)
     costs = np.array([9, 7, 5, 3], dtype=np.uint8)[::stride][:2]
-    expected = [0., 9., 9. + int(costs[1])]
+    expected = [0.0, 9.0, 9.0 + int(costs[1])]
     view = compiled._graph_centrality_csr(ptr, col, costs, True)
     costs[:] = 0
     np.testing.assert_array_equal(view.distances(0, True, False), expected)
@@ -160,7 +175,7 @@ def test_packed_host_view_updates_layout_and_rank_together(compiled):
     after = graph._cpu("pr", opts, True)
     assert graph._centrality_rows is not first and after[2] > before[2]
     # A live reader of the old transition still sees the original scores.
-    np.testing.assert_array_equal(transition.dense(.85, 50, 1e-12, False), before)
+    np.testing.assert_array_equal(transition.dense(0.85, 50, 1e-12, False), before)
 
 
 def _slice_case(copies, n=1024):
@@ -232,17 +247,21 @@ def test_sliced_reduction_owns_its_workspace(compiled):
     values[(u == 0) & (v == 0)] = 9.0
     fresh = graph._cpu("pr", options, True)
     np.testing.assert_allclose(
-        fresh, _reference_steps(len(graph), u, v, values, 0.85, 256),
-        atol=1e-14, rtol=3e-13,
+        fresh,
+        _reference_steps(len(graph), u, v, values, 0.85, 256),
+        atol=1e-14,
+        rtol=3e-13,
     )
     assert not np.array_equal(fresh, initial)
-    np.testing.assert_array_equal(plan.dense(0.85, 1000, options["tol"], False), initial)
+    np.testing.assert_array_equal(
+        plan.dense(0.85, 1000, options["tol"], False), initial
+    )
 
 
 def test_unit_traversal_final_vertex_mid_row_and_cycles(compiled):
     # The last three entries in row 3 revisit known vertices after every
     # vertex has already entered the queue.
-    graph = eg.gpu.from_coo([0]*3 + [3]*5, [3, 4, 5, 1, 2, 3, 4, 5])
+    graph = eg.gpu.from_coo([0] * 3 + [3] * 5, [3, 4, 5, 1, 2, 3, 4, 5])
     view = graph._workflow_view(None)
     for src, hops in ((0, [0, 2, 2, 1, 1, 1]), (4, [-1, -1, -1, -1, 0, -1])):
         levels = view.distances(src, False, True)
@@ -261,8 +280,12 @@ def test_unit_traversal_final_vertex_mid_row_and_cycles(compiled):
 def test_component_minima_after_forward_and_reverse_arcs(compiled):
     # An early neighbor can seed each tree. The sole link from 7 to 2
     # must still join the two dense components, without touching the third.
-    edges = [(u, v) for start in (0, 4, 8) for u in range(start, start+4)
-             for v in range(start, start+4)]
+    edges = [
+        (u, v)
+        for start in (0, 4, 8)
+        for u in range(start, start + 4)
+        for v in range(start, start + 4)
+    ]
     for i, extra in enumerate(([], [(7, 2)], [(2, 7), (10, 6)])):
         u, v = zip(*(edges + extra))
         graph = eg.gpu.from_coo(u, v, num_nodes=13)
@@ -274,8 +297,9 @@ def test_component_minima_after_forward_and_reverse_arcs(compiled):
 def test_strong_labels_reuse_rows_and_keep_completed_components_separate(compiled):
     # Visit 4 before 2. Its component must still use 2 as its label.
     # Edges from 5 to completed components cannot merge their labels.
-    g = eg.gpu.from_edgelist([(0, 1), (1, 0), (1, 4), (4, 2), (2, 4),
-                               (3, 3), (5, 1), (5, 2)], num_nodes=7)
+    g = eg.gpu.from_edgelist(
+        [(0, 1), (1, 0), (1, 4), (4, 2), (2, 4), (3, 3), (5, 1), (5, 2)], num_nodes=7
+    )
     view = g._workflow_view(None)
     labels = view.strong_labels()
     np.testing.assert_array_equal(labels, [0, 0, 2, 3, 2, 5, 6])
@@ -287,8 +311,9 @@ def test_strong_labels_reuse_rows_and_keep_completed_components_separate(compile
 
     src = np.arange(100000, dtype=np.int32)
     chain = eg.gpu.from_coo(src, src + 1, num_nodes=len(src) + 1)
-    np.testing.assert_array_equal(chain._workflow_view(None).strong_labels(),
-                                  np.arange(len(chain)))
+    np.testing.assert_array_equal(
+        chain._workflow_view(None).strong_labels(), np.arange(len(chain))
+    )
 
 
 @pytest.mark.parametrize("degree", [1, 2])
@@ -299,15 +324,15 @@ def test_sparse_page_rank_columns_and_empty_destinations(compiled, degree):
     if degree == 2:
         # Both edges are distinct, with one very frequent destination.
         src, dst = np.repeat(src, 2), np.column_stack((np.zeros_like(src), dst)).ravel()
-    costs = np.where(np.arange(len(src)) % 17 == 0, 0., 2.)
-    costs[3] = np.nextafter(0., 1.)
+    costs = np.where(np.arange(len(src)) % 17 == 0, 0.0, 2.0)
+    costs[3] = np.nextafter(0.0, 1.0)
     g = eg.gpu.from_coo(src, dst, costs, num_nodes=n)
     for weight in ("weight", None):
         chosen = costs if weight else np.ones_like(costs)
         walk = g._workflow_view(weight, rank=True).transition(weight is not None)
-        for alpha, lazy in ((0.85, False), (1., True)):
+        for alpha, lazy in ((0.85, False), (1.0, True)):
             expected = _reference_steps(n, src, dst, chosen, alpha, 17, lazy)
-            actual = walk.dense(alpha, 17, 0., lazy)
+            actual = walk.dense(alpha, 17, 0.0, lazy)
             np.testing.assert_allclose(actual, expected, atol=2e-15, rtol=2e-13)
 
 
@@ -326,7 +351,9 @@ def test_compact_path_rows_are_ordered_independent_and_reset(compiled, dtype):
     params = dict(sources=sources, weight="weight")
     result = g._cpu("sssp", params, True)
     view = g._workflow_view("weight")
-    expected = np.stack([view.distances(i, True, False) for i in dict.fromkeys(sources)])
+    expected = np.stack(
+        [view.distances(i, True, False) for i in dict.fromkeys(sources)]
+    )
     np.testing.assert_array_equal(result, expected)
     assert result.flags.c_contiguous and result.flags.owndata
     result.fill(-7)
@@ -340,7 +367,9 @@ def test_compact_path_rows_are_ordered_independent_and_reset(compiled, dtype):
     )
 
 
-@pytest.mark.parametrize("unit", [1.0, 0.5, 0.125, 2.0**-16, 0.1, np.nextafter(0.5, 1.0)])
+@pytest.mark.parametrize(
+    "unit", [1.0, 0.5, 0.125, 2.0**-16, 0.1, np.nextafter(0.5, 1.0)]
+)
 def test_shortest_path_bucket_wrap_and_fractional_fallback(compiled, unit):
     # Three layers of competing relaxations cross the 256-slot boundary.
     # Reuse a drained frontier across disconnected sources. A fraction just
@@ -351,11 +380,16 @@ def test_shortest_path_bucket_wrap_and_fractional_fallback(compiled, unit):
     v = np.arange(n - 1, dtype=np.int32)
     src = np.concatenate([v[:-1], v[:-2], v[:-3]])
     dst = np.concatenate([v[1:], v[2:], v[3:]])
-    cost = np.concatenate([
-        np.full(len(v) - 1, 250.0),
-        np.full(len(v) - 2, 255.0),
-        np.full(len(v) - 3, 110.0),
-    ]) * unit
+    cost = (
+        np.concatenate(
+            [
+                np.full(len(v) - 1, 250.0),
+                np.full(len(v) - 2, 255.0),
+                np.full(len(v) - 3, 110.0),
+            ]
+        )
+        * unit
+    )
     cost[10:30] = 0
     a = sp.csr_matrix((cost, (src, dst)), shape=(n, n))
     view = compiled._graph_centrality_csr(a.indptr, a.indices, a.data, True)
@@ -381,6 +415,7 @@ def test_local_frontier_mixed_widths_and_final_row(compiled):
     for source, row in zip(ids, expected):
         np.testing.assert_array_equal(view.distances(source, False, True), row)
 
+
 @pytest.mark.parametrize("increment", [0.0, 0.1, 1.25, 255, 2.0**1023])
 def test_equal_increments_and_stale_zero_cost_entries(compiled, increment):
     # Vertex 1 is first discovered at positive cost, then improved by the
@@ -390,7 +425,7 @@ def test_equal_increments_and_stale_zero_cost_entries(compiled, increment):
     weights = np.array([increment, 0, increment, 0, increment, increment, increment, 0])
     twice = increment + increment
     expected = [0, 0, 0, increment, twice, twice + increment, np.inf]
-    for dtype in (["u1", "f8"] if increment in (0, 255) else ["f8"]):
+    for dtype in ["u1", "f8"] if increment in (0, 255) else ["f8"]:
         view = compiled._graph_centrality_csr(row, col, weights.astype(dtype), True)
         result = view.distance_rows([0, 6, 0], True)
         np.testing.assert_array_equal(result[[0, 2]], [expected, expected])
@@ -402,7 +437,7 @@ def test_dense_sorted_runs_with_a_gap_and_outgoing_tail(compiled):
     n = 512
     # The first range has a hole. Visiting an inner row must still
     # discover the missing vertex, whose last edge leaves its block.
-    rows = [np.arange((i // 64)*64, (i // 64 + 1)*64, dtype="i4") for i in range(n)]
+    rows = [np.arange((i // 64) * 64, (i // 64 + 1) * 64, dtype="i4") for i in range(n)]
     rows[0] = np.delete(rows[0], 3)
     rows[3] = np.append(rows[3], np.int32(191))
     rows[191] = np.array([3, 127, 190, 191, 192], dtype="i4")
@@ -421,12 +456,13 @@ def test_dense_sorted_runs_with_a_gap_and_outgoing_tail(compiled):
 def test_run_components_merge_into_a_prefix_and_reset_on_a_forward_gap(compiled):
     idx = np.arange(13, dtype="i4")
     for target, expected in [
-        (2, [0,0,0,0,4,4,4,0,0,0,0,0]),
-        (11, [0,0,0,0,4,4,4,7,7,7,7,7]),
+        (2, [0, 0, 0, 0, 4, 4, 4, 0, 0, 0, 0, 0]),
+        (11, [0, 0, 0, 0, 4, 4, 4, 7, 7, 7, 7, 7]),
     ]:
-        cols = np.array([1,2,3,0,5,6,5,8,target,10,11,7], dtype="i4")
+        cols = np.array([1, 2, 3, 0, 5, 6, 5, 8, target, 10, 11, 7], dtype="i4")
         view = compiled._graph_centrality_csr(idx, cols, None, True)
         np.testing.assert_array_equal(view.weak_labels(), expected)
+
 
 @pytest.mark.parametrize("weighted", ["unit", "ticks", "uniform", "decimal"])
 def test_parallel_distance_blocks_own_each_output_row(compiled, monkeypatch, weighted):
@@ -440,11 +476,11 @@ def test_parallel_distance_blocks_own_each_output_row(compiled, monkeypatch, wei
     if weighted == "unit":
         weights = None
     elif weighted == "uniform":
-        weights = np.where(weights < 12, 0., 1.25)
+        weights = np.where(weights < 12, 0.0, 1.25)
     else:
         weights /= 8 if weighted == "ticks" else 100
     view = compiled._graph_centrality_csr(row, neighbors, weights, True)
-    sources = [0, n-1, 0, 758, 1, 54, 51, 76, n-2, 400, 0, 54, 2, 5, 7, 3, 1]
+    sources = [0, n - 1, 0, 758, 1, 54, 51, 76, n - 2, 400, 0, 54, 2, 5, 7, 3, 1]
     monkeypatch.setenv("EGGPU_HOST_PLAN_THREADS", "4")
     monkeypatch.setenv("OMP_NUM_THREADS", "1")
     serial = view.distance_rows(sources, True)
@@ -473,7 +509,9 @@ def test_partial_prefix_needs_outgoing_edges_and_a_late_gap(compiled, bridge, re
     if reverse:
         assert view is None  # Compact CSR accepts only sorted, unique rows.
         adj = {i: {v: {} for v in row} for i, row in enumerate(rows)}
-        view = compiled._graph_centrality_view(adj, {i: i for i in adj}, None, dict, True)
+        view = compiled._graph_centrality_view(
+            adj, {i: i for i in adj}, None, dict, True
+        )
     expected = [0] * 64 + [0 if bridge else 64] * 2 + [66, 67]
     np.testing.assert_array_equal(view.weak_labels(), expected)
 
@@ -527,8 +565,7 @@ def test_wide_heap_decreases_and_following_small_queries(compiled, width):
     leaves = np.arange(1, width + 1, dtype="i4")
     src = np.r_[np.zeros(width, dtype="i4"), leaves[:-1], n - 3]
     dst = np.r_[leaves, leaves[1:], n - 2]
-    cost = np.r_[0.1, 1 + (leaves[1:] * 43 % 101) / 10,
-                 np.full(width - 1, 0.013), 0.3]
+    cost = np.r_[0.1, 1 + (leaves[1:] * 43 % 101) / 10, np.full(width - 1, 0.013), 0.3]
     a = sp.csr_matrix((cost, (src, dst)), shape=(n, n))
     view = compiled._graph_centrality_csr(a.indptr, a.indices, a.data, True)
     ids = [n - 3, 0, n - 1, n - 3, 1, 0]
@@ -536,14 +573,19 @@ def test_wide_heap_decreases_and_following_small_queries(compiled, width):
     np.testing.assert_array_equal(view.distance_rows(ids, True), expected)
     reachable = np.isfinite(expected)
     total = np.where(reachable, expected, 0.0).sum(axis=1)
-    closeness = np.divide((reachable.sum(axis=1)-1)**2, (n-1)*total,
-                          out=np.zeros_like(total), where=total > 0)
-    np.testing.assert_allclose(
-        view.scores(ids, False, True, False, -1, 1), closeness
+    closeness = np.divide(
+        (reachable.sum(axis=1) - 1) ** 2,
+        (n - 1) * total,
+        out=np.zeros_like(total),
+        where=total > 0,
     )
+    np.testing.assert_allclose(view.scores(ids, False, True, False, -1, 1), closeness)
+
 
 @pytest.mark.parametrize("threads", [1, 4])
-def test_overlapping_bfs_sources_with_repeats_and_partial_words(compiled, monkeypatch, threads):
+def test_overlapping_bfs_sources_with_repeats_and_partial_words(
+    compiled, monkeypatch, threads
+):
     sp = pytest.importorskip("scipy.sparse")
     csgraph = pytest.importorskip("scipy.sparse.csgraph")
     monkeypatch.setenv("EGGPU_HOST_PLAN_THREADS", str(threads))
@@ -568,7 +610,10 @@ def test_overlapping_bfs_sources_with_repeats_and_partial_words(compiled, monkey
         rows = view.distance_rows(sources[:count], False)
         assert rows.flags.owndata and rows.flags.c_contiguous
         np.testing.assert_array_equal(rows, expected[:count])
-    np.testing.assert_array_equal(view.distance_rows(sources[::-1], True), expected[::-1] * 1.25)
+    np.testing.assert_array_equal(
+        view.distance_rows(sources[::-1], True), expected[::-1] * 1.25
+    )
+
 
 @pytest.mark.parametrize("weighted,lazy", [(False, False), (True, True)])
 def test_parallel_pagerank_keeps_the_serial_stopping_iteration(
@@ -588,10 +633,10 @@ def test_parallel_pagerank_keeps_the_serial_stopping_iteration(
     monkeypatch.setenv("EGGPU_HOST_PLAN_THREADS", "1")
     original = view.transition(weighted)
     alpha = 0.91 if lazy else 0.85
-    first = original.dense(alpha, 1, 0., lazy)
+    first = original.dense(alpha, 1, 0.0, lazy)
     # Find adjacent representable tolerances at which serial execution
     # changes from multiple iterations to one. The two answers differ.
-    lo, hi = 0., 2. / n
+    lo, hi = 0.0, 2.0 / n
     while np.nextafter(lo, np.inf) < hi:
         mid = (lo + hi) * 0.5
         if np.array_equal(first, original.dense(alpha, 3, mid, lazy)):
@@ -604,7 +649,7 @@ def test_parallel_pagerank_keeps_the_serial_stopping_iteration(
     packed = view.transition(weighted)
     for threads in ("1", "3", "4"):
         monkeypatch.setenv("EGGPU_HOST_PLAN_THREADS", threads)
-        for tol in (lo, hi, 0., 1e-19):
+        for tol in (lo, hi, 0.0, 1e-19):
             np.testing.assert_array_equal(
                 packed.dense(alpha, 5, tol, lazy), original.dense(alpha, 5, tol, lazy)
             )
@@ -622,15 +667,19 @@ def test_uniform_pagerank_requires_matching_in_and_out_degree(compiled):
         cols = np.sort(dst, axis=1).ravel()
         rows = compiled._graph_centrality_csr(counts, cols, None, True)
         transition = rows.transition(False)
-        for alpha, lazy in ((0.85, False), (1., True)):
-            score = transition.dense(alpha, 9, 0., lazy)
-            expected = _reference_steps(n, src, cols, np.ones(len(cols)), alpha, 9, lazy)
+        for alpha, lazy in ((0.85, False), (1.0, True)):
+            score = transition.dense(alpha, 9, 0.0, lazy)
+            expected = _reference_steps(
+                n, src, cols, np.ones(len(cols)), alpha, 9, lazy
+            )
             np.testing.assert_allclose(score, expected, rtol=2e-13, atol=2e-15)
             assert (score.max() > score.min()) == changed
 
 
 @pytest.mark.parametrize("threads", [1, 4])
-def test_directed_unit_distances_resume_after_compact_depths(compiled, monkeypatch, threads):
+def test_directed_unit_distances_resume_after_compact_depths(
+    compiled, monkeypatch, threads
+):
     sparse = pytest.importorskip("scipy.sparse")
     csgraph = pytest.importorskip("scipy.sparse.csgraph")
     monkeypatch.setenv("OMP_NUM_THREADS", str(threads))

@@ -8,21 +8,23 @@ predictions aborts. Every policy exports a fresh full inventory per query.
 """
 from __future__ import annotations
 
-from collections import Counter, OrderedDict, deque
-from dataclasses import replace
 import hashlib
 import json
+
+from collections import Counter
+from collections import OrderedDict
+from collections import deque
+from dataclasses import replace
 from pathlib import Path
 from time import perf_counter
 
 from easygraph.gpu._native_options import POLICIES
+from easygraph.gpu._receipts import ManagedNativeSession
+from easygraph.gpu._receipts import ReceiptRetentionController
+from easygraph.gpu._receipts import _state_signature
+from easygraph.gpu._receipts import merge_release_receipt
 from easygraph.gpu._retention import algorithm_name
-from easygraph.gpu._receipts import (
-    ManagedNativeSession,
-    ReceiptRetentionController,
-    _state_signature,
-    merge_release_receipt,
-)
+
 
 HISTORY_WINDOW = 32
 GHOST_CAPACITY = 256
@@ -46,8 +48,11 @@ def validate_native_row(row):
         if int(owner["active_leases"]) < 0:
             raise RuntimeError("Invalid native lease count")
         parent = owner.get("parent_owner_id", "")
-        if parent and (parent not in owners or owners[parent]["kind"] != "view"
-                       or owner["kind"] != "workspace"):
+        if parent and (
+            parent not in owners
+            or owners[parent]["kind"] != "view"
+            or owner["kind"] != "workspace"
+        ):
             raise RuntimeError("Unresolved per-view workspace parent")
     total = 0
     seen = set()
@@ -57,7 +62,9 @@ def validate_native_row(row):
         identity = allocation["allocation_id"]
         size = allocation["bytes"]
         if identity in seen or type(size) is not int or size < 0:
-            raise RuntimeError("Duplicate allocation or invalid size in native inventory")
+            raise RuntimeError(
+                "Duplicate allocation or invalid size in native inventory"
+            )
         if allocation.get("device_id", row["device_id"]) != row["device_id"]:
             raise RuntimeError("Allocation is on a different device")
         seen.add(identity)
@@ -78,12 +85,18 @@ def validate_native_row(row):
             raise RuntimeError("Untracked or invalid allocation references")
         if catalogued:
             if len(unique & catalog_ids) != 1 or ext != inventoried:
-                raise RuntimeError("Catalog references do not match inventoried references")
+                raise RuntimeError(
+                    "Catalog references do not match inventoried references"
+                )
             if idle != (ext == 0):
-                raise RuntimeError("Catalog idle flag contradicts native reference count")
+                raise RuntimeError(
+                    "Catalog idle flag contradicts native reference count"
+                )
             # There is exactly one catalog owner and no duplicate holders.
             if (len(unique) == 1) != (ext == 0):
-                raise RuntimeError("Catalog holders contradict external reference count")
+                raise RuntimeError(
+                    "Catalog holders contradict external reference count"
+                )
         elif not catalog_ids.isdisjoint(unique) or idle or ext:
             raise RuntimeError("Noncatalog allocation has catalog references")
     if total != row.get("managed_resident_bytes", total):
@@ -101,7 +114,9 @@ def _validated_closure(owners, requested):
     if not requested <= set(owners):
         raise RuntimeError("Requested closure contains unknown owners")
     if any(owners[i]["kind"] == "catalog" for i in requested):
-        raise RuntimeError("Catalog lifetime is allocation-specific, not an owner action")
+        raise RuntimeError(
+            "Catalog lifetime is allocation-specific, not an owner action"
+        )
     closure = set(requested)
     for owner in owners.values():
         if owner.get("parent_owner_id") in requested:
@@ -171,8 +186,9 @@ class _BoundaryModel:
             if parent:
                 self.children.setdefault(parent, set()).add(oid)
         for allocation in row["allocations"]:
-            holders = frozenset(i for i in allocation["owners"]
-                                if self.owners[i]["kind"] != "catalog")
+            holders = frozenset(
+                i for i in allocation["owners"] if self.owners[i]["kind"] != "catalog"
+            )
             self.holder_sets.add(holders)
             aid, size = allocation["allocation_id"], allocation["bytes"]
             if not holders:
@@ -250,15 +266,27 @@ class StateSwitchController(ReceiptRetentionController):
     uses the standard closure menu above the removable owner limit.
     """
 
-    def __init__(self, cpp, devices, budgets=None, *, policy="closure",
-                 inventory_mode="receipt", batch_devices=False,
-                 graph_bindings=None):
+    def __init__(
+        self,
+        cpp,
+        devices,
+        budgets=None,
+        *,
+        policy="closure",
+        inventory_mode="receipt",
+        batch_devices=False,
+        graph_bindings=None,
+    ):
         if policy not in POLICIES:
             raise ValueError(f"Unknown state-switch policy: {policy}")
         super().__init__(
-            cpp, list(devices), budgets,
+            cpp,
+            list(devices),
+            budgets,
             "scratch_first" if policy == "scratch_first" else "lru",
-            inventory_mode=inventory_mode, batch_devices=batch_devices)
+            inventory_mode=inventory_mode,
+            batch_devices=batch_devices,
+        )
         self.policy = policy
         # A single multi-device release may evict hundreds of views. Do not
         # silently truncate the H-call window used for revisit scoring.
@@ -286,8 +314,11 @@ class StateSwitchController(ReceiptRetentionController):
         # live versions of a graph, even if they share their topology.
         if not graph:
             return 0
-        versions = (key[1] for key in self.graph_bindings
-                    if isinstance(key, tuple) and key[0] == graph)
+        versions = (
+            key[1]
+            for key in self.graph_bindings
+            if isinstance(key, tuple) and key[0] == graph
+        )
         first = next(versions, 0)
         return first if next(versions, None) is None else -1
 
@@ -300,11 +331,13 @@ class StateSwitchController(ReceiptRetentionController):
             return self.graph_bindings[key]
         return self.graph_bindings.get(graph, f"unbound:{key[1]}")
 
-    def set_request(self, graph_id, algorithm, parameters=None, *, generation=None,
-                    logical=None):
+    def set_request(
+        self, graph_id, algorithm, parameters=None, *, generation=None, logical=None
+    ):
         """Optionally count a (graph name, version digest) on a shared physical view."""
         if logical is not None and (
-            not isinstance(logical, tuple) or len(logical) != 2
+            not isinstance(logical, tuple)
+            or len(logical) != 2
             or not all(isinstance(part, str) and part for part in logical)
         ):
             raise ValueError("Expected a logical graph name and version digest")
@@ -313,16 +346,24 @@ class StateSwitchController(ReceiptRetentionController):
         holder = (str(graph_id), self._binding(graph_id, generation))
         if logical is None:
             logical = holder
-        request = (logical[0], algorithm_name(algorithm), _json(parameters or {}), logical[1])
+        request = (
+            logical[0],
+            algorithm_name(algorithm),
+            _json(parameters or {}),
+            logical[1],
+        )
         self._pending_request = request, holder
 
     def _semantic_key(self, owner):
         graph = str(owner.get("graph_id", ""))
         generation = self._generation(graph, owner.get("generation"))
         return (
-            int(owner["device_id"]), owner["kind"],
-            algorithm_name(owner.get("algorithm")), graph,
-            generation, int(owner.get("partition_id", -1)),
+            int(owner["device_id"]),
+            owner["kind"],
+            algorithm_name(owner.get("algorithm")),
+            graph,
+            generation,
+            int(owner.get("partition_id", -1)),
             str(owner.get("policy", "")),
             self._binding(graph, generation) if graph else "worker_pool",
         )
@@ -373,9 +414,16 @@ class StateSwitchController(ReceiptRetentionController):
             candidate["lookahead"] = len(self._upcoming)
             candidate["score_kind"] = "declared_next_use"
             candidate["score"] = 1.0 / first if first < absent else 0.0
-        return sorted(menu, key=lambda c: (
-            c["score"], c["demand_score"], c["last_use"],
-            c["predicted_freed_bytes"], tuple(c["owner_ids"])))
+        return sorted(
+            menu,
+            key=lambda c: (
+                c["score"],
+                c["demand_score"],
+                c["last_use"],
+                c["predicted_freed_bytes"],
+                tuple(c["owner_ids"]),
+            ),
+        )
 
     def _begin_history(self, state, graph_id, algorithm):
         if self._pending_request is None:
@@ -383,7 +431,9 @@ class StateSwitchController(ReceiptRetentionController):
         request, holder = self._pending_request
         self._pending_request = None
         if holder[0] != str(graph_id) or request[1] != algorithm:
-            raise RuntimeError("Pending current request does not match native completion")
+            raise RuntimeError(
+                "Pending current request does not match native completion"
+            )
         self._current_request = request
         self.history.append(request)
         self._holders.append(holder)
@@ -418,8 +468,7 @@ class StateSwitchController(ReceiptRetentionController):
                 # Recency tracks the physical view or the pooled worker.
                 _, kind, op, graph, _, _, _, binding = key
                 if op == request[1] and (
-                    (kind == "workspace" and not graph)
-                    or (graph, binding) == holder
+                    (kind == "workspace" and not graph) or (graph, binding) == holder
                 ):
                     self.last_use[oid] = self.clock
                 if oid in self._last_live or key not in self.ghosts:
@@ -430,14 +479,24 @@ class StateSwitchController(ReceiptRetentionController):
                     continue
                 multiplier = 1.0 + (HISTORY_WINDOW - age) / HISTORY_WINDOW
                 self.boosts[key] = dict(
-                    multiplier=multiplier, expires_call=self.clock + HISTORY_WINDOW - 1)
+                    multiplier=multiplier, expires_call=self.clock + HISTORY_WINDOW - 1
+                )
                 self.boosts.move_to_end(key)
-                if self._ghost_capacity is not None and len(self.boosts) > self._ghost_capacity:
+                if (
+                    self._ghost_capacity is not None
+                    and len(self.boosts) > self._ghost_capacity
+                ):
                     self.boosts.popitem(last=False)
                 self._refault_total += 1
-                self._refaults.append(dict(
-                    semantic_key=list(key), previous_owner_id=ghost["owner_id"],
-                    rebuilt_owner_id=oid, distance_calls=age, multiplier=multiplier))
+                self._refaults.append(
+                    dict(
+                        semantic_key=list(key),
+                        previous_owner_id=ghost["owner_id"],
+                        rebuilt_owner_id=oid,
+                        distance_calls=age,
+                        multiplier=multiplier,
+                    )
+                )
         return checked
 
     def _boost(self, owner):
@@ -455,7 +514,11 @@ class StateSwitchController(ReceiptRetentionController):
         return hits, None if hits else self._semantic_key(owner), boost
 
     def _demand(self, row, closure, *, union, model=None, group=None):
-        owners = model.owners if model is not None else {o["owner_id"]: o for o in row["owners"]}
+        owners = (
+            model.owners
+            if model is not None
+            else {o["owner_id"]: o for o in row["owners"]}
+        )
         memo = model.history_matches if model is not None else {}
         request_weights = group.weights if group is not None else {}
         unknown = group.unknown if group is not None else {}
@@ -472,13 +535,22 @@ class StateSwitchController(ReceiptRetentionController):
                 request_weights.update(hits)
             else:
                 for request, demand in hits:
-                    request_weights[request] = max(request_weights.get(request, 0.0), demand)
+                    request_weights[request] = max(
+                        request_weights.get(request, 0.0), demand
+                    )
                     separate += demand
-        amount = sum(request_weights.values()) + sum(unknown.values()) if union else separate
+        amount = (
+            sum(request_weights.values()) + sum(unknown.values()) if union else separate
+        )
         return amount, {
             "affected_requests": [
-                dict(signature=list(q), count=self._frequencies[q], demand=request_weights[q])
-                for q in sorted(request_weights)],
+                dict(
+                    signature=list(q),
+                    count=self._frequencies[q],
+                    demand=request_weights[q],
+                )
+                for q in sorted(request_weights)
+            ],
             "unknown_semantic_owners": len(unknown),
             "demand_unit": "estimated_future_reacquire_demand_dimensionless",
             "request_union": union,
@@ -490,7 +562,8 @@ class StateSwitchController(ReceiptRetentionController):
         if not new:
             return None
         demand, details = self._demand(
-            group.model.row, new, union=union, model=group.model, group=group)
+            group.model.row, new, union=union, model=group.model, group=group
+        )
         raw_size = group.capacity if union else group.referenced
         denominator = min(raw_size, deficit)
         if denominator <= 0:
@@ -500,19 +573,26 @@ class StateSwitchController(ReceiptRetentionController):
             closure_owner_ids=sorted(group.members),
             predicted_freed_bytes=group.capacity,
             predicted_allocation_ids=sorted(group.freed),
-            estimated_reacquire_demand=demand, denominator_bytes=denominator,
+            estimated_reacquire_demand=demand,
+            denominator_bytes=denominator,
             owner_referenced_bytes_sum=group.referenced,
-            raw_size_bytes=raw_size, remaining_deficit_bytes=deficit,
+            raw_size_bytes=raw_size,
+            remaining_deficit_bytes=deficit,
             useful_freed_bytes=min(group.capacity, deficit),
-            score=demand / denominator, last_use=group.last_use,
+            score=demand / denominator,
+            last_use=group.last_use,
             **details,
         )
 
     @staticmethod
     def _sort_key(candidate):
-        return (candidate["score"], candidate["last_use"],
-                candidate["estimated_reacquire_demand"],
-                candidate["predicted_freed_bytes"], tuple(candidate["owner_ids"]))
+        return (
+            candidate["score"],
+            candidate["last_use"],
+            candidate["estimated_reacquire_demand"],
+            candidate["predicted_freed_bytes"],
+            tuple(candidate["owner_ids"]),
+        )
 
     def candidates(self, row, deficit):
         return self._candidates(_BoundaryModel(row), deficit)
@@ -530,12 +610,20 @@ class StateSwitchController(ReceiptRetentionController):
                     return []
                 closure, demand, capacity, count, feasible = result
                 chosen = self._record_group(
-                    _Removal(model), closure, union=True, deficit=deficit)
-                if (not chosen or chosen["estimated_reacquire_demand"] != demand
-                        or chosen["predicted_freed_bytes"] != capacity):
-                    raise RuntimeError("Retention search and native holder model disagree")
+                    _Removal(model), closure, union=True, deficit=deficit
+                )
+                if (
+                    not chosen
+                    or chosen["estimated_reacquire_demand"] != demand
+                    or chosen["predicted_freed_bytes"] != capacity
+                ):
+                    raise RuntimeError(
+                        "Retention search and native holder model disagree"
+                    )
                 chosen.update(
-                    search="exact", explored_subsets=count, feasible_subsets=feasible,
+                    search="exact",
+                    explored_subsets=count,
+                    feasible_subsets=feasible,
                     demand_score=chosen["score"],
                     score_kind="request_demand_per_useful_released_byte",
                 )
@@ -556,7 +644,8 @@ class StateSwitchController(ReceiptRetentionController):
                 continue
             legal_closures.add(closure)
             candidate = self._record_group(
-                _Removal(model), closure, union=union, deficit=deficit)
+                _Removal(model), closure, union=union, deficit=deficit
+            )
             if candidate is not None:
                 unique[tuple(candidate["closure_owner_ids"])] = candidate
         if union:
@@ -568,7 +657,8 @@ class StateSwitchController(ReceiptRetentionController):
                 if not prefix.members and item["predicted_freed_bytes"] >= deficit:
                     break
                 candidate = self._record_group(
-                    prefix, item["closure_owner_ids"], union=True, deficit=deficit)
+                    prefix, item["closure_owner_ids"], union=True, deficit=deficit
+                )
                 if candidate is not None:
                     unique[tuple(candidate["closure_owner_ids"])] = candidate
                 if prefix.capacity >= deficit:
@@ -576,8 +666,13 @@ class StateSwitchController(ReceiptRetentionController):
             # Include owners with zero individual release in the all-legal
             # fallback. Adding the rest to the existing prefix is sufficient.
             all_legal = set().union(*legal_closures)
-            if prefix.members != all_legal and frozenset(all_legal) not in legal_closures:
-                candidate = self._record_group(prefix, all_legal, union=True, deficit=deficit)
+            if (
+                prefix.members != all_legal
+                and frozenset(all_legal) not in legal_closures
+            ):
+                candidate = self._record_group(
+                    prefix, all_legal, union=True, deficit=deficit
+                )
                 if candidate is not None:
                     unique[tuple(candidate["closure_owner_ids"])] = candidate
         # Generate exactly the same bounded menu for closure and closure_lru.
@@ -587,7 +682,8 @@ class StateSwitchController(ReceiptRetentionController):
         for candidate in menu:
             candidate["demand_score"] = candidate["score"]
             candidate["score_kind"] = (
-                "request_demand_per_useful_released_byte" if union
+                "request_demand_per_useful_released_byte"
+                if union
                 else "owner_demand_per_capped_referenced_byte"
             )
             if self.policy == "closure_search":
@@ -600,12 +696,21 @@ class StateSwitchController(ReceiptRetentionController):
         if self.policy in ("closure", "closure_lru", "closure_search"):
             # Both treatments have the same tie breakers; only score changes.
             # Recency ties use bytes and stable identities, never frequency.
-            return sorted(menu, key=lambda c: (
-                c["score"], c["last_use"], c["predicted_freed_bytes"], tuple(c["owner_ids"])))
+            return sorted(
+                menu,
+                key=lambda c: (
+                    c["score"],
+                    c["last_use"],
+                    c["predicted_freed_bytes"],
+                    tuple(c["owner_ids"]),
+                ),
+            )
         return sorted(menu, key=self._sort_key)
 
     def _remember_removed(self, before, after, selected):
-        after_ids = {o["owner_id"] for row in after["per_device"] for o in row["owners"]}
+        after_ids = {
+            o["owner_id"] for row in after["per_device"] for o in row["owners"]
+        }
         for row in before["per_device"]:
             if row["device_id"] not in selected:
                 continue
@@ -614,23 +719,35 @@ class StateSwitchController(ReceiptRetentionController):
                     continue
                 key = self._semantic_key(owner)
                 self.ghosts[key] = dict(
-                    owner_id=owner["owner_id"], evicted_call=self.clock)
+                    owner_id=owner["owner_id"], evicted_call=self.clock
+                )
                 self.ghosts.move_to_end(key)
-                if self._ghost_capacity is not None and len(self.ghosts) > self._ghost_capacity:
+                if (
+                    self._ghost_capacity is not None
+                    and len(self.ghosts) > self._ghost_capacity
+                ):
                     self.ghosts.popitem(last=False)
                     self._ghost_evictions += 1
 
     def _history_stats(self):
         return dict(
-            window_calls=HISTORY_WINDOW, observed_calls=self._request_calls,
-            retained_call_count=len(self.history), distinct_requests=len(self._frequencies),
-            current_multiplier=CURRENT_MULTIPLIER, unknown_owner_prior=1.0,
-            ghost_capacity=self._ghost_capacity, ghost_entries=len(self.ghosts),
+            window_calls=HISTORY_WINDOW,
+            observed_calls=self._request_calls,
+            retained_call_count=len(self.history),
+            distinct_requests=len(self._frequencies),
+            current_multiplier=CURRENT_MULTIPLIER,
+            unknown_owner_prior=1.0,
+            ghost_capacity=self._ghost_capacity,
+            ghost_entries=len(self.ghosts),
             ghost_capacity_evictions=self._ghost_evictions,
-            refault_total=self._refault_total, current_refaults=self._refaults,
+            refault_total=self._refault_total,
+            current_refaults=self._refaults,
             boost_entries=len(self.boosts),
-            cost_model=("declared_next_use_then_request_demand" if self._upcoming
-                        else "history_only_dimensionless_request_demand"),
+            cost_model=(
+                "declared_next_use_then_request_demand"
+                if self._upcoming
+                else "history_only_dimensionless_request_demand"
+            ),
             declared_lookahead=len(self._upcoming),
             measured_recovery_seconds_used=False,
             ghost_scoring_enabled=self.policy == "closure_refault",
@@ -640,9 +757,14 @@ class StateSwitchController(ReceiptRetentionController):
         # Preserve exact frozen v2 actions for the two historical baselines.
         if self.policy in ("lru", "scratch_first"):
             result = super().finish_query(graph_id, algorithm)
-            result.update(state_switch_policy=self.policy, decisions=[], history_stats={
-                "cost_model": "frozen_v2_owner_recency",
-                "measured_recovery_seconds_used": False})
+            result.update(
+                state_switch_policy=self.policy,
+                decisions=[],
+                history_stats={
+                    "cost_model": "frozen_v2_owner_recency",
+                    "measured_recovery_seconds_used": False,
+                },
+            )
             return result
         begin = perf_counter()
         self.clock += 1
@@ -650,17 +772,25 @@ class StateSwitchController(ReceiptRetentionController):
         state = initial = self.inventory()
         checked_rows = self._begin_history(state, graph_id, algorithm)
         actions, decisions = [], []
-        counts = dict(full_inventory_exports=1, eviction_calls=0,
-                      receipt_device_rows=0, recheck_exports=0,
-                      skipped_empty_catalog_calls=0)
+        counts = dict(
+            full_inventory_exports=1,
+            eviction_calls=0,
+            receipt_device_rows=0,
+            recheck_exports=0,
+            skipped_empty_catalog_calls=0,
+        )
 
         def apply(selected_candidates, reason):
             nonlocal state
             selected = sorted(selected_candidates)
             before = state
             rows = {int(r["device_id"]): r for r in before["per_device"]}
-            requested = sorted({i for c in selected_candidates.values() for i in c["owner_ids"]})
-            predicted = sum(c["predicted_freed_bytes"] for c in selected_candidates.values())
+            requested = sorted(
+                {i for c in selected_candidates.values() for i in c["owner_ids"]}
+            )
+            predicted = sum(
+                c["predicted_freed_bytes"] for c in selected_candidates.values()
+            )
             receipt = self.evict(requested, selected)
             merged = merge_release_receipt(before, receipt, selected, self.devices)
             merged_rows = {int(r["device_id"]): r for r in merged["per_device"]}
@@ -668,26 +798,44 @@ class StateSwitchController(ReceiptRetentionController):
             for device in selected:
                 candidate = selected_candidates[device]
                 old_allocs = {a["allocation_id"] for a in rows[device]["allocations"]}
-                new_allocs = {a["allocation_id"] for a in merged_rows[device]["allocations"]}
+                new_allocs = {
+                    a["allocation_id"] for a in merged_rows[device]["allocations"]
+                }
                 removed_allocs = old_allocs - new_allocs
                 expected_allocs = set(candidate["predicted_allocation_ids"])
-                old_owners = {o["owner_id"] for o in rows[device]["owners"]
-                              if o["kind"] != "catalog"}
-                new_owners = {o["owner_id"] for o in merged_rows[device]["owners"]
-                              if o["kind"] != "catalog"}
-                actual = rows[device]["managed_resident_bytes"] - merged_rows[device]["managed_resident_bytes"]
+                old_owners = {
+                    o["owner_id"]
+                    for o in rows[device]["owners"]
+                    if o["kind"] != "catalog"
+                }
+                new_owners = {
+                    o["owner_id"]
+                    for o in merged_rows[device]["owners"]
+                    if o["kind"] != "catalog"
+                }
+                actual = (
+                    rows[device]["managed_resident_bytes"]
+                    - merged_rows[device]["managed_resident_bytes"]
+                )
                 difference = actual - candidate["predicted_freed_bytes"]
                 deltas[str(device)] = difference
-                if (difference or removed_allocs != expected_allocs
-                        or old_owners - new_owners != set(candidate["closure_owner_ids"])):
+                if (
+                    difference
+                    or removed_allocs != expected_allocs
+                    or old_owners - new_owners != set(candidate["closure_owner_ids"])
+                ):
                     raise RuntimeError(
-                        f"Closure prediction/receipt mismatch on device {device}: "
-                        f"bytes_delta={difference}, expected_allocs={sorted(expected_allocs)}, "
-                        f"actual_allocs={sorted(removed_allocs)}")
+                        f"Closure prediction/receipt mismatch on device {device}:"
+                        f" bytes_delta={difference},"
+                        f" expected_allocs={sorted(expected_allocs)},"
+                        f" actual_allocs={sorted(removed_allocs)}"
+                    )
                 row = merged_rows[device]
                 checked_rows[device] = row, validate_native_row(row)
             if receipt["released_bytes"] != predicted:
-                raise RuntimeError("Aggregate closure prediction differs from release receipt")
+                raise RuntimeError(
+                    "Aggregate closure prediction differs from release receipt"
+                )
             counts["eviction_calls"] += 1
             counts["receipt_device_rows"] += len(selected)
             if self.inventory_mode == "recheck":
@@ -695,22 +843,39 @@ class StateSwitchController(ReceiptRetentionController):
                 counts["full_inventory_exports"] += 1
                 counts["recheck_exports"] += 1
                 if _state_signature(merged) != _state_signature(checked):
-                    raise RuntimeError("Release receipt differs from fresh full inventory")
+                    raise RuntimeError(
+                        "Release receipt differs from fresh full inventory"
+                    )
                 merged = checked
             self._remember_removed(before, merged, selected)
-            actions.append(dict(
-                reason=reason, devices=selected, owner_ids=requested, receipt=receipt,
-                predicted_freed_bytes=predicted, freed_bytes=receipt["released_bytes"],
-                prediction_error_bytes=receipt["released_bytes"] - predicted,
-                per_device_prediction_error_bytes=deltas,
-                chosen_by_device={str(d): c for d, c in selected_candidates.items()}))
+            actions.append(
+                dict(
+                    reason=reason,
+                    devices=selected,
+                    owner_ids=requested,
+                    receipt=receipt,
+                    predicted_freed_bytes=predicted,
+                    freed_bytes=receipt["released_bytes"],
+                    prediction_error_bytes=receipt["released_bytes"] - predicted,
+                    per_device_prediction_error_bytes=deltas,
+                    chosen_by_device={
+                        str(d): c for d, c in selected_candidates.items()
+                    },
+                )
+            )
             state = merged
 
         if self.budgets is not None:
-            groups = [self.devices] if self.batch_devices else [[d] for d in self.devices]
+            groups = (
+                [self.devices] if self.batch_devices else [[d] for d in self.devices]
+            )
             for group in groups:
                 rows = {int(r["device_id"]): r for r in state["per_device"]}
-                over = [d for d in group if rows[d]["managed_resident_bytes"] > self.budgets[d]]
+                over = [
+                    d
+                    for d in group
+                    if rows[d]["managed_resident_bytes"] > self.budgets[d]
+                ]
                 trim = {}
                 for device in over:
                     prediction = _idle_prediction(rows[device])
@@ -722,48 +887,90 @@ class StateSwitchController(ReceiptRetentionController):
                     apply(trim, "idle_catalog")
                 while True:
                     rows = {int(r["device_id"]): r for r in state["per_device"]}
-                    over = [d for d in group if rows[d]["managed_resident_bytes"] > self.budgets[d]]
+                    over = [
+                        d
+                        for d in group
+                        if rows[d]["managed_resident_bytes"] > self.budgets[d]
+                    ]
                     if not over:
                         break
                     choices = {}
                     for device in over:
-                        deficit = rows[device]["managed_resident_bytes"] - self.budgets[device]
+                        deficit = (
+                            rows[device]["managed_resident_bytes"]
+                            - self.budgets[device]
+                        )
                         model = _BoundaryModel(rows[device], checked_rows.get(device))
                         menu = self._candidates(model, deficit)
                         if not menu:
                             raise RuntimeError(
                                 f"No legal owner release can satisfy device {device} "
-                                f"retained budget {self.budgets[device]}")
+                                f"retained budget {self.budgets[device]}"
+                            )
                         choices[device] = menu[0]
-                        decisions.append(dict(
-                            device=device, call=self.clock, deficit_bytes=deficit,
-                            policy=self.policy, chosen=menu[0], candidates=menu))
+                        decisions.append(
+                            dict(
+                                device=device,
+                                call=self.clock,
+                                deficit_bytes=deficit,
+                                policy=self.policy,
+                                chosen=menu[0],
+                                candidates=menu,
+                            )
+                        )
                     apply(choices, self.policy)
-            if any(r["managed_resident_bytes"] > self.budgets[r["device_id"]]
-                   for r in state["per_device"]):
+            if any(
+                r["managed_resident_bytes"] > self.budgets[r["device_id"]]
+                for r in state["per_device"]
+            ):
                 raise RuntimeError("Final per-device retention budget violated")
-        self._last_live = {o["owner_id"] for r in state["per_device"] for o in r["owners"]}
+        self._last_live = {
+            o["owner_id"] for r in state["per_device"] for o in r["owners"]
+        }
         self.last_use = {i: t for i, t in self.last_use.items() if i in self._last_live}
         return dict(
-            before_retention=initial, after_retention=state, actions=actions,
-            decisions=decisions, history_stats=self._history_stats(),
+            before_retention=initial,
+            after_retention=state,
+            actions=actions,
+            decisions=decisions,
+            history_stats=self._history_stats(),
             controller_seconds=perf_counter() - begin,
-            retention_policy=self.policy, state_switch_policy=self.policy,
+            retention_policy=self.policy,
+            state_switch_policy=self.policy,
             budgets=self.budgets,
-            controller_version=("declared_next_use_v1" if self._upcoming
-                                else "state_switch_v2_closure_lru"),
-            inventory_mode=self.inventory_mode, batch_devices=self.batch_devices,
+            controller_version=(
+                "declared_next_use_v1"
+                if self._upcoming
+                else "state_switch_v2_closure_lru"
+            ),
+            inventory_mode=self.inventory_mode,
+            batch_devices=self.batch_devices,
             control_counts=counts,
-            budget_scope="Completed-query retained native views, workspaces and catalog; not transient or total CUDA peak",
-            accounting_contract="Fresh full inventory per query; exact native receipts and closure predictions; exclusive session lock",
+            budget_scope=(
+                "Completed-query retained native views, workspaces and catalog; not"
+                " transient or total CUDA peak"
+            ),
+            accounting_contract=(
+                "Fresh full inventory per query; exact native receipts and closure"
+                " predictions; exclusive session lock"
+            ),
         )
 
 
 class StateSwitchSession(ManagedNativeSession):
     """Same frozen native query/output path, with an independent new controller."""
 
-    def __init__(self, cpp, manifests, *, devices=(0,), budgets=None,
-                 policy="closure", inventory_mode="receipt", batch_devices=False):
+    def __init__(
+        self,
+        cpp,
+        manifests,
+        *,
+        devices=(0,),
+        budgets=None,
+        policy="closure",
+        inventory_mode="receipt",
+        batch_devices=False,
+    ):
         manifests = dict(manifests)
         bindings = {}
         for manifest in manifests.values():
@@ -772,22 +979,42 @@ class StateSwitchSession(ManagedNativeSession):
             identity = (str(graph["id"]), int(graph.get("generation", 0)))
             digest = hashlib.sha256(payload).hexdigest()
             if identity in bindings and bindings[identity] != digest:
-                raise ValueError("Different manifests share the same native graph identity")
+                raise ValueError(
+                    "Different manifests share the same native graph identity"
+                )
             bindings[identity] = digest
         controller = StateSwitchController(
-            cpp, devices, budgets, policy=policy, inventory_mode=inventory_mode,
-            batch_devices=batch_devices, graph_bindings=bindings)
+            cpp,
+            devices,
+            budgets,
+            policy=policy,
+            inventory_mode=inventory_mode,
+            batch_devices=batch_devices,
+            graph_bindings=bindings,
+        )
         super().__init__(
-            cpp, manifests, devices=devices, budgets=budgets,
+            cpp,
+            manifests,
+            devices=devices,
+            budgets=budgets,
             retention="scratch_first" if policy == "scratch_first" else "lru",
-            inventory_mode=inventory_mode, batch_devices=batch_devices)
+            inventory_mode=inventory_mode,
+            batch_devices=batch_devices,
+        )
         self.controller = controller
 
     def capability_descriptor(self):
         descriptor = super().capability_descriptor()
         return replace(
             descriptor,
-            control_routes=descriptor.control_routes + (
-                "allocation_holder_closure", "bounded_history_request_demand",
-                "optional_semantic_refault_ghosts"),
-            qualification="CPU closure/history semantics and each native GPU cohort must be reported separately")
+            control_routes=descriptor.control_routes
+            + (
+                "allocation_holder_closure",
+                "bounded_history_request_demand",
+                "optional_semantic_refault_ghosts",
+            ),
+            qualification=(
+                "CPU closure/history semantics and each native GPU cohort must be"
+                " reported separately"
+            ),
+        )

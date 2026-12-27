@@ -1,8 +1,10 @@
 """Ordinary EasyGraph edits keep topology and unrelated columns reusable."""
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
+
 from easygraph.gpu import _prepared_graph as views
 from easygraph.gpu._cooperative_cuda import UnsupportedInput
 from easygraph.utils.exception import EasyGraphError
@@ -180,7 +182,7 @@ def test_native_edited_arcs_checks_the_row_and_edge_identity():
 
     np.testing.assert_array_equal(locate([0, 1, 1], [1], [0]), [0])
     for ptr, col, ids in [
-        ([0, 1], [1], [0]),     # missing endpoint
+        ([0, 1], [1], [0]),  # missing endpoint
         ([0, 0, 1], [1], [0]),  # empty row
         ([0, 2, 2], [1], [0]),  # row extends past the column
         ([0, 1, 1], [0], [0]),  # past the last neighbor

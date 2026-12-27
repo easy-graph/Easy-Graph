@@ -13,12 +13,14 @@ _COL = np.array([3, 4, 2, 1, 0], dtype=np.int32)
 _REQUEST = [4, 0, 5, 4, 1, 3, 0]
 _ORDER = [4, 0, 5, 1, 3]
 _METRICS = ["effective_size", "efficiency", "constraint", "hierarchy"]
-_ALL = np.array([
-    [2, 1, 1, 1, 1, np.nan],
-    [2 / 3, 0.5, 0.5, 0.5, 1, np.nan],
-    [5 / 9, 1, 1, 1, 1, np.nan],
-    [1 + 0.8 * np.log2(0.8) + 0.2 * np.log2(0.2), 0, 0, 0, 0, 0],
-])
+_ALL = np.array(
+    [
+        [2, 1, 1, 1, 1, np.nan],
+        [2 / 3, 0.5, 0.5, 0.5, 1, np.nan],
+        [5 / 9, 1, 1, 1, 1, np.nan],
+        [1 + 0.8 * np.log2(0.8) + 0.2 * np.log2(0.2), 0, 0, 0, 0, 0],
+    ]
+)
 _EXPECTED = _ALL[:, _ORDER]
 
 
@@ -52,6 +54,7 @@ def test_public_selection_keeps_labels_and_warns_for_missing_nodes(
     labeled_graph, name, expected
 ):
     import easygraph as eg
+
     from easygraph._gpu_context import call_without_gpu
 
     call_without_gpu(
@@ -97,7 +100,9 @@ def test_public_efficiency_borrows_native_session(
         _check_public_selection(labeled_graph, eg.efficiency, _EXPECTED[1])
         assert calls == [devices]
         graph = labeled_graph.cpp()
-        for metric, scores in zip((eg.effective_size, eg.efficiency, eg.constraint), _ALL):
+        for metric, scores in zip(
+            (eg.effective_size, eg.efficiency, eg.constraint), _ALL
+        ):
             with pytest.warns(UserWarning, match="absent"):
                 rows = metric(graph, nodes=[7, "absent", "7", 7, ("center", 0)])
             np.testing.assert_allclose(
@@ -146,11 +151,15 @@ def test_partitioned_metric_rows_and_ownership(runtime):
         single = getattr(cpp, "cpp_egmgpu_partitioned_" + name)
         result = single(graph, _REQUEST, result_format="dense")
         assert result["values_dense"].shape == (len(_ORDER),)
-        np.testing.assert_allclose(result["values_dense"], expected, rtol=1e-12, atol=1e-12)
+        np.testing.assert_allclose(
+            result["values_dense"], expected, rtol=1e-12, atol=1e-12
+        )
         for output in (plain, diag):
             row = output["values"][name]
             assert list(row) == _ORDER
-            np.testing.assert_allclose(list(row.values()), expected, rtol=1e-12, atol=1e-12)
+            np.testing.assert_allclose(
+                list(row.values()), expected, rtol=1e-12, atol=1e-12
+            )
     empty = fused(graph, [], return_diagnostics=True)
     assert empty["values_dense"].shape == (4, 0)
     assert empty["kernel_launches"] == empty["result_gather_bytes"] == 0
@@ -246,4 +255,6 @@ def test_replicated_devices_and_degrees_follow_the_snapshot(runtime):
     np.testing.assert_array_equal(result["nodes_dense"], _ORDER)
     np.testing.assert_allclose(result["values_dense"], _EXPECTED[1], rtol=1e-12)
     result["values_dense"].fill(-1)
-    np.testing.assert_allclose(list(result["values"].values()), _EXPECTED[1], rtol=1e-12)
+    np.testing.assert_allclose(
+        list(result["values"].values()), _EXPECTED[1], rtol=1e-12
+    )

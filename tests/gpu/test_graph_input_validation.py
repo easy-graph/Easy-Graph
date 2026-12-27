@@ -1,7 +1,8 @@
 """A None endpoint must not change topology or subsequent queries."""
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 
 @pytest.mark.parametrize("constructor", [eg.Graph, eg.DiGraph])

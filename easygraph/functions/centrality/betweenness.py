@@ -359,7 +359,11 @@ def _weighted_search(G, source, weight, *, exact=False, predecessors=True, repla
                         vw_dist = rational(dist) + rational(cost)
                         if check_mixed:
                             affected.add(w)
-                    elif check_mixed and vw_dist >= tick_limit and lost_tick(dist, cost, vw_dist):
+                    elif (
+                        check_mixed
+                        and vw_dist >= tick_limit
+                        and lost_tick(dist, cost, vw_dist)
+                    ):
                         # Keep even rejected candidates. Their exact prefix may win.
                         rounded.add(w)
                         if kind is int or type(dist) is int:
@@ -390,7 +394,9 @@ def _weighted_search(G, source, weight, *, exact=False, predecessors=True, repla
                 if children[v] == 0:
                     S.append(v)
         if len(S) != len(D):
-            raise ValueError("Betweenness is undefined on a zero-cost shortest-path cycle")
+            raise ValueError(
+                "Betweenness is undefined on a zero-cost shortest-path cycle"
+            )
         S.reverse()
     elif predecessors:
         S = list(D)

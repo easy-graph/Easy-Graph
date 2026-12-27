@@ -112,7 +112,14 @@ def from_coo(
                 raise ValueError("Supply two endpoint columns or a (2, m) edge_index")
             sources, targets = pairs
     return _assemble_columns(
-        sources, targets, weights, num_nodes, directed, duplicates, minimum, private=False
+        sources,
+        targets,
+        weights,
+        num_nodes,
+        directed,
+        duplicates,
+        minimum,
+        private=False,
     )
 
 
@@ -163,7 +170,12 @@ def _assemble_columns(
                 row, col, cost, loops, summary = pair
                 graph = CSRGraph.__new__(CSRGraph)
                 graph._initialize(
-                    row, col, cost, False, None, private=True,
+                    row,
+                    col,
+                    cost,
+                    False,
+                    None,
+                    private=True,
                     mirrored=(loops, summary),
                 )
                 return graph

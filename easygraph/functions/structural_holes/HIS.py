@@ -1,4 +1,5 @@
 import math
+
 from itertools import combinations
 from typing import List
 
@@ -7,6 +8,7 @@ import numpy as np
 from easygraph.utils.decorators import not_implemented_for
 
 from ._communities import known_communities
+
 
 __all__ = ["get_structural_holes_HIS"]
 

@@ -5,6 +5,7 @@ import numpy as np
 from ._operations import EGO_NAMES
 from ._operations import ego_names
 
+
 ARGUMENTS = {
     "bc": {"weight", "sources", "n_workers", "normalized", "endpoints"},
     "closeness": {"weight", "sources", "n_workers"},

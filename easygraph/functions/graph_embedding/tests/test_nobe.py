@@ -3,11 +3,12 @@ import unittest
 from importlib import import_module
 from unittest.mock import patch
 
-import easygraph as eg
-import easygraph.functions.graph_embedding as fn
 import numpy as np
 
 from scipy.sparse.linalg import eigs
+
+import easygraph as eg
+import easygraph.functions.graph_embedding as fn
 
 
 nobe = import_module("easygraph.functions.graph_embedding.NOBE")

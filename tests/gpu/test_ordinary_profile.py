@@ -5,8 +5,11 @@ import numpy as np
 import pytest
 
 import easygraph as eg
-from easygraph.gpu import _planner, _prepared_graph
-from easygraph.gpu._prepared_graph import DeviceViews, PreparedGraph
+
+from easygraph.gpu import _planner
+from easygraph.gpu import _prepared_graph
+from easygraph.gpu._prepared_graph import DeviceViews
+from easygraph.gpu._prepared_graph import PreparedGraph
 
 
 @pytest.mark.parametrize("kind", [eg.Graph, eg.DiGraph])
@@ -15,6 +18,7 @@ def test_ordinary_profile_reuse_mutation_and_observed_distance(kind, monkeypatch
     g.add_edges_from([(0, 0), (0, 1), (1, 2), (2, 3)])
     first = eg.gpu.graph_profile(g)
     with monkeypatch.context() as m:
+
         def no_second_scan(*args):
             pytest.fail("unchanged graph was scanned again")
 
@@ -83,7 +87,9 @@ def test_interrupted_node_and_edge_stream_updates_views(kind):
 
 @pytest.mark.parametrize("kind", [eg.Graph, eg.DiGraph])
 @pytest.mark.parametrize("label", [int, str, np.int32, np.uint64, lambda i: ("k", i)])
-def test_sampled_positions_do_not_assume_dense_or_sorted_labels(kind, label, monkeypatch):
+def test_sampled_positions_do_not_assume_dense_or_sorted_labels(
+    kind, label, monkeypatch
+):
     g = kind()
     n = 2081
     keys = [label((17 * i) % n) for i in range(n)]
@@ -120,7 +126,9 @@ def test_custom_order_and_untracked_mutations_do_not_reuse_profile():
 
 @pytest.mark.parametrize("kind", [eg.Graph, eg.DiGraph])
 @pytest.mark.parametrize("with_attrs", [False, True])
-def test_separate_edge_columns_preserve_rows_indices_and_owner(kind, with_attrs, monkeypatch):
+def test_separate_edge_columns_preserve_rows_indices_and_owner(
+    kind, with_attrs, monkeypatch
+):
     from easygraph.classes._native_graphs import _cpp
 
     g, reference = kind(), kind()
@@ -137,6 +145,7 @@ def test_separate_edge_columns_preserve_rows_indices_and_owner(kind, with_attrs,
     seen = []
     method = getattr(_cpp, "_graph_build_pairs", None)
     if method is not None:
+
         def build(*args):
             result = method(*args)
             seen.append(result)
@@ -237,8 +246,9 @@ def test_external_listeners_keep_individual_attribute_notifications(kind):
 
 
 def test_existing_pair_validation_is_atomic_and_preserves_mixed_batches():
-    from easygraph.classes.graph import _CacheAwareEdgeAttrDict
     from weakref import ref
+
+    from easygraph.classes.graph import _CacheAwareEdgeAttrDict
 
     g = eg.Graph()
     edges = [(i, i + 1) for i in range(128)]

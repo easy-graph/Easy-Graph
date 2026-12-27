@@ -1,6 +1,7 @@
 from easygraph.utils import not_implemented_for
 from easygraph.utils.mapped_queue import MappedQueue
 
+
 __all__ = ["greedy_modularity_communities"]
 
 

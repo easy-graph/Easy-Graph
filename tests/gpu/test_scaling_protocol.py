@@ -2,6 +2,7 @@
 
 import json
 import sys
+
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -21,9 +22,18 @@ def run(monkeypatch):
 
     def invoke(backend, *args):
         path = Path(folder) / "measurement.json"
-        monkeypatch.setattr(sys, "argv", [
-            "gpu_scaling", "--backend", backend, "--output", str(path), *args,
-        ])
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "gpu_scaling",
+                "--backend",
+                backend,
+                "--output",
+                str(path),
+                *args,
+            ],
+        )
         scaling.main()
         return json.loads(path.read_text())
 
@@ -34,7 +44,7 @@ def run(monkeypatch):
 @pytest.mark.parametrize("nodes, op", [("1", "BFS"), ("2", "BFS"), ("1", "Efficiency")])
 def test_small_circulant_single_operator(run, nodes, op):
     report = run("cpu", "--graph", "circulant", "--nodes", nodes, "--only", op)
-    row, = report["rows"]
+    (row,) = report["rows"]
     assert row["function"] == op and row["correct"]
     assert not report["kernel_activity_verified"]
 
@@ -43,7 +53,9 @@ def test_small_circulant_single_operator(run, nodes, op):
 def activity(monkeypatch):
     # Deliver a completed kernel on each specified device during a capture.
     events = MagicMock(enabled=False)
-    events.activity_register_callbacks = lambda start, done: setattr(events, "done", done)
+    events.activity_register_callbacks = lambda start, done: setattr(
+        events, "done", done
+    )
     events.activity_enable = lambda kind: setattr(events, "enabled", True)
     events.activity_disable = lambda kind: setattr(events, "enabled", False)
     events.ActivityKind.CONCURRENT_KERNEL = 1
@@ -52,15 +64,21 @@ def activity(monkeypatch):
 
     def emit(*devices):
         if events.enabled:
-            events.done([SimpleNamespace(kind=1, device_id=d, start=1, end=2) for d in devices])
+            events.done(
+                [SimpleNamespace(kind=1, device_id=d, start=1, end=2) for d in devices]
+            )
 
     return emit
 
 
 def test_replay_rejects_another_solver_on_same_device(monkeypatch, activity):
-    decision = dict(backend="cooperative", operation="bfs", devices=(0,), solver="compiled_csr")
+    decision = dict(
+        backend="cooperative", operation="bfs", devices=(0,), solver="compiled_csr"
+    )
     row = dict(function="BFS", decision=decision, correct=False)
-    monkeypatch.setattr(scaling.eg.gpu, "last_execution", lambda: dict(decision, solver="bfs"))
+    monkeypatch.setattr(
+        scaling.eg.gpu, "last_execution", lambda: dict(decision, solver="bfs")
+    )
 
     def replay():
         activity(0)
@@ -91,13 +109,20 @@ def test_auto_pins_the_chosen_devices_through_replay(run, monkeypatch, activity)
         return {0: 0}
 
     def receipt():
-        return dict(backend="cooperative", operation="bfs", devices=calls[-1], solver="compiled_csr")
+        return dict(
+            backend="cooperative",
+            operation="bfs",
+            devices=calls[-1],
+            solver="compiled_csr",
+        )
 
     monkeypatch.setattr(scaling.eg.gpu, "use", use)
     monkeypatch.setattr(scaling.eg.gpu, "last_execution", receipt)
-    monkeypatch.setattr(scaling, "public_cases", lambda *a: [("BFS", bfs, lambda: {0: 0}, dict)])
+    monkeypatch.setattr(
+        scaling, "public_cases", lambda *a: [("BFS", bfs, lambda: {0: 0}, dict)]
+    )
     report = run("auto", "--profile")
-    row, = report["rows"]
+    (row,) = report["rows"]
     assert report["count"] is None and report["kernel_activity_verified"]
     assert len(row["wall_ms"]) == 6 and set(calls) == {(2,)}
     assert row["decision"]["devices"] == [2] and row["kernel_counts"] == {"2": 1}
@@ -114,9 +139,13 @@ def test_legacy_host_policy_and_unverified_timing(run, monkeypatch, activity):
     from easygraph.utils import gpu_adaptive_policy
 
     topology = dict(runtime_available=True, devices=[dict(device_id=i) for i in (0, 1)])
-    monkeypatch.setitem(sys.modules, "cpp_easygraph", SimpleNamespace(
-        cpp_egmgpu_probe_topology=lambda: topology,
-    ))
+    monkeypatch.setitem(
+        sys.modules,
+        "cpp_easygraph",
+        SimpleNamespace(
+            cpp_egmgpu_probe_topology=lambda: topology,
+        ),
+    )
     monkeypatch.setattr(_gpu_context, "require_cuda_visibility", lambda: None)
     monkeypatch.setenv("EASYGRAPH_GPU_ADAPTIVE_POLICY", "1")
     monkeypatch.setenv("EASYGRAPH_GPU_SCC_HOST_ENABLE", "1")
@@ -131,9 +160,13 @@ def test_legacy_host_policy_and_unverified_timing(run, monkeypatch, activity):
             activity(0)
         return [{0}]
 
-    monkeypatch.setattr(scaling, "public_cases", lambda *a: [("SCC", scc, lambda: [[0]], scaling.groups)])
+    monkeypatch.setattr(
+        scaling,
+        "public_cases",
+        lambda *a: [("SCC", scc, lambda: [[0]], scaling.groups)],
+    )
     report = run("legacy")
-    row, = report["rows"]
+    (row,) = report["rows"]
     assert row["correct"] and not report["kernel_activity_verified"]
     assert report["count"] is None and not row["gpu_verified"]
     with pytest.raises(SystemExit, match="2"):
@@ -145,5 +178,5 @@ def test_legacy_host_policy_and_unverified_timing(run, monkeypatch, activity):
     kernels = iter([True, True, True])
     report = run("legacy", "--profile", "--repeats", "2")
     assert report["count"] == 1 and report["kernel_activity_verified"]
-    row, = report["rows"]
+    (row,) = report["rows"]
     assert row["gpu_verified"] and row["sample_kernel_counts"] == [{"0": 1}] * 3

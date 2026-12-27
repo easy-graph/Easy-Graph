@@ -1,4 +1,5 @@
 import unittest
+
 from importlib.util import find_spec
 
 import easygraph as eg
@@ -41,6 +42,7 @@ class TestMetricInputs(unittest.TestCase):
 
     def test_seeded_influence_handles_strings_isolates_and_disconnected_seeds(self):
         import random
+
         from easygraph.functions.structural_holes.SHII_metric import (
             structural_hole_influence_index as compatibility,
         )
@@ -60,7 +62,9 @@ class TestMetricInputs(unittest.TestCase):
                     g, ["hub", "0", 900], groups, mode, seedRatio=1, **opts
                 )
             self.assertEqual(actual, {"hub": 0.5, 900: 0.0})
-            variant = compatibility(g, ["hub"], groups, mode, seedRatio=1, variant=True, **opts)
+            variant = compatibility(
+                g, ["hub"], groups, mode, seedRatio=1, variant=True, **opts
+            )
             self.assertEqual(variant, {"hub": 1.0})
             self.assertEqual(
                 compatibility(g, ["hub"], groups, mode, **opts),

@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+
 from contextlib import contextmanager
 from dataclasses import FrozenInstanceError
 from pathlib import Path
@@ -13,6 +14,7 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _cooperative
 from easygraph.gpu._allocation_report import _native
 from easygraph.gpu._retained_views import DeviceViews
@@ -39,19 +41,28 @@ def _inventory():
 
     owners = [
         dict(
-            owner_id=key, kind=kind, graph_id="do-not-include", device_id=3,
-            active_leases=int(key == "Y"), parent_owner_id="X" if key == "Z" else "",
+            owner_id=key,
+            kind=kind,
+            graph_id="do-not-include",
+            device_id=3,
+            active_leases=int(key == "Y"),
+            parent_owner_id="X" if key == "Z" else "",
         )
         for key, kind in zip("XYZC", ("view", "view", "workspace", "catalog"))
     ]
     rows = [
-        alloc("ptr1", 11, "X"), alloc("ptr2", 13, "CZ"), alloc("ptr3", 17, "C"),
-        alloc("ptr4", 19, "XY"), alloc("ptr5", 23, "XYZC"),
+        alloc("ptr1", 11, "X"),
+        alloc("ptr2", 13, "CZ"),
+        alloc("ptr3", 17, "C"),
+        alloc("ptr4", 19, "XY"),
+        alloc("ptr5", 23, "XYZC"),
     ]
     return dict(
         managed_resident_bytes=83,
         per_device=[
-            dict(device_id=3, owners=owners, allocations=rows, managed_resident_bytes=83)
+            dict(
+                device_id=3, owners=owners, allocations=rows, managed_resident_bytes=83
+            )
         ],
     )
 
@@ -64,7 +75,7 @@ def test_native_shared_owners_and_idle_catalog_accounting():
     with eg.gpu.Session(backend, kind="native") as session:
         report = eg.gpu.memory_report(session)
     assert report.bytes == 83 and not report.at_completion
-    d, = report.devices
+    (d,) = report.devices
     assert d == eg.gpu.DeviceMemory(3, 83, 5, 24, 42, 17, 65, 42)
     assert "do-not-include" not in json.dumps(report.to_dict())
     assert "ptr" not in str(report)
@@ -117,7 +128,9 @@ def test_repeated_snapshots_track_aliases_and_busy_readers(monkeypatch):
     monkeypatch.setattr(_cooperative, "current", lambda: SimpleNamespace(cache=cache))
 
     def snapshot():
-        return _cooperative.cache_info(allocations=True)["allocation_summary"]["devices"][0]
+        return _cooperative.cache_info(allocations=True)["allocation_summary"][
+            "devices"
+        ][0]
 
     first, second = object(), object()
     cache.get(first, None, 0, "a", lambda: _block(15, 64))
@@ -189,7 +202,11 @@ def test_native_workflow_inventory_before_session_close(devices):
         pytest.skip("CUDA devices required")
     graph = eg.gpu.from_csr([0, 2, 3, 4, 4], [1, 2, 2, 3], [2, 1, 1, 1])
     run = graph.run(
-        "q3", source=0, backend="native", devices=devices, rank_start="resident",
+        "q3",
+        source=0,
+        backend="native",
+        devices=devices,
+        rank_start="resident",
         updates=[[(0, 2, 4)], [(0, 2, 1)]],
     )
     assert [s.operation for s in run.steps] == ["bfs", "sssp", "wcc", "pr"] * 2
@@ -208,7 +225,9 @@ def test_parallel_w1_accounting_preserves_device_ids_and_empty_branch(monkeypatc
 
     def arm(device, size):
         scope = DeviceViews(2048)
-        monkeypatch.setattr(_cooperative, "current", lambda: SimpleNamespace(cache=scope))
+        monkeypatch.setattr(
+            _cooperative, "current", lambda: SimpleNamespace(cache=scope)
+        )
         if size:
             scope.get(object(), None, device, "view", lambda: _block(21317, size))
         return _cooperative.cache_info(allocations=True)
@@ -234,15 +253,18 @@ def test_native_execution_captures_one_terminal_inventory(monkeypatch):
     )
     events = []
     managed = dict(
-        after_retention={"managed_resident_bytes": 83}, actions=[],
-        new_input_bytes=83, reused_input_bytes=0,
+        after_retention={"managed_resident_bytes": 83},
+        actions=[],
+        new_input_bytes=83,
+        reused_input_bytes=0,
     )
 
     def query(handle, method, args):
         assert (handle, method, args) == ("g", "bfs", {"source": 0})
         events.append("query")
         return SimpleNamespace(
-            values=np.arange(3, dtype=float), backend_metrics={"resource_management": managed}
+            values=np.arange(3, dtype=float),
+            backend_metrics={"resource_management": managed},
         )
 
     def inventory():
@@ -285,10 +307,14 @@ for key in ("numpy", "cupy", "torch", "scipy", "cpp_easygraph",
     assert key not in sys.modules, key
 """
     env = dict(os.environ, PYTHONPATH=str(Path(eg.__file__).resolve().parent.parent))
-    subprocess.run([sys.executable, "-SB", "-c", script], cwd=tmp_path, env=env, check=True)
+    subprocess.run(
+        [sys.executable, "-SB", "-c", script], cwd=tmp_path, env=env, check=True
+    )
 
 
-def test_graph_collection_during_reporting_does_not_publish_stale_ownership(monkeypatch):
+def test_graph_collection_during_reporting_does_not_publish_stale_ownership(
+    monkeypatch,
+):
     from easygraph.gpu import _allocation_report as memory
 
     with eg.gpu.use(cache_bytes=4096):

@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _native_run
 from easygraph.gpu._free_memory import InputStorage
 from easygraph.gpu.session import Session
@@ -52,10 +53,15 @@ def test_native_input_storage_is_physical_and_generation_aware():
 
 def native_run(monkeypatch, requests, devices=(2, 5)):
     graph = eg.gpu.from_csr([0, 1, 2], [1, 0], [2.0, 3.0])
-    base = SimpleNamespace(nodes=range(2), index=int, _native=SimpleNamespace(directed=True))
+    base = SimpleNamespace(
+        nodes=range(2), index=int, _native=SimpleNamespace(directed=True)
+    )
     answers = {
-        "bfs": [0, 1], "sssp": [0, 2], "wcc": [0, 0],
-        "pr": [0.5, 0.5], "weighted_pr": [0.5, 0.5],
+        "bfs": [0, 1],
+        "sssp": [0, 2],
+        "wcc": [0, 0],
+        "pr": [0.5, 0.5],
+        "weighted_pr": [0.5, 0.5],
     }
     routes = {op: "g" for op in answers}
     monkeypatch.setattr(
@@ -78,7 +84,8 @@ def native_run(monkeypatch, requests, devices=(2, 5)):
         )
 
     session = SimpleNamespace(
-        query=query, inventory=lambda: {"managed_resident_bytes": 3072, "per_device": []}
+        query=query,
+        inventory=lambda: {"managed_resident_bytes": 3072, "per_device": []},
     )
     monkeypatch.setattr(Session, "native", lambda *a, **kw: nullcontext(session))
     sequence = [
@@ -86,7 +93,11 @@ def native_run(monkeypatch, requests, devices=(2, 5)):
         for op, _ in requests
     ]
     run = graph.run(
-        sequence, source=0, output="array", devices=devices, backend="native",
+        sequence,
+        source=0,
+        output="array",
+        devices=devices,
+        backend="native",
         transfer_cache_bytes=128,
     )
     assert next(pending, None) is None
@@ -98,29 +109,46 @@ def native_run(monkeypatch, requests, devices=(2, 5)):
 
 def test_partition_exchange_uses_payload_receipts_and_preserves_unknowns(monkeypatch):
     wcc = dict(
-        communication_backend="host_staging", physical_transfer_bytes=32,
+        communication_backend="host_staging",
+        physical_transfer_bytes=32,
         wire_saved_bytes=16,
     )
     bfs = dict(
-        communication_backend="peer_to_peer", physical_transfer_bytes=45,
-        payload_transfer_bytes=40, control_transfer_bytes=5,
+        communication_backend="peer_to_peer",
+        physical_transfer_bytes=45,
+        payload_transfer_bytes=40,
+        control_transfer_bytes=5,
     )
     halo = dict(
-        communication_backend="nccl", nccl_halo_active=True,
-        nccl_halo_remote_logical_bytes=130, host_staging_bytes=0, peer_to_peer_bytes=0,
+        communication_backend="nccl",
+        nccl_halo_active=True,
+        nccl_halo_remote_logical_bytes=130,
+        host_staging_bytes=0,
+        peer_to_peer_bytes=0,
     )
     # A scalar collective can coexist with staged halo copies.
     staged = dict(
-        communication_backend="nccl", nccl_halo_active=False,
-        host_staging_bytes=54, peer_to_peer_bytes=0,
+        communication_backend="nccl",
+        nccl_halo_active=False,
+        host_staging_bytes=54,
+        peer_to_peer_bytes=0,
     )
     zero = dict(communication_backend="peer_to_peer", payload_transfer_bytes=0)
-    run = native_run(monkeypatch, [
-        ("wcc", wcc), ("bfs", bfs), ("pr", halo), ("pr", staged),
-        ("bfs", zero), ("bfs", {}),
-    ])
+    run = native_run(
+        monkeypatch,
+        [
+            ("wcc", wcc),
+            ("bfs", bfs),
+            ("pr", halo),
+            ("pr", staged),
+            ("bfs", zero),
+            ("bfs", {}),
+        ],
+    )
     assert [s.peer_payload_bytes for s in run.steps if s.operation == "bfs"] == [
-        45 - 5, 0, None
+        45 - 5,
+        0,
+        None,
     ]
     assert run.steps[0].staged_payload_bytes == run.steps[0].wcc_copy_saved_bytes == 32
     assert run.steps[2].collective_delivery_bytes == 130
@@ -132,7 +160,9 @@ def test_partition_exchange_uses_payload_receipts_and_preserves_unknowns(monkeyp
     assert run.cache["collective_delivery_bytes"] == 130
     assert run.cache["wcc_copy_saved_bytes"] == 32
 
-    single = native_run(monkeypatch, [("sssp", dict(zero, payload_transfer_bytes=512))], (2,))
+    single = native_run(
+        monkeypatch, [("sssp", dict(zero, payload_transfer_bytes=512))], (2,)
+    )
     assert single.steps[0].peer_payload_bytes is None
     assert "peer_payload_bytes" not in single.cache
 
@@ -144,11 +174,14 @@ def test_digest_traffic_excludes_reused_pages(monkeypatch, reused):
         digest_reused_bytes_first_prepare=reused,
         digest_d2h_bytes_first_prepare=64,
     )
-    run = native_run(monkeypatch, [
-        ("weighted_pr", dict(first, host_view_cache_hit=False)),
-        ("weighted_pr", dict(first, host_view_cache_hit=True)),
-        ("weighted_pr", {}),
-    ])
+    run = native_run(
+        monkeypatch,
+        [
+            ("weighted_pr", dict(first, host_view_cache_hit=False)),
+            ("weighted_pr", dict(first, host_view_cache_hit=True)),
+            ("weighted_pr", {}),
+        ],
+    )
     for key, expected in (
         ("digest_h2d_bytes", 8192 - reused),
         ("digest_reused_bytes", reused),
@@ -165,11 +198,13 @@ def test_rank_traffic_separates_reuse_from_transfers(monkeypatch):
         5: {"rank_sum_patch_h2d_bytes": 24, "patch_h2d_bytes": 60},
     }
     first = dict(
-        initial_rank_h2d_bytes=0, initial_rank_resident_bytes=0,
+        initial_rank_h2d_bytes=0,
+        initial_rank_resident_bytes=0,
         native_dynamic_patch={"per_device_delta": full},
     )
     second = dict(
-        initial_rank_h2d_bytes=0, initial_rank_resident_bytes=16,
+        initial_rank_h2d_bytes=0,
+        initial_rank_resident_bytes=16,
         native_dynamic_patch={"per_device_delta": changes},
     )
     run = native_run(monkeypatch, [("weighted_pr", first), ("weighted_pr", second)])
@@ -204,14 +239,19 @@ def test_packed_weight_uploads_are_a_subset_and_host_usage_is_a_gauge(monkeypatc
         patch = {
             "per_device_delta": {
                 2: {
-                    "weight_full_h2d_bytes": 15, "transfer_packed_h2d_bytes": 15,
-                    "transfer_saved_h2d_bytes": 217, "transfer_pair_bytes": 15,
-                    "transfer_paired_values": 29, "transfer_packed_uploads": 1,
+                    "weight_full_h2d_bytes": 15,
+                    "transfer_packed_h2d_bytes": 15,
+                    "transfer_saved_h2d_bytes": 217,
+                    "transfer_pair_bytes": 15,
+                    "transfer_paired_values": 29,
+                    "transfer_packed_uploads": 1,
                     "transfer_cache_hits": i,
                 },
                 5: {
-                    "weight_full_h2d_bytes": 14, "transfer_packed_h2d_bytes": 12,
-                    "transfer_saved_h2d_bytes": 84, "transfer_packed_uploads": 1,
+                    "weight_full_h2d_bytes": 14,
+                    "transfer_packed_h2d_bytes": 12,
+                    "transfer_saved_h2d_bytes": 84,
+                    "transfer_packed_uploads": 1,
                 },
             },
             "after_counters": {
@@ -235,7 +275,9 @@ def test_packed_weight_uploads_are_a_subset_and_host_usage_is_a_gauge(monkeypatc
     assert state["peak_transfer_cache_bytes"] == 27
     assert "transfer_cache_bytes" not in state
     last = eg.gpu.last_execution()
-    assert last["transfer_cache_bytes"] == 26 and last["transfer_saved_h2d_bytes"] == 301
+    assert (
+        last["transfer_cache_bytes"] == 26 and last["transfer_saved_h2d_bytes"] == 301
+    )
 
 
 @pytest.mark.parametrize("size", [False, -1, 1.2, 2**63])
@@ -244,8 +286,12 @@ def test_upload_limit_must_be_explicit_native_and_bounded(size):
     graph.add_edge(1, 2)
     with pytest.raises(ValueError, match="transfer_cache_bytes"):
         eg.gpu.run(
-            graph, "bfs", source=1, backend="native",
-            transfer_cache_bytes=size, dry_run=True,
+            graph,
+            "bfs",
+            source=1,
+            backend="native",
+            transfer_cache_bytes=size,
+            dry_run=True,
         )
     with pytest.raises(ValueError, match="requires backend"):
         eg.gpu.run(graph, "bfs", source=1, transfer_cache_bytes=128, dry_run=True)

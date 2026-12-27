@@ -56,9 +56,7 @@ class test_random_network(unittest.TestCase):
         for swaps, neighbors in ((1, {2, 3, 4, 5}), (2, {1, 3, 4, 5})):
             # Pick the sole alternative for each swap, then keep the old endpoints.
             draws = iter([0] * swaps)
-            with patch.object(
-                random, "randrange", lambda stop: next(draws, stop - 1)
-            ):
+            with patch.object(random, "randrange", lambda stop: next(draws, stop - 1)):
                 G = eg.WS_Random(6, 2, 1)
             self.assertEqual(set(G[0]), neighbors)
             self.assertEqual(len(G.edges), 12)
@@ -109,7 +107,8 @@ class test_random_network(unittest.TestCase):
                     self.assertEqual(list(G1), list(range(n)))
                     self.assertEqual(G0.edges, [])
                     expected = {
-                        (u, v) for u, v in permutations(range(n), 2)
+                        (u, v)
+                        for u, v in permutations(range(n), 2)
                         if directed or u < v
                     }
                     self.assertEqual({(u, v) for u, v, _ in G1.edges}, expected)

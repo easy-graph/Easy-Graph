@@ -18,7 +18,6 @@ from zipfile import ZipFile
 from packaging.tags import parse_tag
 from packaging.utils import parse_sdist_filename
 from packaging.utils import parse_wheel_filename
-
 from scripts.build_cuda_wheel import check_cpu
 from scripts.wheel_smoke import POLICY
 from scripts.wheel_smoke import RESOURCES

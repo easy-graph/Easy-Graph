@@ -2,8 +2,9 @@ import unittest
 
 from importlib.util import find_spec
 
-import easygraph as eg
 import numpy as np
+
+import easygraph as eg
 
 from easygraph.exception import EasyGraphError
 

@@ -7,8 +7,9 @@ from ast import literal_eval
 from contextlib import contextmanager
 from textwrap import dedent
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 from easygraph.readwrite.gml import literal_destringizer
 from easygraph.readwrite.gml import literal_stringizer

@@ -15,8 +15,10 @@ def check(cp, device, require):
     from easygraph.gpu import _rank_rows as rows
 
     kernels = ("eg_rank_degrees", "eg_rank_seed", "eg_rank_normalize", "classify")
-    loaded = sum(bundle._BUNDLE.is_file() and bundle._load(device, name, False) is not None
-                 for name in kernels)
+    loaded = sum(
+        bundle._BUNDLE.is_file() and bundle._load(device, name, False) is not None
+        for name in kernels
+    )
     if require:
         assert loaded == len(kernels)
     from easygraph.gpu._prefix import inclusive
@@ -52,7 +54,9 @@ def check(cp, device, require):
         tile = np.where(degree[ids] > 2048, (degree[ids] + 511) // 512, 0)
         if tile.sum():
             np.testing.assert_array_equal(starts.get(), np.cumsum(np.r_[0, tile]))
-            np.testing.assert_array_equal(owners.get(), np.repeat(np.arange(len(ids)), tile))
+            np.testing.assert_array_equal(
+                owners.get(), np.repeat(np.arange(len(ids)), tile)
+            )
         else:
             assert starts is None and owners is None
         count += 1
@@ -61,18 +65,24 @@ def check(cp, device, require):
                 prior = cp.empty(n, dtype=cp.float64)
                 target = None if dtype is None else cp.empty(n, dtype=dtype)
                 weights = None if dtype is None else cp.asarray(factors)
-                x = (np.arange(n, dtype=np.float64) + 1) / (n + 3) if resume else np.full(n, 1.0 / n)
+                x = (
+                    (np.arange(n, dtype=np.float64) + 1) / (n + 3)
+                    if resume
+                    else np.full(n, 1.0 / n)
+                )
                 restart = cp.asarray(x) if resume else None
                 for stride in (1, 2):
-                    raw = cp.full(stride * n + 2, -9., dtype=cp.float64)
+                    raw = cp.full(stride * n + 2, -9.0, dtype=cp.float64)
                     v = raw[1:-1:stride]
                     prepare.seed(v, weights, target, prior=prior, restart=restart)
                     np.testing.assert_array_equal(v.get(), x)
                     np.testing.assert_array_equal(prior.get(), x)
                     if target is not None:
-                        np.testing.assert_array_equal(target.get(), (x * factors).astype(dtype))
+                        np.testing.assert_array_equal(
+                            target.get(), (x * factors).astype(dtype)
+                        )
                     prepare.normalize(v, 1.125)
-                    ref = np.full(stride * n + 2, -9.)
+                    ref = np.full(stride * n + 2, -9.0)
                     ref[1:-1:stride] = x / 1.125
                     np.testing.assert_array_equal(raw.get(), ref)
                     count += 1

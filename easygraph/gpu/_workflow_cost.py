@@ -13,9 +13,7 @@ def _relative(times):
     """Only immutable (cost, device IDs) pairs enter this cache."""
     ordered = sorted(times)
     best = max(ordered[0][0], 1.0e-12)
-    return tuple(
-        (frozenset(ids), max(t, 1.0e-12) / best) for t, ids in ordered
-    )
+    return tuple((frozenset(ids), max(t, 1.0e-12) / best) for t, ids in ordered)
 
 
 class Estimate:

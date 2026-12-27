@@ -5,8 +5,9 @@ import tempfile
 from pathlib import Path
 from xml.etree.ElementTree import fromstring
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 from easygraph.readwrite.graphml import GraphMLWriter
 from easygraph.utils import edges_equal
@@ -671,7 +672,9 @@ class TestReadGraphML(BaseGraphML):
           </graph>
         </graphml>"""
         assert eg.parse_graphml(xml).edges == [
-            ("a", "b", 1, {}), ("a", "b", 0, {"key": 0}), ("b", "a", 0, {})
+            ("a", "b", 1, {}),
+            ("a", "b", 0, {"key": 0}),
+            ("b", "a", 0, {}),
         ]
         edge = '<edge source="a" target="b" id="same"/>'
         with pytest.raises(eg.EasyGraphError, match="Duplicate edge key"):
@@ -1320,12 +1323,16 @@ def test_graphml_id_is_preserved(writer):
         assert all(key.get("attr.name") != "id" for key in xml.findall("{*}key"))
         fh.seek(0)
         H = eg.read_graphml(fh)
-        assert H.graph == G.graph == {
-            "id": "1",
-            "hi": "there",
-            "node_default": {"color": "red"},
-            "edge_default": {},
-        }
+        assert (
+            H.graph
+            == G.graph
+            == {
+                "id": "1",
+                "hi": "there",
+                "node_default": {"color": "red"},
+                "edge_default": {},
+            }
+        )
         assert H.nodes == G.nodes == {"a": {"color": "blue"}, "b": {}, "iso": {}}
         assert H.edges == G.edges == [("a", "b", {"weight": 0.5})]
     assert eg.parse_graphml("\n".join(eg.generate_graphml(G))).graph == G.graph

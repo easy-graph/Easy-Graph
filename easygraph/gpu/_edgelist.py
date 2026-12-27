@@ -4,8 +4,10 @@ import csv
 import gzip
 import io
 import os
+
 from contextlib import nullcontext
-from itertools import chain, islice
+from itertools import chain
+from itertools import islice
 from numbers import Real
 from operator import index
 
@@ -13,6 +15,7 @@ import numpy as np
 
 from ._coo import _assemble_columns
 from ._csr_input import validate_weights
+
 
 _BATCH = 65536
 _TEXT_BLOCK = 2 << 20
@@ -441,7 +444,8 @@ def from_edgelist(
     n = int(max(x.max(), y.max())) + 1 if len(x) else 0
     if num_nodes is None and n > max(2 * len(x), 1 << 20):
         raise ValueError(
-            "Sparse IDs would allocate many isolated vertices. Use relabel=True or provide num_nodes explicitly"
+            "Sparse IDs would allocate many isolated vertices. Use relabel=True or"
+            " provide num_nodes explicitly"
         )
     if maximum > (1 << 53) // max(1, n, num_nodes or 0):
         raise ValueError("Integer distance can exceed exact FP64 range")

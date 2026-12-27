@@ -2,12 +2,13 @@
 
 import gc
 import weakref
+
 from collections import UserDict
 
+import cpp_easygraph as cpp
 import numpy as np
 import pytest
 
-import cpp_easygraph as cpp
 import easygraph as eg
 
 
@@ -41,7 +42,11 @@ def load(request, tmp_path):
         weights = None if costs is None else np.array(costs, "f8")
         if request.param == "arrays":
             return cpp.cpp_graph_from_csr_arrays(
-                row, col, directed=directed, weights=weights, weight_key="cost",
+                row,
+                col,
+                directed=directed,
+                weights=weights,
+                weight_key="cost",
                 undirected_projection=projection,
             )
         spec = {}
@@ -51,9 +56,14 @@ def load(request, tmp_path):
             else:
                 spec[name] = data
         return cpp.cpp_graph_from_csr_files(
-            write("row", row), write("col", col), len(row) - 1, len(col),
-            directed=directed, weights_path="" if weights is None else write("cost", weights),
-            weight_key="cost", undirected_projection=spec,
+            write("row", row),
+            write("col", col),
+            len(row) - 1,
+            len(col),
+            directed=directed,
+            weights_path="" if weights is None else write("cost", weights),
+            weight_key="cost",
+            undirected_projection=spec,
         )
 
     return read
@@ -75,7 +85,7 @@ def test_projection_must_cover_exactly_the_source_edges(load):
 def test_projection_checks_weights_even_when_topology_is_unchanged(load):
     row, col = [0, 2, 4, 6], [1, 2, 0, 2, 0, 1]
     p = _projection([(0, 1), (0, 2), (1, 2)])
-    p.update(weight_key="cost", weights=np.array([10., 1., 2.]))
+    p.update(weight_key="cost", weights=np.array([10.0, 1.0, 2.0]))
     g = load(row, col, p, [10, 1, 10, 2, 1, 2])
     assert g[0][1]["cost"] == 10
     for costs in ([1, 10, 1, 2, 10, 2], None):
@@ -86,11 +96,11 @@ def test_projection_checks_weights_even_when_topology_is_unchanged(load):
 def test_projection_skips_loops_and_uses_minimum_reciprocal_cost(load):
     row, col, costs = [0, 2, 3, 5, 5], [1, 0, 0, 2, 1], [9, -5, 3, 4, 0]
     p = _projection([(0, 1), (1, 2)], 4)
-    p.update(weight_key="cost", weights=np.array([3., 0.]))
+    p.update(weight_key="cost", weights=np.array([3.0, 0.0]))
     g = load(row, col, p, costs, directed=True)
     assert list(g.neighbors(0)) == [1, 0] and not g.adj[3]
     assert g[0][1]["cost"] == 9 and g[1][0]["cost"] == 3
-    for wrong in (9., np.nextafter(3., 0.)):
+    for wrong in (9.0, np.nextafter(3.0, 0.0)):
         p["weights"][0] = wrong
         with pytest.raises(ValueError, match="source CSR"):
             load(row, col, p, costs, directed=True)
@@ -108,7 +118,11 @@ def test_exported_projection_round_trip(weighted, empty):
 
     def read(projection):
         return cpp.cpp_graph_from_csr_arrays(
-            row, col, directed=True, weights=weights, weight_key="cost",
+            row,
+            col,
+            directed=True,
+            weights=weights,
+            weight_key="cost",
             undirected_projection=projection,
         )
 
@@ -277,7 +291,7 @@ def test_views_read_during_mutation_are_retired(graph):
     class Cost:
         def __float__(self):
             seen.append((graph._gpu_csr("cost")[2], graph.adj, graph.edges))
-            return 7.
+            return 7.0
 
     graph.add_edge(0, 1, cost=Cost())
     old, adj, edges = seen[0]
@@ -343,8 +357,15 @@ def test_construction_invalidates_views_built_by_subclass(graph):
     g.add_edge("a", "b", cost=7)
     source = eg.DiGraph() if g.is_directed() else eg.Graph()
     source.add_edge("a", "b", cost=7)
-    native = cpp._graph_from_python(Warm, source.nodes, source.adj, type(source["a"]["b"]))
-    for copy in (g.copy(), g.nodes_subgraph(["a", "b"]), g.to_index_node_graph()[0], native):
+    native = cpp._graph_from_python(
+        Warm, source.nodes, source.adj, type(source["a"]["b"])
+    )
+    for copy in (
+        g.copy(),
+        g.nodes_subgraph(["a", "b"]),
+        g.to_index_node_graph()[0],
+        native,
+    ):
         assert type(copy) is Warm and copy._mutation_generation > copy.initial
         a, b = copy
         assert list(copy.nodes) == [a, b] and len(copy.edges) == 1
@@ -362,7 +383,11 @@ def test_construction_invalidates_views_built_by_subclass(graph):
 
     seeded = Seed()
     seeded.remove_node("seed")
-    for copy in (seeded.copy(), seeded.nodes_subgraph([]), seeded.to_index_node_graph()[0]):
+    for copy in (
+        seeded.copy(),
+        seeded.nodes_subgraph([]),
+        seeded.to_index_node_graph()[0],
+    ):
         assert len(copy) == copy.number_of_nodes() == 0 and list(copy) == []
         assert "seed" not in copy
         assert not copy.adj and not copy.edges and copy._gpu_csr()[0].tolist() == [0]
@@ -441,7 +466,9 @@ def test_csr_views_survive_proxy_writes_reindex_and_collection(kind):
 @pytest.mark.parametrize("kind", [eg.Graph, eg.DiGraph])
 def test_freeze_custom_mappings(kind):
     class CustomGraph(kind):
-        node_dict_factory = adjlist_outer_dict_factory = adjlist_inner_dict_factory = UserDict
+        node_dict_factory = (
+            adjlist_outer_dict_factory
+        ) = adjlist_inner_dict_factory = UserDict
 
     g = CustomGraph()
     g.add_node("alone", score=2)

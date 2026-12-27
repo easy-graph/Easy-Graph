@@ -9,10 +9,11 @@ import argparse
 import json
 import os
 
+import cpp_easygraph as cpp
 import numpy as np
+
 from verify_exchange import solve
 
-import cpp_easygraph as cpp
 import easygraph as eg
 
 

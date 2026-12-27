@@ -85,7 +85,9 @@ def test_compact_reads_match_an_ordinary_graph_after_updates(directed, dtype):
             assert eg.number_connected_components(graph) == 2
             assert eg.has_bridges(graph)
             assert set(eg.bridges(graph)) == set(eg.bridges(ref))
-        assert graph.number_of_edges() == len(list(graph.edges)) == ref.number_of_edges()
+        assert (
+            graph.number_of_edges() == len(list(graph.edges)) == ref.number_of_edges()
+        )
 
 
 def test_compact_accessors_protect_storage_and_keep_conversions_independent():

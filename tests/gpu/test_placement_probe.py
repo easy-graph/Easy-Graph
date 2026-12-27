@@ -1,11 +1,14 @@
 """Fast placement must not change GPU identity, eligibility, or measured paths."""
 
-from types import SimpleNamespace
 import sys
+
+from types import SimpleNamespace
 
 import pytest
 
-from easygraph.gpu import _inventory, _link_probe, _tuning
+from easygraph.gpu import _inventory
+from easygraph.gpu import _link_probe
+from easygraph.gpu import _tuning
 
 
 @pytest.mark.parametrize(
@@ -34,9 +37,7 @@ def test_only_uncalibrated_non_peers_can_skip_link_detail(
     monkeypatch.setattr(_tuning, "_has_profiles", lambda: profiles)
     monkeypatch.setattr(_inventory, "_acquire", lambda x: None)
     monkeypatch.setattr(_inventory, "_handle", lambda nv, d: d.uuid)
-    monkeypatch.setattr(
-        _inventory, "_sample", lambda nv, h, d, s: calls.append(h) or d
-    )
+    monkeypatch.setattr(_inventory, "_sample", lambda nv, h, d, s: calls.append(h) or d)
     monkeypatch.setattr(
         _inventory, "_host_affinity", lambda nv, h, d: calls.append("affinity") or d
     )

@@ -12,13 +12,11 @@ from threading import Barrier
 import pytest
 
 from easygraph import gpu
-from easygraph.egmgpu_control import (
-    ManifestContentError,
-    ManifestError,
-    build_tiny_partition_fixture,
-    load_partition_manifest,
-    write_array_stream,
-)
+from easygraph.egmgpu_control import ManifestContentError
+from easygraph.egmgpu_control import ManifestError
+from easygraph.egmgpu_control import build_tiny_partition_fixture
+from easygraph.egmgpu_control import load_partition_manifest
+from easygraph.egmgpu_control import write_array_stream
 
 
 def test_competing_exports_preserve_the_winner(tmp_path):
@@ -121,7 +119,12 @@ def test_halo_must_belong_to_a_remote_partition(tmp_path, encoding):
     manifest = load_partition_manifest(path)
     first, second = manifest.partitions
     start = first.owned_vertex_count
-    for name, value in (("owners", 0), ("owners", -1), ("owners", 2), ("local_to_global", 0)):
+    for name, value in (
+        ("owners", 0),
+        ("owners", -1),
+        ("owners", 2),
+        ("local_to_global", 0),
+    ):
         column = first.arrays()[name]
         values = list(column.values(tmp_path))
         values[start] = value

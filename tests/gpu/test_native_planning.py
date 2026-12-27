@@ -7,8 +7,10 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _cooperative as engine
-from easygraph.gpu import _pipeline, _planner
+from easygraph.gpu import _pipeline
+from easygraph.gpu import _planner
 from easygraph.gpu._prepared_graph import PreparedGraph
 
 
@@ -70,8 +72,17 @@ def test_native_samples_and_revisions(kind, monkeypatch):
 def inventory():
     cards = tuple(
         eg.gpu.Device(
-            i, "Test", "", "", (8, 0), 64, 8 << 30, free_bytes=8 << 30,
-            supported=True, utilization=0, compute_processes=0,
+            i,
+            "Test",
+            "",
+            "",
+            (8, 0),
+            64,
+            8 << 30,
+            free_bytes=8 << 30,
+            supported=True,
+            utilization=0,
+            compute_processes=0,
         )
         for i in (0, 1)
     )
@@ -81,17 +92,26 @@ def inventory():
 @pytest.mark.parametrize("kind", [eg.GraphC, eg.DiGraphC, cpp.Graph, cpp.DiGraph])
 @pytest.mark.parametrize(
     "options,expected",
-    [({}, (0,)), ({"count": 2}, (0, 1)), ({"devices": (1,)}, (1,)),
-     ({"devices": (1, 0)}, (1, 0))],
+    [
+        ({}, (0,)),
+        ({"count": 2}, (0, 1)),
+        ({"devices": (1,)}, (1,)),
+        ({"devices": (1, 0)}, (1, 0)),
+    ],
 )
 def test_native_preview_and_dispatch(kind, options, expected, inventory, monkeypatch):
     graph = kind()
     graph.add_edge("s", ("end", 1), cost=1.25)
     _no_views(monkeypatch)
-    plan = eg.gpu.run(graph, "pr", dry_run=True, snapshot=inventory, beta=0.5, **options)
+    plan = eg.gpu.run(
+        graph, "pr", dry_run=True, snapshot=inventory, beta=0.5, **options
+    )
     assert plan.devices == expected
     if "devices" not in options:
-        assert eg.gpu.recommend(graph, "pr", snapshot=inventory, **options).devices == expected
+        assert (
+            eg.gpu.recommend(graph, "pr", snapshot=inventory, **options).devices
+            == expected
+        )
 
     def run(op, prepared, devices, **kwargs):
         assert op == "pr" and devices == expected

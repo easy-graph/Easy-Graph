@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,13 +13,19 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from scripts.gpu import build, qualify
+from scripts.gpu import build
+from scripts.gpu import qualify
 
 
-def test_physical_selection_preserves_visibility_and_partition_order(monkeypatch, tmp_path):
+def test_physical_selection_preserves_visibility_and_partition_order(
+    monkeypatch, tmp_path
+):
+    from scripts.gpu.qualification_inputs import canonical
+    from scripts.gpu.qualification_inputs import manifest
+
     import easygraph as eg
+
     from easygraph import _gpu_context
-    from scripts.gpu.qualification_inputs import canonical, manifest
 
     # Simulate CUDA's enumeration without changing the process's actual mask.
     env = {}
@@ -28,9 +35,11 @@ def test_physical_selection_preserves_visibility_and_partition_order(monkeypatch
     exposed = []
 
     def info():
-        return SimpleNamespace(devices=[
-            SimpleNamespace(id=i, uuid=uuids[d]) for i, d in enumerate(exposed)
-        ])
+        return SimpleNamespace(
+            devices=[
+                SimpleNamespace(id=i, uuid=uuids[d]) for i, d in enumerate(exposed)
+            ]
+        )
 
     def smi(argv, **kwargs):
         d = int(argv[2])
@@ -64,23 +73,40 @@ def test_physical_selection_preserves_visibility_and_partition_order(monkeypatch
         qualify.selected_hardware([0], 2048, 10)
 
 
-@pytest.mark.parametrize("fixture,expected", [
-    ("mixed", [(7, 11), (7, 11)]),
-    ("partial_halo", [(7, 11), (0, 0)]),
-    ("no_halo", [(0, 0), (0, 0)]),
-])
+@pytest.mark.parametrize(
+    "fixture,expected",
+    [
+        ("mixed", [(7, 11), (7, 11)]),
+        ("partial_halo", [(7, 11), (0, 0)]),
+        ("no_halo", [(0, 0), (0, 0)]),
+    ],
+)
 def test_two_device_halo_manifests(monkeypatch, tmp_path, fixture, expected):
     out = tmp_path / "prepared"
     monkeypatch.setattr(qualify, "ROOT", tmp_path / "source")
     monkeypatch.setattr(qualify, "os", SimpleNamespace(environ={}))
     monkeypatch.syspath_prepend(str(Path(qualify.__file__).parent))
-    monkeypatch.setattr(sys, "argv", ["qualify", "--prepare-only", "--output", str(out),
-                                      "--devices", "0,1", "--fixture", fixture])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "qualify",
+            "--prepare-only",
+            "--output",
+            str(out),
+            "--devices",
+            "0,1",
+            "--fixture",
+            fixture,
+        ],
+    )
     qualify.main()
     # Steps of 1, 3 and 7 reach seven distinct remote vertices over eleven arcs.
     for graph in ("A0", "U"):
         parts = json.loads((out / graph / "manifest.json").read_text())["partitions"]
-        assert [(p["halo_vertex_count"], p["cut_edge_count"]) for p in parts] == expected
+        assert [
+            (p["halo_vertex_count"], p["cut_edge_count"]) for p in parts
+        ] == expected
 
 
 def test_reconfigured_build_requires_current_target(monkeypatch, tmp_path):
@@ -90,13 +116,24 @@ def test_reconfigured_build_requires_current_target(monkeypatch, tmp_path):
     reply.mkdir(parents=True)
     target = "cpp_easygraph" + build.EXTENSION_SUFFIXES[0]
     (native / target).touch()  # Stale copy outside the configured output directory.
-    (reply / "index-0.json").write_text(json.dumps({
-        "reply": {"codemodel-v2": {"jsonFile": "model.json"}}
-    }))
-    (reply / "model.json").write_text(json.dumps({"configurations": [
-        {"name": "Debug", "targets": []},
-        {"name": "Release", "targets": [{"name": "cpp_easygraph", "jsonFile": "target.json"}]},
-    ]}))
+    (reply / "index-0.json").write_text(
+        json.dumps({"reply": {"codemodel-v2": {"jsonFile": "model.json"}}})
+    )
+    (reply / "model.json").write_text(
+        json.dumps(
+            {
+                "configurations": [
+                    {"name": "Debug", "targets": []},
+                    {
+                        "name": "Release",
+                        "targets": [
+                            {"name": "cpp_easygraph", "jsonFile": "target.json"}
+                        ],
+                    },
+                ]
+            }
+        )
+    )
     cache = {}
 
     def cmake(argv, **kwargs):
@@ -112,11 +149,19 @@ def test_reconfigured_build_requires_current_target(monkeypatch, tmp_path):
     external = tmp_path / "lib" / target
     external.parent.mkdir()
     external.write_bytes(b"current")
-    (reply / "target.json").write_text(json.dumps({
-        "nameOnDisk": target, "artifacts": [{"path": str(external)}]
-    }))
-    monkeypatch.setattr(sys, "argv", ["build", "--build-dir", str(dest),
-                                      f"--cmake-arg=-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={external.parent}"])
+    (reply / "target.json").write_text(
+        json.dumps({"nameOnDisk": target, "artifacts": [{"path": str(external)}]})
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "build",
+            "--build-dir",
+            str(dest),
+            f"--cmake-arg=-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={external.parent}",
+        ],
+    )
     build.main()
     receipt = json.loads(next(dest.glob("logs-*/receipt.json")).read_text())
     assert receipt["status"] == "PASS"
@@ -124,9 +169,9 @@ def test_reconfigured_build_requires_current_target(monkeypatch, tmp_path):
         str(Path("..") / "lib" / target): hashlib.sha256(b"current").hexdigest()
     }
 
-    (reply / "target.json").write_text(json.dumps({
-        "nameOnDisk": target, "artifacts": [{"path": "Release/" + target}]
-    }))
+    (reply / "target.json").write_text(
+        json.dumps({"nameOnDisk": target, "artifacts": [{"path": "Release/" + target}]})
+    )
     for options, expected in [
         (["--cuda", "--nccl-include", "headers", "--nccl-library", "lib"], "ON"),
         (["--cuda"], "OFF"),
@@ -140,16 +185,17 @@ def test_reconfigured_build_requires_current_target(monkeypatch, tmp_path):
     (native / "Release").mkdir()
     (native / "Release" / target).touch()
     assert build.native_outputs(native) == ([native / "Release" / target], False)
-    (reply / "target.json").write_text(json.dumps({
-        "nameOnDisk": "other.so", "artifacts": [{"path": "other.so"}]
-    }))
+    (reply / "target.json").write_text(
+        json.dumps({"nameOnDisk": "other.so", "artifacts": [{"path": "other.so"}]})
+    )
     (native / "other.so").touch()
     with pytest.raises(RuntimeError, match="cpp_easygraph"):
         build.native_outputs(native)
 
 
 def test_component_labels_across_split_rows():
-    from scipy.sparse import csgraph, csr_matrix
+    from scipy.sparse import csgraph
+    from scipy.sparse import csr_matrix
     from scripts.gpu.icde_checks import validate
     from scripts.gpu.reference_answers import component_labels
 
@@ -210,8 +256,12 @@ bfs.check_gather = lambda *args: []
 sys.argv = ["verify_bfs_levels", "--require-local"]
 rejected(bfs.main)
 """
-    subprocess.run([sys.executable, "-O", "-c", script], check=True,
-                   cwd=Path(__file__).resolve().parents[2], env=dict(os.environ, CUDA_VISIBLE_DEVICES=""))
+    subprocess.run(
+        [sys.executable, "-O", "-c", script],
+        check=True,
+        cwd=Path(__file__).resolve().parents[2],
+        env=dict(os.environ, CUDA_VISIBLE_DEVICES=""),
+    )
 
 
 def test_scaling_requires_actual_devices_and_complete_kernels(monkeypatch):
@@ -239,8 +289,11 @@ def test_idle_catalog_prediction_before_filtering(monkeypatch):
 
     def mixed(rng):
         owners, blocks, device = original(rng)
-        blocks.update(shared=({"0", "1"}, 32, True),
-                      free_a=(set(), 1 << 33, True), free_b=(set(), 17, True))
+        blocks.update(
+            shared=({"0", "1"}, 32, True),
+            free_a=(set(), 1 << 33, True),
+            free_b=(set(), 17, True),
+        )
         return owners, blocks, device
 
     monkeypatch.setattr(model, "make_case", mixed)

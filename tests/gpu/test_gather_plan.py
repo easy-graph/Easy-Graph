@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -213,7 +214,9 @@ int main() {
 
 
 @pytest.mark.skipif(shutil.which("c++") is None, reason="Requires a C++ compiler")
-@pytest.mark.parametrize("nccl", [False, True], ids=["without-nccl", "record-submissions"])
+@pytest.mark.parametrize(
+    "nccl", [False, True], ids=["without-nccl", "record-submissions"]
+)
 def test_gang_checks_every_rank_before_submission(nccl):
     runtime = Path(__file__).resolve().parents[2] / "gpu_easygraph" / "runtime"
     with TemporaryDirectory() as build:
@@ -224,10 +227,19 @@ def test_gang_checks_every_rank_before_submission(nccl):
         if nccl:
             (tmp / "nccl.h").write_text(_NCCL)
             compile_cmd.append("-DEGMGPU_HAS_NCCL=1")
-            sources += ["native_runtime", "device_worker", "cooperative_barrier", "gang_completion"]
+            sources += [
+                "native_runtime",
+                "device_worker",
+                "cooperative_barrier",
+                "gang_completion",
+            ]
         compile_cmd.extend(str(runtime / f"{name}.cpp") for name in sources)
         subprocess.run(
             compile_cmd + ["-x", "c++", "-", "-o", "gang"],
-            input=_GANG, text=True, cwd=tmp, check=True, timeout=120,
+            input=_GANG,
+            text=True,
+            cwd=tmp,
+            check=True,
+            timeout=120,
         )
         subprocess.run([str(tmp / "gang")], cwd=tmp, check=True, timeout=10)

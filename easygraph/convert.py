@@ -192,8 +192,8 @@ def to_easygraph_graph(data, create_using=None, multigraph_input=False):
 
     # dict of dicts/lists
     if isinstance(data, dict) and not _is_sparse_dict(data):
-        keep_loops = (
-            getattr(create_using, "extra_selfloop", False) and _fresh_graph(create_using)
+        keep_loops = getattr(create_using, "extra_selfloop", False) and _fresh_graph(
+            create_using
         )
         try:
             # Skip the mutating probe for neighbor lists. Mixed rows may still
@@ -431,7 +431,8 @@ def _convert_networkx(source, nx, *, to_nx, metadata=True):
     pred = (source._pred if plain else source.pred) if directed else None
     nodes = source._node if plain else source.nodes
     if metadata and not (
-        getattr(source, "_compact_csr", False) or getattr(source, "_eggpu_bulk_csr", False)
+        getattr(source, "_compact_csr", False)
+        or getattr(source, "_eggpu_bulk_csr", False)
     ):
         target.graph = deepcopy(source.graph)
         target._node.update((u, dict(values)) for u, values in nodes.items())

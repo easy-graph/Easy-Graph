@@ -6,8 +6,10 @@ from types import SimpleNamespace
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _cooperative
-from easygraph.gpu._retained_views import DeviceViews, _Revisits
+from easygraph.gpu._retained_views import DeviceViews
+from easygraph.gpu._retained_views import _Revisits
 
 
 def view(addr, size):
@@ -177,6 +179,7 @@ def test_distinct_sources_keep_separate_demand_when_python_hashes_match(policy):
 
 def test_request_history_preserves_node_identity_without_retaining_labels():
     import gc
+
     from weakref import ref
 
     class Label:
@@ -272,8 +275,30 @@ def test_planned_tie_is_unchanged_across_equally_priced_device_prefixes():
 def test_planned_tie_with_sparse_and_distant_revisits():
     # One shared allocation per device. Sum of reciprocal prime distances
     # has a denominator above 128 bits. There is no reason to drop both.
-    steps = (89, 97, 101, 103, 107, 109, 113, 127, 131, 137, 139,
-             149, 151, 157, 163, 167, 173, 179, 181, 191, 193, 197)
+    steps = (
+        89,
+        97,
+        101,
+        103,
+        107,
+        109,
+        113,
+        127,
+        131,
+        137,
+        139,
+        149,
+        151,
+        157,
+        163,
+        167,
+        173,
+        179,
+        181,
+        191,
+        193,
+        197,
+    )
     jobs = [None] * steps[-1]
     for d in steps:
         jobs[d - 1] = (0, d, "bfs", 0, {})

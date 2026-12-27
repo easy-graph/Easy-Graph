@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu._native_run import _commit_batches
 
 
@@ -133,10 +134,12 @@ def test_packed_updates_match_native_versions(directed, devices, partition, dige
     costs = np.ones((4, 4))
 
     def weights(snapshot):
-        return np.concatenate([
-            snapshot.partition(rank)._column("weights", slice(None))
-            for rank in range(snapshot.partition_count)
-        ])
+        return np.concatenate(
+            [
+                snapshot.partition(rank)._column("weights", slice(None))
+                for rank in range(snapshot.partition_count)
+            ]
+        )
 
     for i, (rows, packed) in enumerate(
         zip([edits(135, "u4").tolist(), [], [(7, 7, 0.125)]], prepared)

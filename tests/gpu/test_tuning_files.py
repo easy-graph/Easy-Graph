@@ -4,14 +4,21 @@ import hashlib
 import json
 import subprocess
 import sys
+
 from dataclasses import replace
 from textwrap import dedent
 from types import SimpleNamespace
 
-import easygraph as eg
 import numpy as np
 import pytest
-from easygraph.gpu import _cooperative, _pipeline, _planner, _tuning, _tuning_file
+
+import easygraph as eg
+
+from easygraph.gpu import _cooperative
+from easygraph.gpu import _pipeline
+from easygraph.gpu import _planner
+from easygraph.gpu import _tuning
+from easygraph.gpu import _tuning_file
 
 
 def compact(last=3):
@@ -195,7 +202,8 @@ def test_explicit_restart_uses_only_local_file(live, tmp_path):
     eg.gpu.tune(graph, "bfs", source="节点一", counts=[1, 2], search="all", save=path)
     # Re-import without inheriting the weak key cache. The child cannot launch
     # a solver and gets an independent, reproducible snapshot of the hardware.
-    body = dedent("""
+    body = dedent(
+        """
         import runpy, sys
         sys.path[:] = __paths__
         mod=runpy.run_path(sys.argv[1])
@@ -213,7 +221,8 @@ def test_explicit_restart_uses_only_local_file(live, tmp_path):
         assert chosen.devices==(0,1)
         assert sorted(round(c.measured_ms) for c in chosen.candidates)==[4,12,25]
         assert not any(c.measured_ms for c in gpu.recommend(graph,"bfs",source="node-0007").candidates)
-    """).replace("__paths__", repr(sys.path))
+    """
+    ).replace("__paths__", repr(sys.path))
     subprocess.run(
         [sys.executable, "-B", "-c", body, __file__, str(path)], check=True, timeout=90
     )

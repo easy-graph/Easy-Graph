@@ -1,9 +1,11 @@
 """Verify and load the seven EGGPU ICDE CSR archives without a network call."""
 
 import hashlib
+
 from pathlib import Path
 
 import numpy as np
+
 
 # Zenodo 24134345, datasets.json version 1.0.0
 # SHA256 of the source manifest is acf94778bda47c03ca2477068438619f55386dd2d36dda32d3631a9fe4fc49dd

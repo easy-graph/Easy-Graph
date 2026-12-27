@@ -2,10 +2,11 @@ import gzip
 
 from pathlib import Path
 
-import easygraph as eg
 import numpy as np
 import pytest
 import scipy.sparse as sp
+
+import easygraph as eg
 
 from easygraph.datasets import RedditDataset
 from easygraph.datasets import RoadNetCADataset

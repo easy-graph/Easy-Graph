@@ -1,11 +1,14 @@
 import copy
 import pickle
 
-from collections import OrderedDict, UserDict, defaultdict
+from collections import OrderedDict
+from collections import UserDict
+from collections import defaultdict
 from functools import partial
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 
 class DefaultRows(eg.MultiDiGraph):

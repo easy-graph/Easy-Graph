@@ -10,15 +10,21 @@ import hashlib
 import json
 import statistics
 import time
+
 from pathlib import Path
 
 import numpy as np
-from benchmark_idle import add_wait, check_devices, ready
+
+from benchmark_idle import add_wait
+from benchmark_idle import check_devices
+from benchmark_idle import ready
 from icde_inputs import read_dataset
 from scipy.sparse import csr_matrix
 
 import easygraph as eg
-from easygraph._version import DISTRIBUTION, __version__
+
+from easygraph._version import DISTRIBUTION
+from easygraph._version import __version__
 
 
 def projection(folder):
@@ -104,7 +110,9 @@ def verify(observed, expected, count):
     nodes, scores = zip(*observed["ranked"])
     ref_nodes, ref_scores = zip(*expected["ranked"])
     np.testing.assert_array_equal(nodes, ref_nodes)
-    np.testing.assert_allclose(scores, ref_scores, rtol=1e-9, atol=1e-11, equal_nan=False)
+    np.testing.assert_allclose(
+        scores, ref_scores, rtol=1e-9, atol=1e-11, equal_nan=False
+    )
     if observed["source"] != expected["source"]:
         raise ValueError("Different top candidate")
     steps = observed["profile"]
@@ -157,11 +165,13 @@ def measure(matrix, expected, count, rebuild, repeats):
                 answer = eg.gpu.brokers(graph, k=32, output="array", profile=True)
             elapsed = (time.perf_counter_ns() - t) * 1e-6
             verify(answer, expected, count)
-            samples.append({
-                "ms": elapsed,
-                "steps": answer["profile"],
-                "result": certificate(answer, expected),
-            })
+            samples.append(
+                {
+                    "ms": elapsed,
+                    "steps": answer["profile"],
+                    "result": certificate(answer, expected),
+                }
+            )
             del answer
     return {
         "mode": "rebuild" if rebuild else "shared",

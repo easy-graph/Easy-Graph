@@ -1,7 +1,8 @@
 from importlib.util import find_spec
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 
 @pytest.fixture()

@@ -4,9 +4,10 @@ from dataclasses import replace
 from itertools import combinations
 from itertools import product
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 from easygraph.gpu._cooperative_cuda import split_rows
 from easygraph.gpu._operations import row_counts

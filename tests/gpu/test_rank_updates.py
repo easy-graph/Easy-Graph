@@ -3,8 +3,9 @@ import numpy as np
 import pytest
 
 import easygraph as eg
-from easygraph.gpu._native import _rank_parameters
+
 from easygraph.gpu import _cooperative as engine
+from easygraph.gpu._native import _rank_parameters
 
 
 def mutable(directed=True, weight="weight"):

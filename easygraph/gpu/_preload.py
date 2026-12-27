@@ -1,7 +1,8 @@
 """Prepare reusable GPU inputs without executing a graph query."""
 
-from dataclasses import dataclass
 import os
+
+from dataclasses import dataclass
 from time import perf_counter
 from typing import Tuple
 
@@ -24,7 +25,9 @@ class PreloadReport:
 
 def _paths(g, devices, weight):
     import cupy as cp
-    from . import _buckets, _frontier
+
+    from . import _buckets
+    from . import _frontier
 
     rows, cols, costs = g.csr(weight)
     dtype, bounds = _frontier._format(g, weight)
@@ -51,10 +54,12 @@ def _paths(g, devices, weight):
 
 def _ranks(g, devices, weight, kw):
     import cupy as cp
+
     from easygraph.analysis import _iteration_policy
-    from ._cooperative_metrics import _transition
-    from ._cooperative_cuda import split_rows
+
     from . import _resident_rank as rank
+    from ._cooperative_cuda import split_rows
+    from ._cooperative_metrics import _transition
 
     alpha = kw.get("alpha", 0.85)
     limit, tol, lazy = _iteration_policy(g.n, alpha, kw.get("max_iter"), kw.get("tol"))
@@ -108,8 +113,8 @@ def _columns(g, devices, op, kw):
 
 
 def _stage(engine, active, state, jobs, arrays, seen):
-    from ._prepared_graph import RequestGraph
     from ._compact_workflow import select
+    from ._prepared_graph import RequestGraph
 
     original = state.original
     compiled = select(engine, active, original, jobs, arrays)
@@ -172,7 +177,8 @@ def preload(G, sequence="w1", *, source=None, weight="weight", output=None):
     """
     from . import _cooperative as engine
     from ._operations import array_mode
-    from ._pipeline import _compile, _expand
+    from ._pipeline import _compile
+    from ._pipeline import _expand
 
     start = perf_counter()
     if (

@@ -29,8 +29,8 @@ from typing import Optional
 from typing import Sequence
 from typing import Tuple
 
-from .state import GraphSnapshot
 from .state import MAX_LOCAL_ADJACENCY_ENTRIES
+from .state import GraphSnapshot
 from .state import PartitionMetadata
 from .state import ViewKey
 from .state import validate_partition_set
@@ -90,9 +90,7 @@ def _require_keys(
         raise ManifestError(f"{context} has unknown fields {sorted(unknown)}")
 
 
-def _integer(
-    value: Any, context: str, *, maximum: int = UINT64_MAX
-) -> int:
+def _integer(value: Any, context: str, *, maximum: int = UINT64_MAX) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ManifestError(f"{context} must be an integer")
     if value < 0 or value > maximum:
@@ -166,7 +164,8 @@ class ArrayFile:
         raw = Path(self.relative_path)
         if raw.is_absolute() or not raw.parts:
             raise ManifestPathError(
-                f"array path must be relative to the manifest root: {self.relative_path!r}"
+                "array path must be relative to the manifest root:"
+                f" {self.relative_path!r}"
             )
         if "\\" in self.relative_path:
             raise ManifestPathError(
@@ -286,13 +285,13 @@ class ManifestPartitionMetadata:
             )
         if self.ownership_encoding == "range":
             if self.vertex_begin is None or self.vertex_end is None:
-                raise ManifestError("range ownership requires vertex_begin and vertex_end")
+                raise ManifestError(
+                    "range ownership requires vertex_begin and vertex_end"
+                )
             if self.vertex_end < self.vertex_begin:
                 raise ManifestError("range ownership has an invalid half-open interval")
             if self.vertex_end - self.vertex_begin != self.owned_vertex_count:
-                raise ManifestError(
-                    "range length does not equal owned_vertex_count"
-                )
+                raise ManifestError("range length does not equal owned_vertex_count")
             if self.owned_global_ids is not None:
                 raise ManifestError("range ownership must not provide owned_global_ids")
         elif self.ownership_encoding == "explicit":
@@ -330,9 +329,7 @@ class ManifestPartitionMetadata:
                 raise ManifestError("weights count must equal adjacency_count")
         for name, (array, dtype, count) in expected.items():
             if array.dtype != dtype or array.count != count:
-                raise ManifestError(
-                    f"{name} must have dtype={dtype} and count={count}"
-                )
+                raise ManifestError(f"{name} must have dtype={dtype} and count={count}")
 
     @property
     def local_vertex_count(self) -> int:
@@ -446,8 +443,7 @@ class PartitionedCSRManifest:
     def range_partition_metadata(self) -> Tuple[PartitionMetadata, ...]:
         if self.ownership_encoding != "range":
             raise ManifestError(
-                "explicit ownership cannot be converted to contiguous "
-                "PartitionMetadata"
+                "explicit ownership cannot be converted to contiguous PartitionMetadata"
             )
         converted = tuple(part.to_partition_metadata() for part in self.partitions)
         validate_partition_set(
@@ -713,7 +709,9 @@ def _validate_vertex_map(
         halo_previous = global_id
         # Coverage is complete and unique. Only the declared remote partition
         # can own this vertex, and partition IDs are ordered from zero.
-        valid = 0 <= owner < len(manifest.partitions) and owner != partition.partition_id
+        valid = (
+            0 <= owner < len(manifest.partitions) and owner != partition.partition_id
+        )
         if valid:
             remote = manifest.partitions[owner]
             if remote.owned_global_ids is None:
@@ -773,7 +771,8 @@ def _parse_array(value: Any, context: str) -> ArrayFile:
         sha256=_sha256(obj["sha256"], f"{context}.sha256"),
         storage_dtype=(
             _string(obj["storage_dtype"], f"{context}.storage_dtype")
-            if "storage_dtype" in obj else None
+            if "storage_dtype" in obj
+            else None
         ),
     )
 
@@ -813,9 +812,7 @@ def _parse_partition(
             ownership["vertex_end"], f"{context}.ownership.vertex_end"
         )
     else:
-        _require_keys(
-            ownership, {"encoding"}, set(), f"{context}.ownership"
-        )
+        _require_keys(ownership, {"encoding"}, set(), f"{context}.ownership")
         vertex_begin = None
         vertex_end = None
     encoding = _string(ownership["encoding"], f"{context}.ownership.encoding")
@@ -842,9 +839,7 @@ def _parse_partition(
         partition_id=_integer(
             obj["partition_id"], f"{context}.partition_id", maximum=INT32_MAX
         ),
-        device_id=_integer(
-            obj["device_id"], f"{context}.device_id", maximum=INT32_MAX
-        ),
+        device_id=_integer(obj["device_id"], f"{context}.device_id", maximum=INT32_MAX),
         ownership_encoding=encoding,
         owned_vertex_count=_integer(
             obj["owned_vertex_count"], f"{context}.owned_vertex_count"
@@ -852,12 +847,8 @@ def _parse_partition(
         halo_vertex_count=_integer(
             obj["halo_vertex_count"], f"{context}.halo_vertex_count"
         ),
-        adjacency_count=_integer(
-            obj["adjacency_count"], f"{context}.adjacency_count"
-        ),
-        cut_edge_count=_integer(
-            obj["cut_edge_count"], f"{context}.cut_edge_count"
-        ),
+        adjacency_count=_integer(obj["adjacency_count"], f"{context}.adjacency_count"),
+        cut_edge_count=_integer(obj["cut_edge_count"], f"{context}.cut_edge_count"),
         offsets=parsed_files["offsets"],
         indices=parsed_files["indices"],
         local_to_global=parsed_files["local_to_global"],
@@ -886,7 +877,10 @@ def load_partition_manifest(
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ManifestError(f"manifest is not valid UTF-8 JSON: {path}") from exc
     return _parse_partition_document(
-        path, document, verify_checksums=verify_checksums, validate_arrays=validate_arrays
+        path,
+        document,
+        verify_checksums=verify_checksums,
+        validate_arrays=validate_arrays,
     )
 
 
@@ -967,9 +961,7 @@ def _parse_partition_document(
         raise ManifestError(f"manifest v1 indexing must equal {expected_indexing}")
 
     partitioning = _require_object(root["partitioning"], "partitioning")
-    _require_keys(
-        partitioning, {"ownership_encoding"}, set(), "partitioning"
-    )
+    _require_keys(partitioning, {"ownership_encoding"}, set(), "partitioning")
     ownership_encoding = _string(
         partitioning["ownership_encoding"], "partitioning.ownership_encoding"
     )
@@ -986,9 +978,7 @@ def _parse_partition_document(
     directed = _boolean(graph["directed"], "graph.directed")
     weighted = _boolean(graph["weighted"], "graph.weighted")
     if directed != (view_orientation != "undirected"):
-        raise ManifestError(
-            "graph.directed is inconsistent with view.orientation"
-        )
+        raise ManifestError("graph.directed is inconsistent with view.orientation")
     if not weighted and weight_key is not None:
         raise ManifestError("an unweighted view cannot declare view.weight_key")
     weight_sha = graph.get("weight_sha256")
@@ -1010,15 +1000,17 @@ def _parse_partition_document(
         raise ManifestError("each manifest partition must target a distinct device")
     vertex_count = _integer(graph["vertex_count"], "graph.vertex_count")
     edge_count = _integer(graph["edge_count"], "graph.edge_count")
-    adjacency_count = _integer(
-        graph["adjacency_count"], "graph.adjacency_count"
-    )
+    adjacency_count = _integer(graph["adjacency_count"], "graph.adjacency_count")
     if edge_count > adjacency_count:
         raise ManifestError("graph.edge_count cannot exceed graph.adjacency_count")
     if sum(part.owned_vertex_count for part in partitions) != vertex_count:
-        raise ManifestError("partition owned_vertex_count values do not sum to graph total")
+        raise ManifestError(
+            "partition owned_vertex_count values do not sum to graph total"
+        )
     if sum(part.adjacency_count for part in partitions) != adjacency_count:
-        raise ManifestError("partition adjacency_count values do not sum to graph total")
+        raise ManifestError(
+            "partition adjacency_count values do not sum to graph total"
+        )
     if weighted and len({part.weights.dtype for part in partitions}) != 1:
         raise ManifestError("all partition weight arrays must use the same dtype")
 
@@ -1034,9 +1026,7 @@ def _parse_partition_document(
         vertex_count=vertex_count,
         edge_count=edge_count,
         adjacency_count=adjacency_count,
-        topology_sha256=_sha256(
-            graph["topology_sha256"], "graph.topology_sha256"
-        ),
+        topology_sha256=_sha256(graph["topology_sha256"], "graph.topology_sha256"),
         weight_sha256=parsed_weight_sha,
         ownership_encoding=ownership_encoding,
         partitions=partitions,
@@ -1048,9 +1038,7 @@ def _parse_partition_document(
         )
     view_digest = _view_signature(manifest)
     if manifest.view_signature != view_digest:
-        raise ManifestError(
-            "view.signature does not match graph and view metadata"
-        )
+        raise ManifestError("view.signature does not match graph and view metadata")
     if manifest.weighted:
         weight_digest = _weight_signature(manifest)
         if manifest.weight_sha256 != weight_digest:
@@ -1321,9 +1309,7 @@ def build_tiny_partition_fixture(
     if ownership_encoding not in {"range", "explicit"}:
         raise ValueError("ownership_encoding must be 'range' or 'explicit'")
     if orientation not in _VIEW_ORIENTATIONS:
-        raise ValueError(
-            "orientation must be 'outgoing', 'incoming', or 'undirected'"
-        )
+        raise ValueError("orientation must be 'outgoing', 'incoming', or 'undirected'")
     if weight_key is not None and (not isinstance(weight_key, str) or not weight_key):
         raise ValueError("weight_key must be a non-empty string or None")
     if not weighted and weight_key is not None:
@@ -1368,8 +1354,7 @@ def build_tiny_partition_fixture(
         )
         local_to_global = tuple(owned) + halo
         local_by_global = {
-            global_id: local_id
-            for local_id, global_id in enumerate(local_to_global)
+            global_id: local_id for local_id, global_id in enumerate(local_to_global)
         }
         offsets = [0]
         indices = []
@@ -1385,12 +1370,8 @@ def build_tiny_partition_fixture(
 
         prefix = f"parts/p{partition_id}"
         files: Dict[str, ArrayFile] = {
-            "offsets": _write_array(
-                target, f"{prefix}.offsets.i32", "int32", offsets
-            ),
-            "indices": _write_array(
-                target, f"{prefix}.indices.i32", "int32", indices
-            ),
+            "offsets": _write_array(target, f"{prefix}.offsets.i32", "int32", offsets),
+            "indices": _write_array(target, f"{prefix}.indices.i32", "int32", indices),
             "local_to_global": _write_array(
                 target,
                 f"{prefix}.local_to_global.u64",

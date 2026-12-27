@@ -1,17 +1,22 @@
 """Completion, projection and numerical regressions for cooperative paths."""
 
 import sys
+
 from contextlib import contextmanager
 from types import SimpleNamespace
 
-import easygraph as eg
 import numpy as np
 import pytest
 
+import easygraph as eg
+
 from easygraph.gpu import _cooperative_paths as paths
 from easygraph.gpu import _path_merge as merge
-from easygraph.gpu._path_output import ordered_neighbors, settled_prefix
-from easygraph.gpu._prepared_graph import DeviceViews, PreparedGraph, RequestGraph
+from easygraph.gpu._path_output import ordered_neighbors
+from easygraph.gpu._path_output import settled_prefix
+from easygraph.gpu._prepared_graph import DeviceViews
+from easygraph.gpu._prepared_graph import PreparedGraph
+from easygraph.gpu._prepared_graph import RequestGraph
 
 
 @pytest.mark.parametrize("peer", [True, False])
@@ -236,7 +241,7 @@ def test_staged_bucket_overflow_and_wide_weight_edit(monkeypatch, frontier_merge
             assert step.backend == "cooperative" and step.devices == (1, 0)
             assert merges == [packets]
             assert step.value.dtype == np.float64 and step.value.shape == (n,)
-            expected = np.r_[0., first + 255 * np.arange(edges)]
+            expected = np.r_[0.0, first + 255 * np.arange(edges)]
             np.testing.assert_array_equal(step.value[: edges + 1], expected)
             assert np.isposinf(step.value[edges + 1 :]).all()
 

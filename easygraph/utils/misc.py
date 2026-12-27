@@ -35,8 +35,7 @@ def split(nodes, n):
     length = len(nodes)
     count = min(n, length)
     return [
-        nodes[i * length // count : (i + 1) * length // count]
-        for i in range(count)
+        nodes[i * length // count : (i + 1) * length // count] for i in range(count)
     ]
 
 

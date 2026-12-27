@@ -2,18 +2,25 @@
 
 from collections import deque
 
-from ._controller import HISTORY_WINDOW, StateSwitchController
+from ._controller import HISTORY_WINDOW
+from ._controller import StateSwitchController
 
 
 def sequence(session, jobs, lookahead):
     """Return a lazy iterator. Reading a task never runs its query."""
     if type(lookahead) is not int or not 0 <= lookahead <= HISTORY_WINDOW:
-        raise ValueError(f"lookahead must be an integer from 0 through {HISTORY_WINDOW}")
+        raise ValueError(
+            f"lookahead must be an integer from 0 through {HISTORY_WINDOW}"
+        )
     if isinstance(jobs, (str, bytes)):
         raise TypeError("Expected (graph, operation[, parameters]) jobs")
     controller = getattr(session._backend, "controller", None)
-    if not (lookahead and isinstance(controller, StateSwitchController)
-            and controller.policy == "closure" and controller.budgets is not None):
+    if not (
+        lookahead
+        and isinstance(controller, StateSwitchController)
+        and controller.policy == "closure"
+        and controller.budgets is not None
+    ):
         controller = None
     return _execute(session, iter(jobs), controller, lookahead if controller else 0)
 
@@ -54,7 +61,9 @@ def planned_query(session, graph, method, args, future=None, *, version=None):
             name, snapshot = version
             logical = (name, session._backend.snapshot_hashes[snapshot])
         request = session.request(graph, method, args)
-        upcoming = (_future_key(session, controller, gid, op) for gid, op in future or ())
+        upcoming = (
+            _future_key(session, controller, gid, op) for gid, op in future or ()
+        )
         return _execute_bound(session, controller, request, upcoming, logical)
 
 

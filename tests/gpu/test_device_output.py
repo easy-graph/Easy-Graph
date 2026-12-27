@@ -1,9 +1,10 @@
 """Device output is an explicit ownership and placement contract."""
 from contextlib import ExitStack
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 
 def _graph(n=137, weight=True):
@@ -155,7 +156,10 @@ def test_device_plan_and_weight_epochs():
     assert sum(s.value.nbytes for s in gpu.steps) == plan.retained_array_bytes
     assert [s.cycle for s in gpu.steps] == [0] * 4 + [1] * 4
     assert [(s.graph_index, s.operation) for s in gpu.steps] == [
-        (0, "bfs"), (0, "sssp"), (1, "bfs"), (0, "sssp")
+        (0, "bfs"),
+        (0, "sssp"),
+        (1, "bfs"),
+        (0, "sssp"),
     ] * 2
     assert [s.generation for s in gpu.steps] == [0, 1, 0, 1, 1, 2, 0, 2]
     distances = []

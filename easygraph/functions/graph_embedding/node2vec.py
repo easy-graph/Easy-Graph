@@ -3,8 +3,9 @@ import warnings
 
 import numpy as np
 
-from easygraph.utils import *
 from tqdm import tqdm
+
+from easygraph.utils import *
 
 
 __all__ = ["node2vec"]

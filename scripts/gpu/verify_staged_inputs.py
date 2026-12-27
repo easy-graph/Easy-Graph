@@ -21,14 +21,14 @@ def channels(cp, get):
     col, prefix = cp.asarray(host), cp.asarray(np.arange(n + 1, dtype=np.int32))
     mask = cp.empty((n + 31) // 32, dtype=cp.uint32)
     # Row i contains exactly one arc to i. None can cross the cut.
-    get(ex._kernel("crosses"))((3,), (256,), (
-        prefix, col, length, np.int32(62), np.int32(311), mask
-    ))
+    get(ex._kernel("crosses"))(
+        (3,), (256,), (prefix, col, length, np.int32(62), np.int32(311), mask)
+    )
     np.testing.assert_array_equal(mask.get(), 0)
     null = np.uint64(0)
-    get(ex._kernel("mark"))((3,), (256,), (
-        col, mask, length, np.int32(62), np.int32(311), null
-    ))
+    get(ex._kernel("mark"))(
+        (3,), (256,), (col, mask, length, np.int32(62), np.int32(311), null)
+    )
     bits = get(ex._kernel("count_bits"))
     before = cp.empty(mask.size, cp.int32)
     bits((1,), (256,), (mask, before, np.int32(mask.size)))
@@ -56,12 +56,16 @@ def channels(cp, get):
     for first, value in ((1, 0.125), (0, 0.09375)):
         x.fill(value)
         expected[ids] = value
-        get(delta._kernel("encode"))((1,), (256,), (
-            x, slots, np.int32(0), count, shadow, encoded, np.int32(first)
-        ))
-        get(delta._kernel("decode"))((1,), (256,), (
-            encoded, slots, np.int32(0), count, before, out, np.int32(first)
-        ))
+        get(delta._kernel("encode"))(
+            (1,),
+            (256,),
+            (x, slots, np.int32(0), count, shadow, encoded, np.int32(first)),
+        )
+        get(delta._kernel("decode"))(
+            (1,),
+            (256,),
+            (encoded, slots, np.int32(0), count, before, out, np.int32(first)),
+        )
         np.testing.assert_array_equal(out.get(), expected)
         np.testing.assert_array_equal(shadow.get(), expected[ids])
         before, out = out, before
@@ -76,7 +80,10 @@ def check(cp, device, require):
     used = set()
 
     def get(kernel):
-        if isinstance(kernel, bundle._SelectedKernel) and kernel._current() is not kernel.source:
+        if (
+            isinstance(kernel, bundle._SelectedKernel)
+            and kernel._current() is not kernel.source
+        ):
             used.add(kernel.symbol)
         elif require:
             raise AssertionError("Missing a staged PageRank implementation")
@@ -93,7 +100,9 @@ def check(cp, device, require):
     degree = np.resize(np.array([0, 1, 2, 32, 33, 43]), m)
     degree[0], degree[-1] = 2065, 2050
     offsets = np.cumsum(np.r_[0, degree], dtype=np.int32)
-    src = np.concatenate([(np.arange(k) + i * 59) % (n - 64) for i, k in enumerate(degree)]).astype(np.int32)
+    src = np.concatenate(
+        [(np.arange(k) + i * 59) % (n - 64) for i, k in enumerate(degree)]
+    ).astype(np.int32)
     src[src >= 99] += 64
     outgoing = np.bincount(src, minlength=n)
     scale = 1.0 / np.maximum(outgoing, 1)
@@ -103,8 +112,18 @@ def check(cp, device, require):
     factors, sinks = cp.asarray(scale), cp.asarray(leak)
     hubs, starts, owners = rows.schedule(ptr, len(src))
     pieces = cp.empty(owners.size, dtype=cp.float64)
-    head = (ptr, ids, factors, sinks, hubs, np.int32(hubs.size),
-            starts, owners, np.int32(owners.size), pieces)
+    head = (
+        ptr,
+        ids,
+        factors,
+        sinks,
+        hubs,
+        np.int32(hubs.size),
+        starts,
+        owners,
+        np.int32(owners.size),
+        pieces,
+    )
     blocks, threads = (5,), (128,)
     null = np.uint64(0)
     total = get(rank._kernel(False, True, False, total=True))
@@ -113,7 +132,16 @@ def check(cp, device, require):
     mass = np.float64((outgoing == 0).sum() / n)
     before = np.float64(0.0)
     completed = captures = 0
-    for normalized, separate, accelerated, projected, compact, shifted, grouped, replay in (
+    for (
+        normalized,
+        separate,
+        accelerated,
+        projected,
+        compact,
+        shifted,
+        grouped,
+        replay,
+    ) in (
         (0, 0, 0, 0, 0, 0, 0, 0),
         (0, 0, 0, 0, 0, 0, 0, 1),
         (0, 0, 1, 0, 0, 0, 0, 0),
@@ -146,20 +174,43 @@ def check(cp, device, require):
         stats = cp.empty((5, 2))
         reduced = cp.empty((1, 2))
         param = cp.asarray([mass]) if replay else mass
-        beta = np.float64(.25 if accelerated else 0.)
-        gather = get(rank._kernel(
-            False, True, normalized, separate=separate,
-            compact_gather=compact, replay=replay, grouped=grouped, accelerated=accelerated,
-        ))
-        tile = get(rank._kernel(
-            False, True, normalized, tile=True, separate=compact,
-            compact_gather=compact, grouped=grouped,
-        ))
+        beta = np.float64(0.25 if accelerated else 0.0)
+        gather = get(
+            rank._kernel(
+                False,
+                True,
+                normalized,
+                separate=separate,
+                compact_gather=compact,
+                replay=replay,
+                grouped=grouped,
+                accelerated=accelerated,
+            )
+        )
+        tile = get(
+            rank._kernel(
+                False,
+                True,
+                normalized,
+                tile=True,
+                separate=compact,
+                compact_gather=compact,
+                grouped=grouped,
+            )
+        )
         if separate:
-            finish = get(rank._kernel(
-                False, True, True, accelerated=accelerated, finish=True, replay=replay,
-                projected=projected, shifted=shifted,
-            ))
+            finish = get(
+                rank._kernel(
+                    False,
+                    True,
+                    True,
+                    accelerated=accelerated,
+                    finish=True,
+                    replay=replay,
+                    projected=projected,
+                    shifted=shifted,
+                )
+            )
         more = (cp.asarray(np.full(m, 0.25 / n)), before) if shifted else ()
         a, b, length = np.int32(lo), np.int32(hi), np.int32(n)
         stream = cp.cuda.get_current_stream()
@@ -167,14 +218,47 @@ def check(cp, device, require):
             stream.synchronize()
             stream.begin_capture()
         tile(blocks, threads, (*head[:3], hubs, *head[6:9], seed, pieces))
-        gather(blocks, threads, (
-            *head, raw, seed, answer, length, alpha, param, np.int32(1),
-            np.float64(0), stats, a, b, old, beta,
-        ))
+        gather(
+            blocks,
+            threads,
+            (
+                *head,
+                raw,
+                seed,
+                answer,
+                length,
+                alpha,
+                param,
+                np.int32(1),
+                np.float64(0),
+                stats,
+                a,
+                b,
+                old,
+                beta,
+            ),
+        )
         if separate:
-            finish(blocks, threads, (
-                factors, sinks, raw, x, answer, length, alpha, param, stats, a, b, old, beta, *more,
-            ))
+            finish(
+                blocks,
+                threads,
+                (
+                    factors,
+                    sinks,
+                    raw,
+                    x,
+                    answer,
+                    length,
+                    alpha,
+                    param,
+                    stats,
+                    a,
+                    b,
+                    old,
+                    beta,
+                    *more,
+                ),
+            )
         total((1,), threads, (stats, np.int32(5), reduced))
         if replay:
             captured = stream.end_capture()
@@ -186,18 +270,22 @@ def check(cp, device, require):
             values *= scale[src]
         gathered = np.bincount(order, weights=values, minlength=m)
         if shifted:
-            direct = .25 / n + alpha * (gathered + (mass - before) / n)
+            direct = 0.25 / n + alpha * (gathered + (mass - before) / n)
         else:
             direct = (1.0 - alpha + alpha * mass) / n + alpha * gathered
         solved = direct * (1.0 + beta)
-        expected = np.full(n, -2.)
+        expected = np.full(n, -2.0)
         expected[lo:hi] = solved * scale[lo:hi] if normalized else solved
         np.testing.assert_allclose(answer.get(), expected, atol=5e-15, rtol=5e-13)
         expected_pair = np.abs(direct - uniform[:m]).sum(), solved[leak != 0].sum()
-        np.testing.assert_allclose(reduced.get()[0], expected_pair, atol=5e-15, rtol=5e-13)
+        np.testing.assert_allclose(
+            reduced.get()[0], expected_pair, atol=5e-15, rtol=5e-13
+        )
         completed += 1
     assert not require or len(used) == 33
-    return dict(device=device, checks=completed, captures=captures, bundled=sorted(used))
+    return dict(
+        device=device, checks=completed, captures=captures, bundled=sorted(used)
+    )
 
 
 def main():

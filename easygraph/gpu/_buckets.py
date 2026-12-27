@@ -14,6 +14,7 @@ import numpy as np
 
 from ._cooperative_cuda import _SOURCE_ARG
 
+
 _PACK_CUDA = Path(__file__).with_name("_buckets_pack.cuh").read_text(encoding="utf-8")
 
 

@@ -1,6 +1,7 @@
 """CPU fallback is scoped to the caller, including ordinary C++ graph methods."""
 
 import os
+
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
@@ -8,11 +9,9 @@ import pytest
 
 
 def test_nested_cpu_fallback_restores_state_on_error(monkeypatch):
-    from easygraph.utils.gpu_runtime import (
-        call_without_gpu,
-        gpu_runtime_enabled,
-        is_gpu_suspended,
-    )
+    from easygraph.utils.gpu_runtime import call_without_gpu
+    from easygraph.utils.gpu_runtime import gpu_runtime_enabled
+    from easygraph.utils.gpu_runtime import is_gpu_suspended
 
     monkeypatch.setenv("EASYGRAPH_ENABLE_GPU", "TRUE")
 
@@ -37,6 +36,7 @@ def test_nested_cpu_fallback_restores_state_on_error(monkeypatch):
 @pytest.mark.gpu
 def test_native_cpu_fallback_leaves_other_threads_on_gpu(monkeypatch):
     import easygraph as eg
+
     from easygraph.utils.gpu_runtime import call_without_gpu
 
     native = pytest.importorskip("cpp_easygraph")

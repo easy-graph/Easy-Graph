@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _prepared_graph
 
 
@@ -214,7 +215,9 @@ def test_each_topology_uses_live_weights_after_preview(workflow, monkeypatch):
 
 
 @pytest.mark.parametrize("workflow", ["q3", "w2"])
-def test_invalid_second_batch_rejected_before_first_commit(tmp_path, monkeypatch, workflow):
+def test_invalid_second_batch_rejected_before_first_commit(
+    tmp_path, monkeypatch, workflow
+):
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
     path = tmp_path / "base"
     path.write_text("001,1,2\n1,大桥,4\n", encoding="utf8")

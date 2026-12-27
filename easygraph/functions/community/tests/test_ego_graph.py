@@ -63,17 +63,21 @@ class TestEgoGraph(unittest.TestCase):
     def test_mixed_directions_and_distance_bound(self):
         for cls in (eg.DiGraph, *self._native("DiGraphC")):
             graph = cls()
-            graph.add_edges_from([
-                (1, 0, {"cost": 2, "weight": 10}),
-                (0, 1, {"cost": 9, "weight": 11}),
-                (1, 2, {"cost": 0, "weight": 5}),
-                (2, 3, {"cost": 1}),
-                (4, 0, {"cost": 1}),
-            ])
+            graph.add_edges_from(
+                [
+                    (1, 0, {"cost": 2, "weight": 10}),
+                    (0, 1, {"cost": 9, "weight": 11}),
+                    (1, 2, {"cost": 0, "weight": 5}),
+                    (2, 3, {"cost": 1}),
+                    (4, 0, {"cost": 1}),
+                ]
+            )
             with self.subTest(cls=cls.__name__):
                 self.assertEqual(set(eg.ego_graph(graph, 0)), {0, 1})
                 self.assertEqual(set(eg.ego_graph(graph, 0, radius=1.5)), {0, 1})
-                self.assertEqual(set(eg.ego_graph(graph, 0, undirected=True)), {0, 1, 4})
+                self.assertEqual(
+                    set(eg.ego_graph(graph, 0, undirected=True)), {0, 1, 4}
+                )
                 sub = eg.ego_graph(
                     graph, 0, radius=2, undirected=True, distance="cost", center=False
                 )
@@ -82,7 +86,9 @@ class TestEgoGraph(unittest.TestCase):
                 self.assertTrue(sub.has_edge(1, 2))
                 self.assertFalse(sub.has_edge(2, 1))
                 self.assertEqual(sub[1][2]["weight"], 5)
-                self.assertEqual(set(eg.ego_graph(graph, 1, 0, distance="cost")), {1, 2})
+                self.assertEqual(
+                    set(eg.ego_graph(graph, 1, 0, distance="cost")), {1, 2}
+                )
                 self.assertEqual(set(eg.ego_graph(graph, 1, 0, center=False)), set())
                 self.assertEqual(set(eg.ego_graph(graph, 1, -1)), set())
                 self.assertEqual(set(graph), set(range(5)))
@@ -94,7 +100,9 @@ class TestEgoGraph(unittest.TestCase):
             for center in (True, False):
                 with self.subTest(cls=cls.__name__, center=center):
                     with self.assertWarnsRegex(UserWarning, "Center node '1'"):
-                        result = eg.ego_graph(graph, "1", center=center, undirected=True)
+                        result = eg.ego_graph(
+                            graph, "1", center=center, undirected=True
+                        )
                     self.assertIs(type(result), type(graph))
                     self.assertEqual(len(result), 0)
                     self.assertEqual(set(graph), {1, 2})

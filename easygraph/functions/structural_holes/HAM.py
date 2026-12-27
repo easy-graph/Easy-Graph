@@ -83,9 +83,7 @@ def load_adj_matrix(G):
     adj_tuples = np.asarray(listE, dtype=np.intp).reshape(-1, 2)
     n = len(G)
     vals = np.ones(len(adj_tuples), dtype=int)
-    A = sps.csr_matrix(
-        (vals, (adj_tuples[:, 0], adj_tuples[:, 1])), shape=(n, n)
-    )
+    A = sps.csr_matrix((vals, (adj_tuples[:, 0], adj_tuples[:, 1])), shape=(n, n))
     A = A + A.T
     return sps.csr_matrix(A)
 

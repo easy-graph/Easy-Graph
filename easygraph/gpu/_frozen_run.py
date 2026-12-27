@@ -5,6 +5,7 @@ from math import sqrt
 from . import _lazy_exports
 from ._native_options import _update_weight
 
+
 __getattr__, __dir__ = _lazy_exports(globals(), {"PreparedInput": "._memory"})
 
 
@@ -53,9 +54,17 @@ class FrozenGraph:
         # Only device-bound planning and memory estimates use this profile.
         # No sampled distances are available for a prepartitioned input.
         return GraphProfile(
-            n, native.edge_count, m, native.directed, m / n if n else 0.0,
-            peak, sqrt(max(0, n * squares - m * m)) / m if m else 0.0,
-            peak / max(1, n - 1), 0, 0, weight_bytes=8 if self.weighted else 0,
+            n,
+            native.edge_count,
+            m,
+            native.directed,
+            m / n if n else 0.0,
+            peak,
+            sqrt(max(0, n * squares - m * m)) / m if m else 0.0,
+            peak / max(1, n - 1),
+            0,
+            0,
+            weight_bytes=8 if self.weighted else 0,
         )
 
     def patch(self, batch):
@@ -64,12 +73,18 @@ class FrozenGraph:
         # The prepared CSR reader validates distinct numeric edges and finite
         # nonnegative costs in bulk. Check the workflow's stricter integer
         # bound before conversion. Keep the checked triples immutable.
-        if self.snapshot._index is None and type(batch) in (list, tuple) and len(batch) >= 128:
+        if (
+            self.snapshot._index is None
+            and type(batch) in (list, tuple)
+            and len(batch) >= 128
+        ):
             rows = tuple(batch)
             limit = (1 << 53) // max(1, len(self))
             if all(
-                type(r) is tuple and len(r) == 3
-                and type(r[0]) is int and type(r[1]) is int
+                type(r) is tuple
+                and len(r) == 3
+                and type(r[0]) is int
+                and type(r[1]) is int
                 and (type(r[2]) is float or (type(r[2]) is int and 0 <= r[2] <= limit))
                 for r in rows
             ):

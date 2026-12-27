@@ -7,24 +7,44 @@ from easygraph.gpu._controller import StateSwitchController
 
 def _inventory(*graphs):
     owners = [
-        dict(owner_id=name, graph_id=name, generation=7, kind="view",
-             device_id=0, algorithm="bfs", active_leases=0)
+        dict(
+            owner_id=name,
+            graph_id=name,
+            generation=7,
+            kind="view",
+            device_id=0,
+            algorithm="bfs",
+            active_leases=0,
+        )
         for name in graphs
     ]
     allocations = [
-        dict(allocation_id=name, owners=[name], bytes=16, device_id=0,
-             catalog_retained=False, catalog_only_idle=False,
-             catalog_external_references=0, inventoried_shared_references=0,
-             untracked_shared_references=0)
+        dict(
+            allocation_id=name,
+            owners=[name],
+            bytes=16,
+            device_id=0,
+            catalog_retained=False,
+            catalog_only_idle=False,
+            catalog_external_references=0,
+            inventoried_shared_references=0,
+            untracked_shared_references=0,
+        )
         for name in graphs
     ]
     total = 16 * len(graphs)
-    row = dict(device_id=0, owners=owners, allocations=allocations,
-               managed_resident_bytes=total)
+    row = dict(
+        device_id=0,
+        owners=owners,
+        allocations=allocations,
+        managed_resident_bytes=total,
+    )
     return dict(per_device=[row], devices=[0], managed_resident_bytes=total)
 
 
-@pytest.mark.parametrize("policy", ["closure", "closure_search", "closure_refault", "gdsf"])
+@pytest.mark.parametrize(
+    "policy", ["closure", "closure_search", "closure_refault", "gdsf"]
+)
 def test_weight_commit_changes_demand_without_replacing_bfs_view(policy):
     ctl = StateSwitchController(None, [0], {0: 32}, policy=policy)
     ctl.inventory = lambda: _inventory("G-edges", "H-edges")
@@ -64,10 +84,12 @@ def test_request_expires_from_old_holder_but_stays_in_worker_pool():
     state = _inventory("edges")
     row = state["per_device"][0]
     view = row["owners"][0]
-    row["owners"].extend([
-        dict(view, owner_id="next", generation=8),
-        dict(view, owner_id="pool", graph_id="", kind="workspace"),
-    ])
+    row["owners"].extend(
+        [
+            dict(view, owner_id="next", generation=8),
+            dict(view, owner_id="pool", graph_id="", kind="workspace"),
+        ]
+    )
     ctl = StateSwitchController(None, [0])
     ctl.inventory = lambda: state
 
@@ -126,22 +148,29 @@ def test_public_w2_with_host_commits_and_cpu_workers(monkeypatch, tmp_path, plan
     from tests.gpu.test_static_native_encoding import NativeDouble
 
     native = pytest.importorskip("cpp_easygraph")
-    if (not hasattr(native, "cpp_egmgpu_commit_weights_memory")
-            or not hasattr(getattr(native, "_EGMGPUPartitionCSR", None), "_column")):
+    if not hasattr(native, "cpp_egmgpu_commit_weights_memory") or not hasattr(
+        getattr(native, "_EGMGPUPartitionCSR", None), "_column"
+    ):
         pytest.skip("requires native host commits")
     for key in _OUTPUT_SWITCHES["bfs"] + _OUTPUT_SWITCHES["sssp"]:
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts/gpu"))
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "scripts/gpu")
+    )
     import verify_w2_history
 
     class RingWorkers(Workers):
         _eggpu_result_abi = 1
         uploaded = 0
-        cpp_egmgpu_commit_weights_memory = staticmethod(native.cpp_egmgpu_commit_weights_memory)
+        cpp_egmgpu_commit_weights_memory = staticmethod(
+            native.cpp_egmgpu_commit_weights_memory
+        )
 
         def _inventory(self, devices):
             state = super()._inventory(devices)
-            state["per_device"][0]["counters"]["dynamic.weight_full_h2d_bytes"] = self.uploaded
+            state["per_device"][0]["counters"][
+                "dynamic.weight_full_h2d_bytes"
+            ] = self.uploaded
             return state
 
         def view(self, graph, op):
@@ -150,8 +179,13 @@ def test_public_w2_with_host_commits_and_cpu_workers(monkeypatch, tmp_path, plan
             if not hit and op == "sssp":
                 self.uploaded += graph.adjacency_count * 8
             self.live[key] = dict(
-                owner_id=key, kind="view", algorithm=op, device_id=0,
-                graph_id=graph.graph_id, generation=graph.generation, active_leases=0,
+                owner_id=key,
+                kind="view",
+                algorithm=op,
+                device_id=0,
+                graph_id=graph.graph_id,
+                generation=graph.generation,
+                active_leases=0,
             )
             return [dict(device_id=0, device_view_cache_hit=hit)]
 
@@ -164,30 +198,51 @@ def test_public_w2_with_host_commits_and_cpu_workers(monkeypatch, tmp_path, plan
                 values[v] = distance
                 v = col[v]
             return dict(
-                values_dense=values, devices_used=devices, unreachable_vertex_count=0,
-                per_device=self.view(graph, "bfs"), output_representation="owning_fp64_dense",
-                host_assembly="workers", result_assembly="direct", output_mode="move",
+                values_dense=values,
+                devices_used=devices,
+                unreachable_vertex_count=0,
+                per_device=self.view(graph, "bfs"),
+                output_representation="owning_fp64_dense",
+                host_assembly="workers",
+                result_assembly="direct",
+                output_mode="move",
                 bfs_worker_public_output=dict(
-                    version="native_bfs_worker_public_fp64_v1", requested="1", eligible=True,
-                    used=True, reason="complete_private_worker_scatter",
+                    version="native_bfs_worker_public_fp64_v1",
+                    requested="1",
+                    eligible=True,
+                    used=True,
+                    reason="complete_private_worker_scatter",
                     producer="numpy_owned_fp64_worker_scatter_normalize",
-                    complete_vertices=n, checked_vertices=n, unreachable_vertices=0,
-                    invalid_vertices=0, values_bytes=n * 8, intermediate_int64_bytes_avoided=n * 8,
+                    complete_vertices=n,
+                    checked_vertices=n,
+                    unreachable_vertices=0,
+                    invalid_vertices=0,
+                    values_bytes=n * 8,
+                    intermediate_int64_bytes_avoided=n * 8,
                     intermediate_payload_read_write_bytes_avoided=n * 16,
                 ),
             )
 
-        def cpp_egmgpu_partitioned_sssp(self, graph, *args, public_fp64_output, **kwargs):
+        def cpp_egmgpu_partitioned_sssp(
+            self, graph, *args, public_fp64_output, **kwargs
+        ):
             part = graph.partition(0)
             path = write_partitioned_graph(
-                graph.vertex_count, list(enumerate(part._column("indices", slice(None)))),
-                tmp_path / str(len(self.deltas)), weights=part._column("weights", slice(None)),
-                directed=True, graph_id=graph.graph_id,
+                graph.vertex_count,
+                list(enumerate(part._column("indices", slice(None)))),
+                tmp_path / str(len(self.deltas)),
+                weights=part._column("weights", slice(None)),
+                directed=True,
+                graph_id=graph.graph_id,
             )
-            result = NativeDouble.cpp_egmgpu_partitioned_sssp(self, path, *args, **kwargs)
+            result = NativeDouble.cpp_egmgpu_partitioned_sssp(
+                self, path, *args, **kwargs
+            )
             result["per_device"] = self.view(graph, "sssp")
             result["sssp_native_output_ownership"].update(
-                requested="1", used=True, reason="private_numpy_owner",
+                requested="1",
+                used=True,
+                reason="private_numpy_owner",
                 producer="numpy_owned_fp64_worker_scatter",
             )
             return result
@@ -195,5 +250,10 @@ def test_public_w2_with_host_commits_and_cpu_workers(monkeypatch, tmp_path, plan
     workers = RingWorkers()
     monkeypatch.setattr(session, "_native_extension", lambda cpp: workers)
     report = verify_w2_history.run(1, planned)
-    assert [row["weight_full_h2d_bytes"] for row in report["traffic"]] == [0, 64, 0, 0] * 2
+    assert [row["weight_full_h2d_bytes"] for row in report["traffic"]] == [
+        0,
+        64,
+        0,
+        0,
+    ] * 2
     assert workers.starts == 1 and not workers.running

@@ -2,17 +2,16 @@ from math import inf
 
 import easygraph as eg
 
-from easygraph.functions.path.path import (
-    _FloatSum,
-    _bellman_ford,
-    _dijkstra_cpu,
-    _distance_total,
-    _floyd_rows,
-    _native_weighted_path,
-    _path_costs,
-    _relax_distances,
-    _signed_total,
-)
+from easygraph.functions.path.path import _bellman_ford
+from easygraph.functions.path.path import _dijkstra_cpu
+from easygraph.functions.path.path import _distance_total
+from easygraph.functions.path.path import _FloatSum
+from easygraph.functions.path.path import _floyd_rows
+from easygraph.functions.path.path import _native_weighted_path
+from easygraph.functions.path.path import _path_costs
+from easygraph.functions.path.path import _relax_distances
+from easygraph.functions.path.path import _signed_total
+
 
 __all__ = ["average_shortest_path_length"]
 
@@ -139,7 +138,9 @@ def average_shortest_path_length(G, weight=None, method=None):
     if method == "unweighted":
         weight = None
     if weight is None or isinstance(weight, str) or callable(weight):
-        native = _native_weighted_path(G, weight, "cpp_average_shortest_path_length", callbacks=True)
+        native = _native_weighted_path(
+            G, weight, "cpp_average_shortest_path_length", callbacks=True
+        )
         if native is not None:
             return native(G, weight, method)
 
@@ -159,7 +160,11 @@ def average_shortest_path_length(G, weight=None, method=None):
             return cost
 
     pairs = n * (n - 1)
-    if weight is not None and not G.is_multigraph() and not getattr(G, "_compact_csr", False):
+    if (
+        weight is not None
+        and not G.is_multigraph()
+        and not getattr(G, "_compact_csr", False)
+    ):
         # Preserve low bits through cancellation and divide before rounding
         # totals which may exceed the range of a single float.
         total = _signed_total(_weighted_totals(G, weight, method))

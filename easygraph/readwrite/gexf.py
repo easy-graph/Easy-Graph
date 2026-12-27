@@ -645,7 +645,11 @@ class GEXFWriter(GEXF):
         document = ElementTree(self.xml)
         encoding = self.encoding
         # open_file opens paths (including compressed files) in binary mode.
-        if encoding and encoding.lower() == "unicode" and isinstance(fh, BufferedIOBase):
+        if (
+            encoding
+            and encoding.lower() == "unicode"
+            and isinstance(fh, BufferedIOBase)
+        ):
             encoding = "utf-8"
         document.write(fh, encoding=encoding, xml_declaration=True)
 
@@ -779,9 +783,7 @@ class GEXFReader(GEXF):
             next_keys = {}
             if pending:
                 reserved = {
-                    (u, v, k)
-                    for u, v, k, _ in reverse_edges
-                    if not isinstance(k, str)
+                    (u, v, k) for u, v, k, _ in reverse_edges if not isinstance(k, str)
                 }
                 directed = G.is_directed()
                 for u, v, key, _, mutual in pending:
@@ -996,7 +998,9 @@ class GEXFReader(GEXF):
             if mutual:
                 return target, source, edge_id, data
 
-    def _insert_edge(self, G, u, v, key, data, next_keys=None, reserved=(), mutual=False):
+    def _insert_edge(
+        self, G, u, v, key, data, next_keys=None, reserved=(), mutual=False
+    ):
         parallel = G.get_edge_data(u, v, default=())
         if parallel:
             self.simple_graph = False

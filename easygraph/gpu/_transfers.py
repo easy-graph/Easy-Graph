@@ -18,7 +18,10 @@ _TRANSFER_COUNTERS = (
     "transfer_encoded_host_bytes",
 )
 _DELTA_COUNTERS = (
-    "patch_h2d_bytes", "weight_full_h2d_bytes", "cow_d2d_bytes", *_TRANSFER_COUNTERS
+    "patch_h2d_bytes",
+    "weight_full_h2d_bytes",
+    "cow_d2d_bytes",
+    *_TRANSFER_COUNTERS,
 )
 
 
@@ -70,7 +73,9 @@ def _digest_traffic(metrics):
     for key in ("digest_h2d_bytes", "digest_d2h_bytes", "digest_reused_bytes"):
         stored = key + "_first_prepare"
         if metrics.get(stored) is not None:
-            result[key] = 0 if metrics.get("host_view_cache_hit") else int(metrics[stored])
+            result[key] = (
+                0 if metrics.get("host_view_cache_hit") else int(metrics[stored])
+            )
     return result
 
 

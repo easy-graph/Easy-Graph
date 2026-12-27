@@ -9,9 +9,11 @@ No device-sized artificial memory pressure is needed to test fallback.
 import argparse
 import json
 import os
+
 from unittest.mock import patch
 
 import numpy as np
+
 from scipy.sparse import csr_matrix
 
 import easygraph as eg

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import sys
+
 from contextlib import nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
@@ -11,16 +12,32 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from easygraph import Graph, gpu
-from easygraph.gpu import _cooperative, _cooperative_cuda, _inventory, _link_probe
-from easygraph.gpu import _pipeline, _planner, _tuning
+from easygraph import Graph
+from easygraph import gpu
+from easygraph.gpu import _cooperative
+from easygraph.gpu import _cooperative_cuda
+from easygraph.gpu import _inventory
+from easygraph.gpu import _link_probe
+from easygraph.gpu import _pipeline
+from easygraph.gpu import _planner
+from easygraph.gpu import _tuning
 
 
 def inventory(count=2, links=()):
     cards = tuple(
         gpu.Device(
-            i, "GPU", str(i), str(i), (8, 0), 200, 8 << 30, supported=True,
-            clock_mhz=1500, free_bytes=8 << 30, utilization=0, compute_processes=0,
+            i,
+            "GPU",
+            str(i),
+            str(i),
+            (8, 0),
+            200,
+            8 << 30,
+            supported=True,
+            clock_mhz=1500,
+            free_bytes=8 << 30,
+            utilization=0,
+            compute_processes=0,
         )
         for i in range(count)
     )
@@ -42,7 +59,9 @@ def calibrate(monkeypatch):
     def measure(graph, op, path, width=2, **params):
         with monkeypatch.context() as m:
             m.setattr(_pipeline, "run", timed)
-            gpu.tune(graph, op, counts=[width], warmup=1, repeats=1, save=path, **params)
+            gpu.tune(
+                graph, op, counts=[width], warmup=1, repeats=1, save=path, **params
+            )
 
     return measure
 
@@ -102,7 +121,9 @@ def test_ego_metric_order_and_default_survive_reload(tmp_path, calibrate):
             assert timings(g, "ego_metrics", metrics=metrics) == {(0, 1): 3}
         assert not timings(g, "ego_metrics", metrics=names[::-1])
         once = iter(names)
-        assert not _tuning._lookup(g, "ego_metrics", {"metrics": once}, True, inventory())
+        assert not _tuning._lookup(
+            g, "ego_metrics", {"metrics": once}, True, inventory()
+        )
         assert tuple(once) == names
         assert timings(g, "ego_metrics", metrics=iter(names)) == {(0, 1): 3}
 
@@ -119,14 +140,18 @@ def test_long_selections_preserve_order_and_skip_unrelated_inputs(tmp_path, cali
     calibrate(graph, "pr", path)
     gpu.load_tuning(other, path)
     for g in (graph, other):
-        assert not _tuning._lookup(g, "closeness", {"sources": Unread([1, 2])}, True, inventory())
+        assert not _tuning._lookup(
+            g, "closeness", {"sources": Unread([1, 2])}, True, inventory()
+        )
     sources = range(4999, 0, -2)
     calibrate(graph, "closeness", path, sources=sources)
     gpu.load_tuning(other, path)
     changed = list(sources)
     changed[1023], changed[1024] = changed[1024], changed[1023]
     for g in (graph, other):
-        assert not _tuning._lookup(g, "closeness", {"sources": Unread([1, 2])}, "cupy", inventory())
+        assert not _tuning._lookup(
+            g, "closeness", {"sources": Unread([1, 2])}, "cupy", inventory()
+        )
         for labels in (range(4999, -1, -2), list(sources), tuple(sources)):
             assert timings(g, "closeness", sources=labels) == {(0, 1): 3}
         assert not timings(g, "closeness", sources=changed)
@@ -163,7 +188,9 @@ def link_runtime(monkeypatch):
     def live():
         devices = _link_probe._attach_host(cards.devices, cards.driver)
         return replace(
-            cards, devices=devices, links=_link_probe._attach(devices, links, cards.driver)
+            cards,
+            devices=devices,
+            links=_link_probe._attach(devices, links, cards.driver),
         )
 
     monkeypatch.setattr(_inventory, "mygpu", live)
@@ -207,15 +234,21 @@ def link_runtime(monkeypatch):
 
     runtime = SimpleNamespace(
         blocked=False,
-        deviceCanAccessPeer=lambda a, b: True, deviceEnablePeerAccess=enable,
-        CUDARuntimeError=Error, memcpyPeerAsync=copy,
+        deviceCanAccessPeer=lambda a, b: True,
+        deviceEnablePeerAccess=enable,
+        CUDARuntimeError=Error,
+        memcpyPeerAsync=copy,
     )
     cuda = SimpleNamespace(
-        Device=nullcontext, Stream=lambda **kw: Stream(),
-        runtime=runtime, alloc_pinned_memory=bytearray,
+        Device=nullcontext,
+        Stream=lambda **kw: Stream(),
+        runtime=runtime,
+        alloc_pinned_memory=bytearray,
     )
     cp = SimpleNamespace(
-        cuda=cuda, uint8=np.uint8, empty=Buffer,
+        cuda=cuda,
+        uint8=np.uint8,
+        empty=Buffer,
         full=lambda *a, **kw: np.full(*a, **kw).view(Buffer),
     )
     monkeypatch.setitem(sys.modules, "cupy", cp)
@@ -228,7 +261,7 @@ def test_peer_limit_does_not_price_staging_as_direct(tmp_path, link_runtime):
     runtime, live = link_runtime
     old = tmp_path / "old.json"
     gpu.benchmark_links(devices=[0, 1], size=2000, repeats=2, save=old)
-    assert live().links[0].transfer_gbs == pytest.approx(2.)
+    assert live().links[0].transfer_gbs == pytest.approx(2.0)
     runtime.blocked = True
     path = tmp_path / "links.json"
     measured = gpu.benchmark_links(size=2000, repeats=2, save=path)
@@ -239,7 +272,7 @@ def test_peer_limit_does_not_price_staging_as_direct(tmp_path, link_runtime):
     runtime.blocked = False
     assert not _cooperative_cuda.can_read_peers(os.getpid(), (0, 1))
     n = 1_000_000
-    profile = gpu.GraphProfile(n, n, n, True, 1., 1, 0., 1 / (n - 1), 1, 1)
+    profile = gpu.GraphProfile(n, n, n, True, 1.0, 1, 0.0, 1 / (n - 1), 1, 1)
     immediate = gpu.recommend(profile, "wcc", count=2)
     _link_probe._samples.clear()
     loaded = gpu.load_links(path)
@@ -247,14 +280,14 @@ def test_peer_limit_does_not_price_staging_as_direct(tmp_path, link_runtime):
     for plan in (immediate, gpu.recommend(profile, "wcc", count=2, snapshot=loaded)):
         options = {c.devices: c for c in plan.candidates}
         assert options[0, 1].transfer_gbs is None
-        assert options[1, 2].transfer_gbs == pytest.approx(2.)
-        assert options[0, 2].transfer_gbs == pytest.approx(1.)
+        assert options[1, 2].transfer_gbs == pytest.approx(2.0)
+        assert options[0, 2].transfer_gbs == pytest.approx(1.0)
         # A full parent costs four bytes per node, the staged mask only one.
         assert options[1, 2].exchange_score == pytest.approx(0.02 + 4 / 2)
         assert options[0, 2].exchange_score == pytest.approx(0.02 + 1 / 1)
 
     recovered = gpu.benchmark_links(devices=[0, 1], size=3000, repeats=2)
-    assert recovered.links[0].transfer_gbs == pytest.approx(3.)
+    assert recovered.links[0].transfer_gbs == pytest.approx(3.0)
     runtime.blocked = True
     assert _cooperative_cuda.can_read_peers(os.getpid(), (0, 1))
 
@@ -293,7 +326,7 @@ def test_wcc_peer_failure_blocks_direct_profile_without_probing(
         assert live.candidates[0].transfer_gbs is None
         remote = gpu.recommend(graph, "wcc", count=2, snapshot=saved)
         peer = next(c for c in remote.candidates if c.devices == (0, 1))
-        assert peer.transfer_gbs == pytest.approx(2.)
+        assert peer.transfer_gbs == pytest.approx(2.0)
     _link_probe._samples.clear()
     with pytest.raises(ValueError, match="peer access"):
         gpu.load_links(path)
@@ -302,13 +335,18 @@ def test_wcc_peer_failure_blocks_direct_profile_without_probing(
 def test_link_profile_uses_snapshot_bandwidth_limits(tmp_path, link_runtime):
     _, live = link_runtime
     path = tmp_path / "rates.json"
-    gpu.benchmark_links(devices=[0, 1], size=2000, repeats=1, include_host=True, save=path)
+    gpu.benchmark_links(
+        devices=[0, 1], size=2000, repeats=1, include_host=True, save=path
+    )
     data = json.loads(path.read_bytes())
     pair = next(iter(data["pairs"]))
     host = next(iter(data["host"]))
     original = live()
     for direct, rates in (
-        (1e-7, [3, 4]), (5e-324, [3, 4]), (3, [1e-7, 4]), (3, [4, 5e-324])
+        (1e-7, [3, 4]),
+        (5e-324, [3, 4]),
+        (3, [1e-7, 4]),
+        (3, [4, 5e-324]),
     ):
         data["pairs"][pair] = direct
         data["host"][host] = rates

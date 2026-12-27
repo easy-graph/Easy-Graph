@@ -7,10 +7,13 @@ No public caller array is adopted, mutated, or certified without validation.
 from time import perf_counter
 
 import numpy as np
-from easygraph.gpu._prepared_graph import _native
 
-from easygraph.gpu._arena.input_hotpath.owned_csr_v6 import (
-    _ProducedCSR, _PRODUCER, _coo_arrays, _portable_csr, _prepare_owned)
+from easygraph.gpu._arena.input_hotpath.owned_csr_v6 import _PRODUCER
+from easygraph.gpu._arena.input_hotpath.owned_csr_v6 import _coo_arrays
+from easygraph.gpu._arena.input_hotpath.owned_csr_v6 import _portable_csr
+from easygraph.gpu._arena.input_hotpath.owned_csr_v6 import _prepare_owned
+from easygraph.gpu._arena.input_hotpath.owned_csr_v6 import _ProducedCSR
+from easygraph.gpu._prepared_graph import _native
 
 
 def _produce(nodes, edges, weights):
@@ -23,7 +26,7 @@ def _produce(nodes, edges, weights):
     # It declines unordered pairs and unsupported layouts. In either case
     # the portable builder owns, validates and sorts the original input.
     collect = getattr(_native(), "_graph_ordered_rows", None)
-    scan_seconds = 0.
+    scan_seconds = 0.0
     result = None
     if collect is not None and len(owned_nodes) and edges.dtype.kind == "i":
         validation_setup = perf_counter() - started
@@ -35,22 +38,28 @@ def _produce(nodes, edges, weights):
         if borrowed:
             weights = weights.copy()
         answer = _portable_csr(owned_nodes, edges, weights, started, scan_seconds)
-        answer[2]['fused_fallback_scan_seconds'] = scan_seconds
+        answer[2]["fused_fallback_scan_seconds"] = scan_seconds
         return answer
     row, col, values, lookup_bytes = result
     contiguous = lookup_bytes == 0
     for array in (owned_nodes, row, col, values):
         array.flags.writeable = False
     certificate = _ProducedCSR(_PRODUCER, (owned_nodes, row, col, values))
-    profile = dict(mapping='fused_contiguous' if contiguous else 'fused_bounded_lookup',
-                   input_sorted_unique=True, sorting_performed=False,
-                   validation_setup_seconds=validation_setup,
-                   fused_validation_copy_build_seconds=scan_seconds,
-                   lookup_temporary_bytes=lookup_bytes,
-                   dense_endpoint_temporary_bytes=0,
-                   producer_total_seconds=perf_counter() - started,
-                   transfer_payload_bytes=row.nbytes + col.nbytes,
-                   contract='Original caller COO to newly owned validated CSR; validation, copying and fallback are timed.')
+    profile = dict(
+        mapping="fused_contiguous" if contiguous else "fused_bounded_lookup",
+        input_sorted_unique=True,
+        sorting_performed=False,
+        validation_setup_seconds=validation_setup,
+        fused_validation_copy_build_seconds=scan_seconds,
+        lookup_temporary_bytes=lookup_bytes,
+        dense_endpoint_temporary_bytes=0,
+        producer_total_seconds=perf_counter() - started,
+        transfer_payload_bytes=row.nbytes + col.nbytes,
+        contract=(
+            "Original caller COO to newly owned validated CSR; validation, copying and"
+            " fallback are timed."
+        ),
+    )
     return owned_nodes, certificate, profile
 
 

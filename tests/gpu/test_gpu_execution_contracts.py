@@ -5,9 +5,10 @@ import gc
 from types import SimpleNamespace
 from weakref import ref
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 from easygraph.gpu._pipeline import _budget
 from easygraph.gpu._prepared_graph import DeviceViews
@@ -376,8 +377,9 @@ def test_resident_graph_affinity_uses_only_feasible_cards():
 @pytest.mark.gpu
 @pytest.mark.parametrize("degree", [2, 8])
 def test_reciprocal_rank_admission_and_residual(devices, degree):
-    from easygraph.gpu import _cooperative as engine
     from scipy.sparse import csr_matrix
+
+    from easygraph.gpu import _cooperative as engine
 
     # Alternating hubs make the initial PageRank nonstationary. The second
     # case deliberately damages one reciprocal pair outside the first rows.
@@ -497,8 +499,9 @@ def test_staged_rank_handles_one_way_and_mixed_traffic(
 ):
     from contextlib import ExitStack
 
-    from easygraph.gpu import _rank_exchange as exchange
     from scipy.sparse import csr_matrix
+
+    from easygraph.gpu import _rank_exchange as exchange
 
     cp = pytest.importorskip("cupy")
     try:
@@ -706,6 +709,7 @@ def test_cached_argument_layout_preserves_binding_and_does_not_retain_graph():
 
 def test_single_column_upload_restores_device_and_declines_once(monkeypatch):
     import sys
+
     from contextlib import contextmanager
 
     from easygraph.gpu import _cooperative_cuda as cuda
@@ -784,6 +788,7 @@ def test_single_column_upload_restores_device_and_declines_once(monkeypatch):
 @pytest.mark.gpu
 def test_single_column_follows_target_stream_and_keeps_source_private(devices):
     import cupy as cp
+
     from easygraph.gpu import _cooperative_cuda as cuda
 
     target = devices[-1]
@@ -815,7 +820,9 @@ def test_single_column_follows_target_stream_and_keeps_source_private(devices):
             with cp.cuda.Device(target):
                 assert cp.cuda.get_current_stream().ptr == stream.ptr
                 assert result.device.id == target
-                np.testing.assert_array_equal(result.get(), np.arange(count, dtype="i4"))
+                np.testing.assert_array_equal(
+                    result.get(), np.arange(count, dtype="i4")
+                )
     finally:
         with cp.cuda.Device(target):
             previous.use()
@@ -1335,7 +1342,10 @@ def test_ordered_workflow_interleaves_immutable_views_and_honors_manual_pins(
         pytest.skip("requires two CUDA devices")
     pair = tuple(
         replace(
-            d, compute_processes=0, utilization=0, memory_utilization=0,
+            d,
+            compute_processes=0,
+            utilization=0,
+            memory_utilization=0,
             free_bytes=d.total_bytes,
         )
         for d in inv.devices[:2]
@@ -1408,8 +1418,9 @@ def test_rank_replay_retains_live_inputs_and_obeys_iteration_budget(
 ):
     from contextlib import ExitStack
 
-    from easygraph.gpu import _rank_replay as replay
     from scipy.sparse import csr_matrix
+
+    from easygraph.gpu import _rank_replay as replay
 
     cp = pytest.importorskip("cupy")
     try:
@@ -1538,9 +1549,10 @@ def test_exact_window_cost_range_and_workspace(monkeypatch):
 def test_bounded_path_spill_stale_entries_and_repeated_wrap(
     devices, monkeypatch, layout
 ):
-    from easygraph.gpu import _bounded_paths as bounded
     from scipy.sparse import csgraph
     from scipy.sparse import csr_matrix
+
+    from easygraph.gpu import _bounded_paths as bounded
 
     cooperative = _supports_cooperative_launch(devices)
     if not cooperative and layout != (6, False):
@@ -1616,9 +1628,10 @@ def test_lossless_columns_wraparound_tail_and_large_gaps(devices):
 
 @pytest.mark.gpu
 def test_compressed_workflow_is_bounded_and_applies_edits(devices, monkeypatch):
-    from easygraph.gpu import _workflow_layout
     from scipy.sparse import csgraph
     from scipy.sparse import csr_matrix
+
+    from easygraph.gpu import _workflow_layout
 
     n = 4099
     rows = np.repeat(np.arange(n), 32)
@@ -1703,6 +1716,7 @@ def test_path_merge_splits_one_large_odd_vector_across_streams(devices, monkeypa
     from contextlib import ExitStack
 
     import cupy as cp
+
     from easygraph.gpu import _path_merge as merge
 
     # The left half requires a full promotion. The other side fits
@@ -1837,10 +1851,11 @@ def test_pipelined_source_order_streams_and_spill_to_one_buffer(devices, monkeyp
 
     import cupy as cp
 
-    from easygraph.gpu import _cooperative
-    from easygraph.gpu import _frontier
     from scipy.sparse import csgraph
     from scipy.sparse import csr_matrix
+
+    from easygraph.gpu import _cooperative
+    from easygraph.gpu import _frontier
 
     n = 8227
     u = np.arange(n - 4)
@@ -2071,10 +2086,11 @@ def test_directional_bfs_snapshot_skips_earlier_levels_and_split_source(
     """Check unreduced local paths, including the last partial warp and long rows."""
     import cupy as cp
 
-    from easygraph.gpu import _frontier as f
-    from easygraph.gpu._cooperative_cuda import cooperative_grid
     from scipy.sparse import csr_matrix
     from scipy.sparse.csgraph import dijkstra
+
+    from easygraph.gpu import _frontier as f
+    from easygraph.gpu._cooperative_cuda import cooperative_grid
 
     if not _supports_cooperative_launch(devices):
         pytest.skip("the private kernel requires cooperative launch on every device")
@@ -2152,10 +2168,11 @@ def test_directional_bfs_snapshot_skips_earlier_levels_and_split_source(
 @pytest.mark.parametrize("force_fallback", [False, True])
 def test_narrow_source_uses_supported_path_layout(devices, monkeypatch, force_fallback):
     """A degree-one source and an isolated vertex both have valid min identities."""
-    from easygraph.gpu import _cooperative_paths as paths
-    from easygraph.gpu import _frontier
     from scipy.sparse import csr_matrix
     from scipy.sparse.csgraph import dijkstra
+
+    from easygraph.gpu import _cooperative_paths as paths
+    from easygraph.gpu import _frontier
 
     selected = devices[::-1]
     if force_fallback:
@@ -2221,9 +2238,10 @@ def test_narrow_source_uses_supported_path_layout(devices, monkeypatch, force_fa
 def test_repeated_wide_bfs_admits_one_reverse_csr_and_respects_a_zero_cache(
     devices, monkeypatch
 ):
-    from easygraph.gpu import _transpose
     from scipy.sparse import csr_matrix
     from scipy.sparse.csgraph import dijkstra
+
+    from easygraph.gpu import _transpose
 
     n = (1 << 19) + 31
     rows = np.arange(n + 1, dtype=np.int32) * 8
@@ -2393,9 +2411,10 @@ def test_byte_rank_lends_topology_across_cost_edits(monkeypatch):
             pytest.skip("no CUDA device")
     except cp.cuda.runtime.CUDARuntimeError:
         pytest.skip("no CUDA driver")
-    from easygraph.gpu import _transpose
     from scipy.sparse import csr_matrix
     from scipy.sparse.csgraph import dijkstra
+
+    from easygraph.gpu import _transpose
 
     n = (1 << 19) + 11
     u = np.arange(n, dtype="i4")
@@ -2443,8 +2462,9 @@ def test_byte_rank_lends_topology_across_cost_edits(monkeypatch):
 @pytest.mark.gpu
 @pytest.mark.parametrize("mode", ["fp64", "auto"])
 def test_byte_rank_projection_certifies_modified_walk(devices, mode, monkeypatch):
-    from easygraph.gpu import _rank_projection
     from scipy.sparse import csr_matrix
+
+    from easygraph.gpu import _rank_projection
 
     # Force a small optional window on a non-stationary weighted walk with
     # dangling vertices. Residuals are always checked on the original CSR.
@@ -2514,9 +2534,10 @@ def test_byte_rank_device_l2_policy_and_edit(monkeypatch):
             pytest.skip("no CUDA device")
     except cp.cuda.runtime.CUDARuntimeError:
         pytest.skip("no CUDA driver")
+    from scipy.sparse import csr_matrix
+
     from easygraph.gpu import _cooperative_cuda
     from easygraph.gpu import _rank_costs
-    from scipy.sparse import csr_matrix
 
     n = (1 << 18) + 7
     cols = (
@@ -2553,7 +2574,9 @@ def test_byte_rank_device_l2_policy_and_edit(monkeypatch):
 def test_prepared_component_pairs_need_a_fresh_certificate(monkeypatch, accept):
     """Exercise transport and retention with host arrays standing in for devices."""
     import sys
+
     from contextlib import nullcontext
+
     from easygraph.gpu import _components as cc
     from easygraph.gpu import _cooperative_cuda as cuda
     from easygraph.gpu import _preload

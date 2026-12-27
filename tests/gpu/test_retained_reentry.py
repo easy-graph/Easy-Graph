@@ -1,6 +1,7 @@
 """Reentrant callbacks and failed reader registration in the device cache."""
 
 import gc
+
 from collections import Counter
 from types import SimpleNamespace
 from weakref import ref
@@ -8,7 +9,9 @@ from weakref import ref
 import pytest
 
 import easygraph as eg
-from easygraph.gpu import _allocation_report, _cooperative
+
+from easygraph.gpu import _allocation_report
+from easygraph.gpu import _cooperative
 from easygraph.gpu._retained_views import DeviceViews
 
 
@@ -66,7 +69,9 @@ def test_report_rejects_queries_before_refresh_and_keeps_its_snapshot(monkeypatc
 @pytest.mark.parametrize(
     "policy", ["lru", "demand", "adaptive", "planned", "closure", "closure_refault"]
 )
-def test_collection_after_victim_selection_preserves_budget_and_error(monkeypatch, policy):
+def test_collection_after_victim_selection_preserves_budget_and_error(
+    monkeypatch, policy
+):
     with eg.gpu.use(cache_bytes=128, retention=policy):
         config = _cooperative.current()
         cache = config.cache

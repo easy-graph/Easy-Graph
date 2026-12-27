@@ -6,18 +6,17 @@ import os
 import shutil
 import subprocess
 import sys
+
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from easygraph.egmgpu_control.partition_manifest import (
-    ManifestContentError,
-    _file_document,
-    build_tiny_partition_fixture,
-    load_partition_manifest,
-    write_array_stream,
-)
+from easygraph.egmgpu_control.partition_manifest import ManifestContentError
+from easygraph.egmgpu_control.partition_manifest import _file_document
+from easygraph.egmgpu_control.partition_manifest import build_tiny_partition_fixture
+from easygraph.egmgpu_control.partition_manifest import load_partition_manifest
+from easygraph.egmgpu_control.partition_manifest import write_array_stream
 from easygraph.gpu._manifest_signatures import sign
 from easygraph.gpu.io import write_partitioned_graph
 
@@ -285,7 +284,11 @@ def host(tmp_path_factory):
         plans / "partitioned_sssp_plan.cpp",
     )
     root = next(
-        (p for p in Path(__file__).resolve().parents if all((p / src).is_file() for src in sources)),
+        (
+            p
+            for p in Path(__file__).resolve().parents
+            if all((p / src).is_file() for src in sources)
+        ),
         None,
     )
     compiler = shutil.which(os.environ.get("CXX", "c++"))
@@ -295,34 +298,78 @@ def host(tmp_path_factory):
     exe = folder / "host"
     subprocess.run(
         [
-            compiler, "-std=c++11", "-O2", "-pthread", "-DEGGPU_SHA256_PORTABLE",
-            "-I", root / runtime, "-I", root / plans,
+            compiler,
+            "-std=c++11",
+            "-O2",
+            "-pthread",
+            "-DEGGPU_SHA256_PORTABLE",
+            "-I",
+            root / runtime,
+            "-I",
+            root / plans,
             *(root / src for src in sources),
-            "-x", "c++", "-", "-o", exe,
+            "-x",
+            "c++",
+            "-",
+            "-o",
+            exe,
         ],
-        cwd=folder, input=_HOST, text=True, check=True, timeout=120,
+        cwd=folder,
+        input=_HOST,
+        text=True,
+        check=True,
+        timeout=120,
     )
     return exe
 
 
 def _load(host, path, policy="full", expected=()):
     m = load_partition_manifest(path, verify_checksums=False, validate_arrays=False)
-    fields = [m.graph_id, m.generation, m.vertex_count, m.adjacency_count, m.ownership_encoding,
-              m.topology_sha256, m.view_signature, int(m.weighted)]
+    fields = [
+        m.graph_id,
+        m.generation,
+        m.vertex_count,
+        m.adjacency_count,
+        m.ownership_encoding,
+        m.topology_sha256,
+        m.view_signature,
+        int(m.weighted),
+    ]
     if m.weighted:
         fields.extend([m.weight_key, m.weight_sha256])
     fields.append(len(m.partitions))
     for p in m.partitions:
-        fields.extend([p.partition_id, p.device_id, p.owned_vertex_count, p.halo_vertex_count,
-                       p.adjacency_count, p.cut_edge_count, p.vertex_begin or 0, p.vertex_end or 0])
-        for array in (p.offsets, p.indices, p.local_to_global, p.owners, p.owned_global_ids, p.weights):
+        fields.extend(
+            [
+                p.partition_id,
+                p.device_id,
+                p.owned_vertex_count,
+                p.halo_vertex_count,
+                p.adjacency_count,
+                p.cut_edge_count,
+                p.vertex_begin or 0,
+                p.vertex_end or 0,
+            ]
+        )
+        for array in (
+            p.offsets,
+            p.indices,
+            p.local_to_global,
+            p.owners,
+            p.owned_global_ids,
+            p.weights,
+        ):
             if array is not None:
                 fields.extend([array.relative_path, array.sha256])
         if p.weights:
             fields.append(int(p.weights.storage_dtype == "uint8"))
     return subprocess.run(
-        [host, policy], cwd=m.root, input=" ".join(map(str, [*fields, *expected])),
-        text=True, stdout=subprocess.PIPE, timeout=30,
+        [host, policy],
+        cwd=m.root,
+        input=" ".join(map(str, [*fields, *expected])),
+        text=True,
+        stdout=subprocess.PIPE,
+        timeout=30,
     )
 
 
@@ -332,8 +379,11 @@ def test_pair_cache_prefix_order(host):
 
 def test_subnormal_cross_partition_distance(host, tmp_path):
     path = write_partitioned_graph(
-        4, [(0, 2), (1, 0), (2, 3), (3, 2)], tmp_path / "zero",
-        devices=(0, 1), weights=np.zeros(4),
+        4,
+        [(0, 2), (1, 0), (2, 3), (3, 2)],
+        tmp_path / "zero",
+        devices=(0, 1),
+        weights=np.zeros(4),
     )
     doc = json.loads(path.read_text())
     item = doc["partitions"][0]["files"]["weights"]
@@ -371,7 +421,9 @@ def test_portable_byte_file_and_exact_commits(host, tmp_path):
 
 @pytest.mark.parametrize("encoding, cuts", [("range", 2), ("explicit", 3)])
 def test_signed_cut_count_must_match_indices(host, tmp_path, encoding, cuts):
-    path = build_tiny_partition_fixture(tmp_path, ownership_encoding=encoding, weighted=False)
+    path = build_tiny_partition_fixture(
+        tmp_path, ownership_encoding=encoding, weighted=False
+    )
     doc = json.loads(path.read_text())
     assert doc["partitions"][0]["cut_edge_count"] == cuts
     ownership = dict(encoding=encoding)
@@ -380,11 +432,21 @@ def test_signed_cut_count_must_match_indices(host, tmp_path, encoding, cuts):
     empty = {}
     for name, spec in doc["partitions"][0]["files"].items():
         values = [0] if name == "offsets" else []
-        empty[name] = _file_document(write_array_stream(tmp_path, name, spec["dtype"], values))
-    doc["partitions"].append(dict(
-        partition_id=2, device_id=2, ownership=ownership, owned_vertex_count=0,
-        halo_vertex_count=0, adjacency_count=0, cut_edge_count=0, files=empty,
-    ))
+        empty[name] = _file_document(
+            write_array_stream(tmp_path, name, spec["dtype"], values)
+        )
+    doc["partitions"].append(
+        dict(
+            partition_id=2,
+            device_id=2,
+            ownership=ownership,
+            owned_vertex_count=0,
+            halo_vertex_count=0,
+            adjacency_count=0,
+            cut_edge_count=0,
+            files=empty,
+        )
+    )
     for declared in (cuts, 0, cuts + 1):
         doc["partitions"][0]["cut_edge_count"] = declared
         doc["graph"]["topology_sha256"], _, doc["view"]["signature"] = sign(doc)

@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+
 from pathlib import Path
 
 import numpy as np
@@ -118,12 +119,27 @@ def test_row_updates_and_collective_errors(tmp_path):
     binary = tmp_path / "rows"
     subprocess.run(
         [
-            "c++", "-std=c++11", "-O2", "-pthread",
-            "-I", str(root / "cpp_easygraph" / "runtime"), "-I", str(runtime),
+            "c++",
+            "-std=c++11",
+            "-O2",
+            "-pthread",
+            "-I",
+            str(root / "cpp_easygraph" / "runtime"),
+            "-I",
+            str(runtime),
             str(runtime / "partitioned_pagerank_reference.cpp"),
-            str(runtime / "cooperative_barrier.cpp"), "-x", "c++", "-", "-o", str(binary),
+            str(runtime / "cooperative_barrier.cpp"),
+            "-x",
+            "c++",
+            "-",
+            "-o",
+            str(binary),
         ],
-        input=_ROWS, text=True, cwd=tmp_path, check=True, timeout=120,
+        input=_ROWS,
+        text=True,
+        cwd=tmp_path,
+        check=True,
+        timeout=120,
     )
     subprocess.run([str(binary)], cwd=tmp_path, check=True, timeout=15)
 
@@ -134,7 +150,9 @@ def native(request, monkeypatch):
 
     cpp = pytest.importorskip("cpp_easygraph")
     devices = getattr(request, "param", (0,))
-    if not hasattr(cpp, "cpp_egmgpu_partitioned_pagerank") or len(eg.gpu.info().devices) < len(devices):
+    if not hasattr(cpp, "cpp_egmgpu_partitioned_pagerank") or len(
+        eg.gpu.info().devices
+    ) < len(devices):
         pytest.skip("Requires native CUDA workers on the requested devices")
     monkeypatch.setenv("EGGPU_COMM_BACKEND", "host_staging")
     return eg.gpu, cpp, devices
@@ -152,7 +170,9 @@ def test_serial_tiny_cycle(native, monkeypatch):
             )
             assert result["converged"] and np.isfinite(result["residual"])
             np.testing.assert_allclose(result["values_dense"], 0.25, rtol=0, atol=1e-15)
-            assert (result["serial_partition_device_seconds"] is not None) == (profile == "1")
+            assert (result["serial_partition_device_seconds"] is not None) == (
+                profile == "1"
+            )
         session.query("cycle", "sssp", {"source": 0})
         session.query("cycle", "weighted_pr")
         with session.snapshot_lease("cycle") as reader:
@@ -174,10 +194,20 @@ def test_committed_strengths_match_rebuild(native, monkeypatch):
     with gpu.Session.native({"base": base}, devices=devices) as session:
         old = "base"
         initial = session.query(old, "weighted_pr")
-        for i, (a, b) in enumerate([(tiny, 3*tiny), (1., 3*tiny), (0., 3*tiny),
-                                    (huge, huge/2), (huge, huge), (0., 0.)]):
+        for i, (a, b) in enumerate(
+            [
+                (tiny, 3 * tiny),
+                (1.0, 3 * tiny),
+                (0.0, 3 * tiny),
+                (huge, huge / 2),
+                (huge, huge),
+                (0.0, 0.0),
+            ]
+        ):
             new = f"edit{i}"
-            session.commit_weights(old, new, [(0, 0, a), (0, 1, b)], storage="native_memory")
+            session.commit_weights(
+                old, new, [(0, 0, a), (0, 1, b)], storage="native_memory"
+            )
             result = session.query(new, "weighted_pr", {"tolerance_l1": 1e-14})
             metrics = result.backend_metrics
             assert metrics["host_transpose_method"] == "exact_weight_patch"
@@ -185,9 +215,14 @@ def test_committed_strengths_match_rebuild(native, monkeypatch):
                 assert metrics["host_sparse_plan_cache_hit"]
             current = weights.copy()
             current[:2] = [a, b]
-            rebuilt = gpu.from_csr(row, col, current).prepare(devices=devices, graph_id=f"full{i}")
+            rebuilt = gpu.from_csr(row, col, current).prepare(
+                devices=devices, graph_id=f"full{i}"
+            )
             full = cpp.cpp_egmgpu_partitioned_pagerank(
-                rebuilt._native, tolerance=1e-14/8, max_iterations=1000, public_fp64_output=True
+                rebuilt._native,
+                tolerance=1e-14 / 8,
+                max_iterations=1000,
+                public_fp64_output=True,
             )
             np.testing.assert_array_equal(result.values, full["values_dense"])
             transition = np.zeros((8, 8))
@@ -197,19 +232,31 @@ def test_committed_strengths_match_rebuild(native, monkeypatch):
                 transition[0, [0, 4]] = pair / pair.sum()
             else:
                 transition[0] = 1 / 8
-            expected = np.linalg.solve(np.eye(8) - 0.85 * transition.T, np.full(8, 0.15/8))
+            expected = np.linalg.solve(
+                np.eye(8) - 0.85 * transition.T, np.full(8, 0.15 / 8)
+            )
             np.testing.assert_allclose(result.values, expected, rtol=0, atol=5e-14)
             old = new
-        np.testing.assert_array_equal(session.query("base", "weighted_pr").values, initial.values)
+        np.testing.assert_array_equal(
+            session.query("base", "weighted_pr").values, initial.values
+        )
 
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("native", [(0, 1)], indirect=True)
-@pytest.mark.parametrize("n, degree, weight, patched", [
-    (1000, 3, 3.0, True),
-    (1000, 4, 2.0**520, True),  # One edit fits the local 25%, rescaling rewrites all four.
-    (16, 3, 2.0**520, False),  # With 259 arcs only one rewrite fits.
-])
+@pytest.mark.parametrize(
+    "n, degree, weight, patched",
+    [
+        (1000, 3, 3.0, True),
+        (
+            1000,
+            4,
+            2.0**520,
+            True,
+        ),  # One edit fits the local 25%, rescaling rewrites all four.
+        (16, 3, 2.0**520, False),  # With 259 arcs only one rewrite fits.
+    ],
+)
 def test_skewed_weight_commit(native, n, degree, weight, patched):
     gpu, _, devices = native
     # Only row 0 sends from rank 0. Rank 1 is a complete directed graph with loops.
@@ -218,7 +265,9 @@ def test_skewed_weight_commit(native, n, degree, weight, patched):
     base = gpu.from_csr(row, col, np.ones(col.size)).prepare(devices=devices)
     with gpu.Session.native({"base": base}, devices=devices) as session:
         session.query("base", "weighted_pr")
-        session.commit_weights("base", "edit", [(0, 1, weight)], storage="native_memory")
+        session.commit_weights(
+            "base", "edit", [(0, 1, weight)], storage="native_memory"
+        )
         result = session.query("edit", "weighted_pr", {"tolerance_l1": 1e-12})
         method = result.backend_metrics["host_transpose_method"]
         assert (method == "exact_weight_patch") is patched
@@ -228,7 +277,7 @@ def test_skewed_weight_commit(native, n, degree, weight, patched):
     probabilities = np.ones(degree)
     probabilities[1] = weight
     probabilities /= probabilities.sum()
-    x = np.full(2 * n, 1. / (2 * n))
+    x = np.full(2 * n, 1.0 / (2 * n))
     for _ in range(200):
         y = np.full_like(x, (0.15 + 0.85 * x[1:n].sum()) / x.size)
         y[n:] += 0.85 * x[n:].mean()
@@ -242,18 +291,20 @@ def test_weighted_undirected_uses_own_incoming_csr(native, monkeypatch):
     gpu, _, devices = native
     monkeypatch.setenv("EGMGPU_PAGERANK_VIEW", "reuse_undirected")
     monkeypatch.setenv("EGMGPU_PAGERANK_SHARE_CSR", "1")
-    graph = gpu.from_csr([0, 1, 2], [1, 0], [3., 3.], directed=False).prepare()
+    graph = gpu.from_csr([0, 1, 2], [1, 0], [3.0, 3.0], directed=False).prepare()
     graphs = {"g": graph, "top": graph.topology(graph_id="top")}
     with gpu.Session.native(graphs, devices=devices) as session:
         distances = session.query("g", "sssp", {"source": 0})
         ranks = session.query("g", "weighted_pr")
-        np.testing.assert_array_equal(distances.values, [0., 3.])
+        np.testing.assert_array_equal(distances.values, [0.0, 3.0])
         np.testing.assert_allclose(ranks.values, [0.5, 0.5], rtol=0, atol=1e-15)
         assert ranks.backend_metrics["preparation_method"] == "transpose"
         assert not ranks.backend_metrics["csr_shared_across_functions"]
-        allocations = {name: item["allocation_id"]
-                       for item in session.inventory()["per_device"][0]["allocations"]
-                       for name in item["components"]}
+        allocations = {
+            name: item["allocation_id"]
+            for item in session.inventory()["per_device"][0]["allocations"]
+            for name in item["components"]
+        }
         for field in ("offsets", "indices"):
             assert allocations[f"sssp.{field}"] != allocations[f"pr.shared_{field}"]
         topology = session.query("top", "pr")
@@ -271,19 +322,25 @@ def test_lease_identity_and_one_way_commit(native, monkeypatch):
         graph = gpu.from_csr([0, 1, 2], [1, 0], [value, value], directed=False)
         return graph.prepare(devices=placement, graph_id="same")
 
-    a, b = prepare(1., devices), prepare(3., devices)
+    a, b = prepare(1.0, devices), prepare(3.0, devices)
     with gpu.Session.native({"a": a, "alias": a}, devices=devices) as session:
         session.query("a", "sssp", {"source": 0})
         # Session admission rejects conflicting snapshots with the same ID and generation.
         cpp.cpp_egmgpu_partitioned_pagerank(b._native, public_fp64_output=True)
         if len(devices) == 2:
-            swapped = prepare(1., devices[::-1])
-            cpp.cpp_egmgpu_partitioned_pagerank(swapped._native, public_fp64_output=True)
+            swapped = prepare(1.0, devices[::-1])
+            cpp.cpp_egmgpu_partitioned_pagerank(
+                swapped._native, public_fp64_output=True
+            )
         with pytest.raises(RuntimeError, match="Warm both"):
             session.snapshot_lease("a")
         assert not session.inventory()["has_active_leases"]
-        foreign = {o["owner_id"] for dev in session.inventory()["per_device"]
-                   for o in dev["owners"] if o["algorithm"] == "pr" and o["kind"] == "view"}
+        foreign = {
+            o["owner_id"]
+            for dev in session.inventory()["per_device"]
+            for o in dev["owners"]
+            if o["algorithm"] == "pr" and o["kind"] == "view"
+        }
         assert len(foreign) >= len(devices)
         session.query("a", "weighted_pr")
         cpp.cpp_egmgpu_partitioned_pagerank(b._native, public_fp64_output=True)
@@ -291,29 +348,48 @@ def test_lease_identity_and_one_way_commit(native, monkeypatch):
             views = lease.read_weights()["per_view"]
             assert len(views) == 2 * len(devices)
             assert foreign.isdisjoint(v["owner_id"] for v in views)
-            active = {o["owner_id"] for dev in session.inventory()["per_device"]
-                      for o in dev["owners"] if o["active_leases"]}
+            active = {
+                o["owner_id"]
+                for dev in session.inventory()["per_device"]
+                for o in dev["owners"]
+                if o["active_leases"]
+            }
             assert active == {v["owner_id"] for v in views}
             for view in views:
-                np.testing.assert_array_equal(view["values"], np.ones(2 // len(devices)))
+                np.testing.assert_array_equal(
+                    view["values"], np.ones(2 // len(devices))
+                )
         if len(devices) == 2:
             # Only worker 1 will fail. Worker 0 must roll back its published lease.
-            owner = next(v["owner_id"] for v in views
-                         if v["device_id"] == 1 and v["algorithm"] == "weighted_pr")
-            evicted = cpp.cpp_egmgpu_managed_evict([owner], devices=devices, release_idle=False)
+            owner = next(
+                v["owner_id"]
+                for v in views
+                if v["device_id"] == 1 and v["algorithm"] == "weighted_pr"
+            )
+            evicted = cpp.cpp_egmgpu_managed_evict(
+                [owner], devices=devices, release_idle=False
+            )
             assert evicted["removed_owner_ids"] == [owner]
             with pytest.raises(RuntimeError, match="Warm both"):
                 session.snapshot_lease("a")
             after = session.inventory()
             assert not after["has_active_leases"]
-            assert all(o["active_leases"] == 0 for d in after["per_device"] for o in d["owners"])
+            assert all(
+                o["active_leases"] == 0
+                for d in after["per_device"]
+                for o in d["owners"]
+            )
             warmed = session.query("a", "weighted_pr").backend_metrics["per_device"]
-            assert {d["device_id"]: d["device_view_cache_hit"] for d in warmed} == {0: True, 1: False}
+            assert {d["device_id"]: d["device_view_cache_hit"] for d in warmed} == {
+                0: True,
+                1: False,
+            }
             with session.snapshot_lease("a"):
                 assert session.inventory()["has_active_leases"]
-        session.commit_weights("a", "edit", [(0, 0, 2.)], storage="native_memory")
-        np.testing.assert_allclose(session.query("edit", "weighted_pr").values, [0.5, 0.5],
-                                   rtol=0, atol=1e-15)
+        session.commit_weights("a", "edit", [(0, 0, 2.0)], storage="native_memory")
+        np.testing.assert_allclose(
+            session.query("edit", "weighted_pr").values, [0.5, 0.5], rtol=0, atol=1e-15
+        )
 
 
 @pytest.mark.gpu
@@ -326,11 +402,17 @@ def test_retained_sparse_maps_and_probe(native, monkeypatch, output_mode):
     monkeypatch.setenv("EGMGPU_PAGERANK_SPARSE_STATE", "retained")
     monkeypatch.delenv("EGMGPU_PAGERANK_HOST_WEIGHT_STORAGE", raising=False)
     monkeypatch.delenv("EGMGPU_PAGERANK_DEVICE_METADATA", raising=False)
-    cross = gpu.from_csr([0, 1, 2, 3, 4], [1, 2, 3, 2]).prepare(devices=devices, graph_id="cross")
-    with gpu.Session.native({"cross": cross}, devices=devices, output_mode=output_mode) as session:
+    cross = gpu.from_csr([0, 1, 2, 3, 4], [1, 2, 3, 2]).prepare(
+        devices=devices, graph_id="cross"
+    )
+    with gpu.Session.native(
+        {"cross": cross}, devices=devices, output_mode=output_mode
+    ) as session:
         first = session.query("cross", "pr")
         initial = first.backend_metrics
-        assert initial["device_metadata_policy"] == ("full" if output_mode == "legacy" else "pull_only")
+        assert initial["device_metadata_policy"] == (
+            "full" if output_mode == "legacy" else "pull_only"
+        )
         assert initial["host_incoming_weight_bytes"] == 0
         assert initial["host_sparse_map_h2d_bytes_per_call"] == 8
         stats = cpp.cpp_egmgpu_partitioned_state_stats
@@ -349,7 +431,10 @@ def test_retained_sparse_maps_and_probe(native, monkeypatch, output_mode):
             assert tuple(metrics["host_sparse_map_cache_hits"]) == (True, True)
             assert metrics["host_sparse_map_h2d_bytes_per_call"] == 0
         # Changing only the host transpose builder also preserves the packed route.
-        monkeypatch.setenv("EGMGPU_PAGERANK_HOST_TRANSPOSE", "general" if output_mode == "auto" else "auto")
+        monkeypatch.setenv(
+            "EGMGPU_PAGERANK_HOST_TRANSPOSE",
+            "general" if output_mode == "auto" else "auto",
+        )
         switched = session.query("cross", "pr")
         np.testing.assert_array_equal(switched.values, first.values)
         assert switched.backend_metrics["host_sparse_map_h2d_bytes_per_call"] == 0
@@ -362,9 +447,14 @@ def test_retained_sparse_maps_and_probe(native, monkeypatch, output_mode):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("native", [(0, 1)], indirect=True)
-@pytest.mark.parametrize("schedule,backend", [
-    ("legacy", "host_staging"), ("streamed", "host_staging"), ("streamed", "peer_to_peer"),
-])
+@pytest.mark.parametrize(
+    "schedule,backend",
+    [
+        ("legacy", "host_staging"),
+        ("streamed", "host_staging"),
+        ("streamed", "peer_to_peer"),
+    ],
+)
 def test_zero_halo_and_partial_view_hit(native, monkeypatch, schedule, backend):
     gpu, cpp, devices = native
     if backend == "peer_to_peer":
@@ -377,7 +467,9 @@ def test_zero_halo_and_partial_view_hit(native, monkeypatch, schedule, backend):
     monkeypatch.setenv("EGMGPU_PAGERANK_SCHEDULE", schedule)
     monkeypatch.delenv("EGMGPU_PAGERANK_HOST_WEIGHT_STORAGE", raising=False)
     graphs = {
-        name: gpu.from_csr([0, 1, 2, 3, 4], [1, dst, 3, 2]).prepare(devices=devices, graph_id=name)
+        name: gpu.from_csr([0, 1, 2, 3, 4], [1, dst, 3, 2]).prepare(
+            devices=devices, graph_id=name
+        )
         for name, dst in [("local", 0), ("cross", 2)]
     }
     with gpu.Session.native(graphs, devices=devices, output_mode="legacy") as session:
@@ -390,21 +482,36 @@ def test_zero_halo_and_partial_view_hit(native, monkeypatch, schedule, backend):
         assert first.backend_metrics["host_staging_bytes"] == 0
         assert first.backend_metrics["host_incoming_weight_bytes"] == 0
         np.testing.assert_array_equal(first.values, [0.25] * 4)
-        owner = next(o for dev in session.inventory()["per_device"] for o in dev["owners"]
-                     if o["kind"] == "view" and o["device_id"] == 0)
-        cpp.cpp_egmgpu_managed_evict([owner["owner_id"]], devices=devices, release_idle=False)
+        owner = next(
+            o
+            for dev in session.inventory()["per_device"]
+            for o in dev["owners"]
+            if o["kind"] == "view" and o["device_id"] == 0
+        )
+        cpp.cpp_egmgpu_managed_evict(
+            [owner["owner_id"]], devices=devices, release_idle=False
+        )
         metrics = session.query("local", "pr").backend_metrics
         assert not metrics["device_view_cache_hit"]
-        assert {d["device_id"]: d["device_view_cache_hit"] for d in metrics["per_device"]} == {
-            0: False, 1: True
-        }
-        assert sum(d["shared_array_hits"] for d in metrics["per_device"]) == metrics["shared_array_hits"]
+        assert {
+            d["device_id"]: d["device_view_cache_hit"] for d in metrics["per_device"]
+        } == {0: False, 1: True}
+        assert (
+            sum(d["shared_array_hits"] for d in metrics["per_device"])
+            == metrics["shared_array_hits"]
+        )
         cross = session.query("cross", "pr")
         assert cross.backend_metrics["communication_backend"] == backend
         if backend == "peer_to_peer":
-            assert cross.backend_metrics["peer_to_peer_bytes"] == 8 * cross.backend_metrics["iterations"]
+            assert (
+                cross.backend_metrics["peer_to_peer_bytes"]
+                == 8 * cross.backend_metrics["iterations"]
+            )
         else:
-            assert cross.backend_metrics["host_staging_bytes"] == 40 * cross.backend_metrics["iterations"]
+            assert (
+                cross.backend_metrics["host_staging_bytes"]
+                == 40 * cross.backend_metrics["iterations"]
+            )
         x = cross.values
         incoming = np.array([0, x[0], x[1] + x[3], x[2]])
         assert np.abs(x - 0.85 * incoming - 0.15 / 4).sum() <= 1e-9
@@ -429,14 +536,20 @@ def test_pagerank_host_cache_survives_only_completed_calls(native, monkeypatch):
         # The fixed worker reads this policy after acquiring its device view.
         with monkeypatch.context() as env:
             env.setenv("EGMGPU_PAGERANK_PULL", "invalid")
-            with pytest.raises((ValueError, RuntimeError), match="EGMGPU_PAGERANK_PULL"):
+            with pytest.raises(
+                (ValueError, RuntimeError), match="EGMGPU_PAGERANK_PULL"
+            ):
                 run(cycle._native)
 
     monkeypatch.setenv("EGMGPU_PAGERANK_PULL", "split")
     cpp.cpp_egmgpu_runtime_start(devices=devices, backend="host_staging")
     try:
-        for index, run in enumerate((cpp.cpp_egmgpu_partitioned_pagerank,
-                                     cpp.cpp_egmgpu_partitioned_pagerank_serial)):
+        for index, run in enumerate(
+            (
+                cpp.cpp_egmgpu_partitioned_pagerank,
+                cpp.cpp_egmgpu_partitioned_pagerank_serial,
+            )
+        ):
             fail(run)
             assert plans() == index
             first = run(cycle._native)

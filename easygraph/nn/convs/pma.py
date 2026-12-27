@@ -4,7 +4,6 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from easygraph.nn.convs.common import MLP
 from torch import Tensor
 from torch.nn import Linear
 from torch.nn import Parameter
@@ -14,6 +13,9 @@ from torch_geometric.typing import Adj
 from torch_geometric.typing import OptTensor
 from torch_geometric.typing import Size
 from torch_geometric.typing import SparseTensor
+
+from easygraph.nn.convs.common import MLP
+
 
 try:
     from torch_scatter import scatter

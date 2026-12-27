@@ -6,9 +6,11 @@ import pytest
 
 from easygraph.gpu import Session
 from easygraph.gpu._controller import StateSwitchSession
-from easygraph.gpu._receipts import ManagedNativeSession, ReceiptRetentionController
+from easygraph.gpu._receipts import ManagedNativeSession
+from easygraph.gpu._receipts import ReceiptRetentionController
 from easygraph.gpu.io import write_partitioned_graph
-from tests.gpu.test_dmaintain import Workers, components
+from tests.gpu.test_dmaintain import Workers
+from tests.gpu.test_dmaintain import components
 
 
 def _second_generation(path):
@@ -57,11 +59,14 @@ def test_unrelated_query_evicts_less_recent_generation(policy, snapshots, tmp_pa
         assert set(cpp.live) == {"0/X/1/sssp", "0/Y/1/wcc"}
 
 
-@pytest.mark.parametrize("policy,kind,raw_size,denominator,score,releases", [
-    ("gdsf", "owner_demand_per_capped_referenced_byte", 24, 20, 1 / 20, [8, 40]),
-    ("closure", "request_demand_per_useful_released_byte", 8, 8, 1 / 8, [24]),
-    ("closure_lru", "most_recent_owner_use_in_closure", 8, 8, 1, [8, 40]),
-])
+@pytest.mark.parametrize(
+    "policy,kind,raw_size,denominator,score,releases",
+    [
+        ("gdsf", "owner_demand_per_capped_referenced_byte", 24, 20, 1 / 20, [8, 40]),
+        ("closure", "request_demand_per_useful_released_byte", 8, 8, 1 / 8, [24]),
+        ("closure_lru", "most_recent_owner_use_in_closure", 8, 8, 1, [8, 40]),
+    ],
+)
 def test_shared_topology_scores_and_release_receipts(
     policy, kind, raw_size, denominator, score, releases, snapshots
 ):
@@ -74,9 +79,14 @@ def test_shared_topology_scores_and_release_receipts(
                 for buffer in buffers:
                     if self.live[buffer["allocation_id"]]["generation"] == 2:
                         buffer["bytes"] = 24
-                buffers.append(dict(
-                    buffers[0], allocation_id="topology", owners=list(self.live), bytes=16
-                ))
+                buffers.append(
+                    dict(
+                        buffers[0],
+                        allocation_id="topology",
+                        owners=list(self.live),
+                        bytes=16,
+                    )
+                )
                 total = sum(b["bytes"] for b in buffers)
                 row["managed_resident_bytes"] = state["managed_resident_bytes"] = total
             return state
@@ -106,17 +116,26 @@ def test_shared_topology_scores_and_release_receipts(
     assert [a["receipt"]["released_bytes"] for a in resource["actions"]] == releases
 
 
-@pytest.mark.parametrize("retention,view,query,kept", [
-    ("lru", {"generation": 1}, {}, "view"),
-    ("lru", {}, {"generation": 1}, "view"),
-    ("lru", {"generation": 1}, {"generation": 0}, "pool"),
-    ("scratch_first", {"generation": 1}, {"generation": 0}, "view"),
-])
+@pytest.mark.parametrize(
+    "retention,view,query,kept",
+    [
+        ("lru", {"generation": 1}, {}, "view"),
+        ("lru", {}, {"generation": 1}, "view"),
+        ("lru", {"generation": 1}, {"generation": 0}, "pool"),
+        ("scratch_first", {"generation": 1}, {"generation": 0}, "view"),
+    ],
+)
 def test_workspace_order_with_legacy_and_versioned_views(retention, view, query, kept):
     cpp = Workers()
     cpp.live = {
-        "view": dict(owner_id="view", device_id=0, kind="view", graph_id="X",
-                     algorithm="pagerank", **view),
+        "view": dict(
+            owner_id="view",
+            device_id=0,
+            kind="view",
+            graph_id="X",
+            algorithm="pagerank",
+            **view,
+        ),
         "pool": dict(owner_id="pool", device_id=0, kind="workspace", algorithm="pr"),
     }
     controller = ReceiptRetentionController(cpp, [0], {0: 8}, retention)

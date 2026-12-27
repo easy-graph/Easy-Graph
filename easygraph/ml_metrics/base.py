@@ -126,7 +126,9 @@ class BaseEvaluator:
             return self.last_validate_res
         assert self.validate_res, "No batch data added for validation."
         labels, predictions = zip(*self.validate_res)
-        self.last_validate_res = self.validate(torch.cat(labels), torch.cat(predictions))
+        self.last_validate_res = self.validate(
+            torch.cat(labels), torch.cat(predictions)
+        )
         self.validate_res.clear()
         return self.last_validate_res
 

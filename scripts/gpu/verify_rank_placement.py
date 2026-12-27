@@ -8,9 +8,11 @@ session is in a different order. Compare all outputs to CPU references.
 import argparse
 import json
 import tempfile
+
 from pathlib import Path
 
 import numpy as np
+
 from verify_exchange import solve
 from verify_lifecycle import distances
 

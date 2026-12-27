@@ -86,9 +86,7 @@ class WikiTopCatsDataset(EasyGraphBuiltinDataset):
 
     def _read_files(self, force, graph_type=None):
         metadata = {_CATEGORIES: _read_categories, _NAMES: _read_names}
-        files = {
-            name: self.url.replace(_EDGES, name) for name in (_EDGES, *metadata)
-        }
+        files = {name: self.url.replace(_EDGES, name) for name in (_EDGES, *metadata)}
         return download_gzip(
             download,
             self.raw_dir,
@@ -103,7 +101,8 @@ class WikiTopCatsDataset(EasyGraphBuiltinDataset):
         self._refresh = False
         if self.verbose:
             print(
-                f"Loaded graph: {G.number_of_nodes()} nodes, {G.number_of_edges()} edges"
+                f"Loaded graph: {G.number_of_nodes()} nodes,"
+                f" {G.number_of_edges()} edges"
             )
 
         self._graph = G

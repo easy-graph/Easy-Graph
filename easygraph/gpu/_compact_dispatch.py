@@ -84,8 +84,13 @@ def snapshot_storage(active, graph, single_use, jobs):
     if pair and not single_use:
         # Only keep complete path replicas for explicitly selected cards.
         # Borrowed inputs and automatic placements retain their own lifetimes.
-        if not active.requested or is_upload(graph) or not jobs or any(
-            job is None or job[2] not in ("bfs", "sssp", "dijkstra") for job in jobs
+        if (
+            not active.requested
+            or is_upload(graph)
+            or not jobs
+            or any(
+                job is None or job[2] not in ("bfs", "sssp", "dijkstra") for job in jobs
+            )
         ):
             return None
         return True, False
@@ -128,6 +133,13 @@ def select(engine, active, graph, jobs, dense=True, *, single_use=False, paired=
     from ._compact_workflow import _select
 
     return _select(
-        engine, active, graph, jobs, dense, native, build,
-        single_use=single_use, paired=paired,
+        engine,
+        active,
+        graph,
+        jobs,
+        dense,
+        native,
+        build,
+        single_use=single_use,
+        paired=paired,
     )

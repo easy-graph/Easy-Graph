@@ -96,7 +96,9 @@ def katz_centrality(G, alpha=0.1, beta=1.0, max_iter=1000, tol=1e-6, normalized=
             if np.abs(x - previous).sum() < tol:
                 break
     else:
-        raise RuntimeError(f"Katz centrality failed to converge in {max_iter} iterations")
+        raise RuntimeError(
+            f"Katz centrality failed to converge in {max_iter} iterations"
+        )
 
     if normalized:
         scale = np.max(np.abs(x))

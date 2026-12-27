@@ -3,9 +3,10 @@
 import gzip
 import io
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 
 def _same(a, b):
@@ -358,7 +359,7 @@ def test_mixed_integer_and_real_block_matches_python(sep):
     if sep == ",":
         quoted = parse('"-10","23","0.5"\n81,"2",-0', 3, True)
         np.testing.assert_array_equal(quoted[0], [-10, 81])
-        np.testing.assert_array_equal(quoted[2], [0.5, 0.])
+        np.testing.assert_array_equal(quoted[2], [0.5, 0.0])
     a, b, w, maximum = parse("# nothing here\n \t\n", 2, sep == ",")
     assert not len(a) and not len(b) and w is None and maximum == 0
 
@@ -426,6 +427,7 @@ def test_file_with_signed_labels_and_comments_at_chunk_boundary(
         with pytest.raises(ValueError):
             eg.gpu.from_edgelist(path, relabel=True)
 
+
 def test_quoted_header_and_id_round_trip(tmp_path, monkeypatch):
     from easygraph.gpu import _edgelist
 
@@ -445,6 +447,7 @@ def test_quoted_header_and_id_round_trip(tmp_path, monkeypatch):
     result, ids = eg.gpu.from_edgelist(p, relabel=True)
     _same(result, expected)
     np.testing.assert_array_equal(ids, labels)
+
 
 @pytest.mark.parametrize("kind", ["text", "records", "matrix"])
 def test_byte_costs_can_widen_after_loading_signed_ids(kind):

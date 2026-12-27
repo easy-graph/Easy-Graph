@@ -2,10 +2,11 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from torch_geometric.nn.conv import MessagePassing
+
 from easygraph.nn.convs.common import MLP
 from easygraph.nn.convs.pma import PMA
 from easygraph.nn.convs.pma import scatter
-from torch_geometric.nn.conv import MessagePassing
 
 
 class HalfNLHconv(MessagePassing):

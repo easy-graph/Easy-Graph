@@ -24,7 +24,9 @@ with patch.object(sys, "path", [str(ROOT), *sys.path]):
 
 
 def fatbin(*sms):
-    records = b"".join(struct.pack("<HHIQ12xI8s", 2, 257, 32, 8, sm, b"cubin") for sm in sms)
+    records = b"".join(
+        struct.pack("<HHIQ12xI8s", 2, 257, 32, 8, sm, b"cubin") for sm in sms
+    )
     return struct.pack("<IHHQ", 0xBA55ED50, 1, 16, len(records)) + records
 
 
@@ -43,7 +45,11 @@ def write_wheel(path, data, info):
         for name, raw in data.items():
             if raw is not None and name != record:
                 wheel.writestr(name, raw)
-                digest = base64.urlsafe_b64encode(hashlib.sha256(raw).digest()).decode().rstrip("=")
+                digest = (
+                    base64.urlsafe_b64encode(hashlib.sha256(raw).digest())
+                    .decode()
+                    .rstrip("=")
+                )
                 rows.append(f"{name},sha256={digest},{len(raw)}\n")
         wheel.writestr(record, data.get(record, "".join(rows) + record + ",,\n"))
     return path
@@ -67,9 +73,16 @@ class CudaWheelTests(unittest.TestCase):
         }
         path = self.root / (cuda.BASE + ".tar.gz")
         with tarfile.open(path, "w:gz") as archive:
-            data = {**self.package, "PKG-INFO": self.meta, "LICENSE": b"license", cuda.SMOKE: b"smoke",
-                    cuda.BUNDLED: b"bundled", cuda.NATIVE: b"native", cuda.JOURNAL: b"arena",
-                    "easygraph/functions/structural_holes/tests/test_NOBE.py": b"sdist"}
+            data = {
+                **self.package,
+                "PKG-INFO": self.meta,
+                "LICENSE": b"license",
+                cuda.SMOKE: b"smoke",
+                cuda.BUNDLED: b"bundled",
+                cuda.NATIVE: b"native",
+                cuda.JOURNAL: b"arena",
+                "easygraph/functions/structural_holes/tests/test_NOBE.py": b"sdist",
+            }
             for name, content in data.items():
                 info = tarfile.TarInfo(cuda.BASE + "/" + name)
                 info.size = len(content)
@@ -90,15 +103,23 @@ class CudaWheelTests(unittest.TestCase):
         info = base + ".dist-info/"
         build = "" if cpu else self.build + "-"
         tag = f"Tag: {self.tag}\nRoot-Is-Purelib: false\n"
-        data = {**self.package, self.ext: elf(), info + "licenses/LICENSE": b"license",
-                info + "METADATA": self.meta.replace(b"1.7.0", version.encode())}
+        data = {
+            **self.package,
+            self.ext: elf(),
+            info + "licenses/LICENSE": b"license",
+            info + "METADATA": self.meta.replace(b"1.7.0", version.encode()),
+        }
         if not cpu:
             tag += f"Build: {self.build}\n"
             block = fatbin(80, 89)
-            data.update({name: elf(block * count) for name, count in self.counts.items()})
+            data.update(
+                {name: elf(block * count) for name, count in self.counts.items()}
+            )
             data[cuda.GPU_FILES[2]] = block
         data[info + "WHEEL"] = tag.encode()
-        return write_wheel(directory / f"{base}-{build}{self.tag}.whl", {**data, **changes}, info)
+        return write_wheel(
+            directory / f"{base}-{build}{self.tag}.whl", {**data, **changes}, info
+        )
 
     def test_wrong_archive_and_ambiguous_architectures(self):
         with self.assertRaisesRegex(ValueError, "SHA-256"):
@@ -115,7 +136,11 @@ class CudaWheelTests(unittest.TestCase):
             ("easygraph/gpu/session.py", None, "session.py"),
             (cuda.INFO + "licenses/LICENSE", None, "LICENSE"),
             (cuda.INFO + "RECORD", b"", "Missing RECORD"),
-            (cuda.INFO + "RECORD", b"easygraph/gpu/session.py,sha256=bad,7\n", "Invalid RECORD"),
+            (
+                cuda.INFO + "RECORD",
+                b"easygraph/gpu/session.py,sha256=bad,7\n",
+                "Invalid RECORD",
+            ),
         ):
             path = self.wheel(self.work, **{name: value})
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, message):
@@ -123,17 +148,26 @@ class CudaWheelTests(unittest.TestCase):
 
     def test_previous_digest_and_sources_checked_before_install(self):
         cpu = self.wheel(self.root, cpu="1.7.0", **{"easygraph/gpu/session.py": b"old"})
-        for digest, message in (("0" * 64, "SHA-256"), (cuda.sha256(cpu), "session.py")):
-            with patch.object(cuda.subprocess, "run") as run, self.assertRaisesRegex(ValueError, message):
+        for digest, message in (
+            ("0" * 64, "SHA-256"),
+            (cuda.sha256(cpu), "session.py"),
+        ):
+            with patch.object(cuda.subprocess, "run") as run, self.assertRaisesRegex(
+                ValueError, message
+            ):
                 cuda.verify(self.source, self.work, self.output, cpu, digest, "0" * 64)
             run.assert_not_called()
 
     def test_reject_mixed_payload_wrong_tags_and_missing_binaries(self):
         for name, value in [
-            (self.ext, None), (cuda.GPU_FILES[0], b""), (cuda.GPU_FILES[1], None),
-            (cuda.GPU_FILES[2], None), ("libeggpu_native_bfs.so", b"old"),
+            (self.ext, None),
+            (cuda.GPU_FILES[0], b""),
+            (cuda.GPU_FILES[1], None),
+            (cuda.GPU_FILES[2], None),
+            ("libeggpu_native_bfs.so", b"old"),
             (cuda.INFO + "entry_points.txt", b"old"),
-            ("easygraph/__init__.py", b"previous"), (cuda.INFO + "WHEEL", b"Tag: wrong"),
+            ("easygraph/__init__.py", b"previous"),
+            (cuda.INFO + "WHEEL", b"Tag: wrong"),
         ]:
             with self.subTest(name=name), self.assertRaises(ValueError):
                 path = self.wheel(self.work, **{name: value})
@@ -149,8 +183,10 @@ class CudaWheelTests(unittest.TestCase):
             self.assertEqual(cwd, self.work)
             self.assertEqual(env["CUDA_VISIBLE_DEVICES"], "")
             self.assertEqual(env["EASYGRAPH_ENABLE_GPU"], "ON")
-            self.assertIn("-DCMAKE_CUDA_ARCHITECTURES=80-real;89-real",
-                          shlex.split(env["CMAKE_ARGS"]))
+            self.assertIn(
+                "-DCMAKE_CUDA_ARCHITECTURES=80-real;89-real",
+                shlex.split(env["CMAKE_ARGS"]),
+            )
             if "pip" in command:
                 self.assertEqual(command[-1], self.source)
                 self.assertIn("--no-cache-dir", command)
@@ -164,19 +200,26 @@ class CudaWheelTests(unittest.TestCase):
                 self.wheel(self.work)
 
         listing = "ELF file 1: x.1.sm_80.cubin\nELF file 2: x.2.sm_89.cubin\n"
-        replies = ["Cuda compilation tools, release 12.8, V12.8.61", "sm_80\nsm_89",
-                   "cmake version 3.27.0"]
-        with patch.object(cuda.shutil, "which", return_value=str(nvcc)), \
-                patch.object(cuda.subprocess, "run") as run, \
-                patch.object(cuda.subprocess, "check_output", side_effect=replies), \
-                self.assertRaisesRegex(ValueError, "cannot compile sm_90"):
+        replies = [
+            "Cuda compilation tools, release 12.8, V12.8.61",
+            "sm_80\nsm_89",
+            "cmake version 3.27.0",
+        ]
+        with patch.object(cuda.shutil, "which", return_value=str(nvcc)), patch.object(
+            cuda.subprocess, "run"
+        ) as run, patch.object(
+            cuda.subprocess, "check_output", side_effect=replies
+        ), self.assertRaisesRegex(
+            ValueError, "cannot compile sm_90"
+        ):
             cuda.build(self.source, self.work, self.output, ["90"])
         run.assert_not_called()
         self.assertFalse(self.output.exists())
-        with patch.object(cuda.shutil, "which", return_value=str(nvcc)), \
-                patch("builtins.print"), \
-                patch.object(cuda.subprocess, "run", side_effect=fake_build), \
-                patch.object(cuda.subprocess, "check_output") as output:
+        with patch.object(cuda.shutil, "which", return_value=str(nvcc)), patch(
+            "builtins.print"
+        ), patch.object(cuda.subprocess, "run", side_effect=fake_build), patch.object(
+            cuda.subprocess, "check_output"
+        ) as output:
             output.side_effect = replies + [listing * 20 + listing.splitlines()[0]]
             with self.assertRaisesRegex(ValueError, "Incomplete cuobjdump"):
                 cuda.build(self.source, self.work, self.output, self.archs)
@@ -190,9 +233,14 @@ class CudaWheelTests(unittest.TestCase):
     def prepare_build(self):
         self.output.mkdir()
         wheel = self.wheel(self.output)
-        record = dict(sdist_sha256=cuda.sha256(self.source), wheel=wheel.name,
-                      wheel_sha256=cuda.sha256(wheel), cuda="12.8", archs=["80", "89"],
-                      containers=self.counts)
+        record = dict(
+            sdist_sha256=cuda.sha256(self.source),
+            wheel=wheel.name,
+            wheel_sha256=cuda.sha256(wheel),
+            cuda="12.8",
+            archs=["80", "89"],
+            containers=self.counts,
+        )
         receipt = self.output / "build.json"
         receipt.write_text(json.dumps(record))
         return wheel, record, cuda.sha256(receipt)
@@ -204,22 +252,44 @@ class CudaWheelTests(unittest.TestCase):
         self.wheel(self.output, **{self.ext: elf(fatbin(80, 89) * 20)})
         record.update(wheel_sha256=cuda.sha256(wheel), containers=counts)
         (self.output / "build.json").write_text(json.dumps(record))
-        with patch.object(cuda.subprocess, "run") as run, self.assertRaisesRegex(ValueError, "build.json"):
-            cuda.verify(self.source, self.work, self.output, cpu, cuda.sha256(cpu), digest)
+        with patch.object(cuda.subprocess, "run") as run, self.assertRaisesRegex(
+            ValueError, "build.json"
+        ):
+            cuda.verify(
+                self.source, self.work, self.output, cpu, cuda.sha256(cpu), digest
+            )
         run.assert_not_called()
 
     def test_bundle_fallback_or_wrong_device_cannot_pass(self):
         cpu = self.wheel(self.root, cpu="1.7.0")
         _, _, digest = self.prepare_build()
         report = self.root / "report.json"
-        for change in (dict(bundled=14), dict(symbols=14), dict(checks=89), dict(device=1)):
+        for change in (
+            dict(bundled=14),
+            dict(symbols=14),
+            dict(checks=89),
+            dict(device=1),
+        ):
             bundle = dict(device=0, symbols=15, bundled=15, checks=90)
             bundle.update(change)
-            with self.subTest(change=change), patch.object(cuda.subprocess, "run"), \
-                    patch.object(cuda.subprocess, "check_output", return_value=json.dumps(bundle)), \
-                    self.assertRaisesRegex(ValueError, "bundled path"):
-                cuda.verify(self.source, self.work, self.output, cpu, cuda.sha256(cpu),
-                            digest, 0, report, [self.root])
+            with self.subTest(change=change), patch.object(
+                cuda.subprocess, "run"
+            ), patch.object(
+                cuda.subprocess, "check_output", return_value=json.dumps(bundle)
+            ), self.assertRaisesRegex(
+                ValueError, "bundled path"
+            ):
+                cuda.verify(
+                    self.source,
+                    self.work,
+                    self.output,
+                    cpu,
+                    cuda.sha256(cpu),
+                    digest,
+                    0,
+                    report,
+                    [self.root],
+                )
             self.assertFalse(report.exists())
 
     def test_replacement_and_upgrade_are_independent_of_builder(self):
@@ -228,16 +298,30 @@ class CudaWheelTests(unittest.TestCase):
         (self.work / "device.json").write_text('{"device_id":1}')
         bundle = dict(device=1, symbols=15, bundled=15, checks=90)
         staged = self.work / wheel.name
-        for version, device in (("1.7.0", 1), ("1.6.3", None), ("1.6.3+eggpu.36", None)):
+        for version, device in (
+            ("1.7.0", 1),
+            ("1.6.3", None),
+            ("1.6.3+eggpu.36", None),
+        ):
             cpu = self.wheel(self.root, cpu=version)
             report = self.root / (version + ".json")
             replies = [json.dumps(bundle), "/venv/lib"]
-            with patch.dict(os.environ, CUDA_VISIBLE_DEVICES="4,3"), \
-                    patch("builtins.print"), \
-                    patch.object(cuda.subprocess, "run") as run, \
-                    patch.object(cuda.subprocess, "check_output", side_effect=replies) as output:
-                cuda.verify(self.source, self.work, self.output, cpu, cuda.sha256(cpu),
-                            digest, device, report, [self.root])
+            with patch.dict(os.environ, CUDA_VISIBLE_DEVICES="4,3"), patch(
+                "builtins.print"
+            ), patch.object(cuda.subprocess, "run") as run, patch.object(
+                cuda.subprocess, "check_output", side_effect=replies
+            ) as output:
+                cuda.verify(
+                    self.source,
+                    self.work,
+                    self.output,
+                    cpu,
+                    cuda.sha256(cpu),
+                    digest,
+                    device,
+                    report,
+                    [self.root],
+                )
             result = json.loads(report.read_text())
             self.assertEqual(result["from_sha256"], cuda.sha256(cpu))
             self.assertEqual(result["build_sha256"], digest)
@@ -251,16 +335,29 @@ class CudaWheelTests(unittest.TestCase):
                 self.assertIn("--find-links", cmd)
             if version == "1.7.0":
                 self.assertEqual(first[-1], str(self.work / cpu.name) + "[cuda12]")
-                self.assertEqual(second[-3:], ["--force-reinstall", "--no-deps", staged])
+                self.assertEqual(
+                    second[-3:], ["--force-reinstall", "--no-deps", staged]
+                )
                 probe = output.call_args_list[0]
-                self.assertEqual(probe.args[0], [self.work / "venv/bin/python", "-IB",
-                                 self.work / "checks" / cuda.BUNDLED, "--devices", "1", "--require-bundle"])
+                self.assertEqual(
+                    probe.args[0],
+                    [
+                        self.work / "venv/bin/python",
+                        "-IB",
+                        self.work / "checks" / cuda.BUNDLED,
+                        "--devices",
+                        "1",
+                        "--require-bundle",
+                    ],
+                )
                 self.assertEqual(probe.kwargs["env"]["CUDA_VISIBLE_DEVICES"], "4,3")
                 self.assertEqual(result["bundled_paths"], bundle)
                 self.assertEqual(result["arena"]["status"], "PASS_GPU_SEMANTICS")
                 self.assertIn(self.work / "checks" / cuda.NATIVE, commands[-4])
                 self.assertIn(self.work / "checks" / cuda.JOURNAL, commands[-3])
-                self.assertEqual(run.call_args_list[-3].kwargs["env"]["CUDA_VISIBLE_DEVICES"], "4,3")
+                self.assertEqual(
+                    run.call_args_list[-3].kwargs["env"]["CUDA_VISIBLE_DEVICES"], "4,3"
+                )
             else:
                 output.assert_not_called()
                 self.assertNotIn("bundled_paths", result)
@@ -269,8 +366,12 @@ class CudaWheelTests(unittest.TestCase):
                 self.assertIsNone(result["device"])
             self.assertIn("uninstall", commands[-2])
         wheel.write_bytes(b"changed")
-        with patch.object(cuda.subprocess, "run") as run, self.assertRaisesRegex(ValueError, "SHA-256"):
-            cuda.verify(self.source, self.work, self.output, cpu, cuda.sha256(cpu), digest)
+        with patch.object(cuda.subprocess, "run") as run, self.assertRaisesRegex(
+            ValueError, "SHA-256"
+        ):
+            cuda.verify(
+                self.source, self.work, self.output, cpu, cuda.sha256(cpu), digest
+            )
         run.assert_not_called()
 
     def test_v56_launchers_must_disappear_on_upgrade(self):
@@ -284,7 +385,9 @@ class CudaWheelTests(unittest.TestCase):
                 path.touch()
             cuda.check_launchers(site, "1.6.3+eggpu.36")
             for path in files:
-                with self.subTest(path=path), self.assertRaisesRegex(ValueError, path.name):
+                with self.subTest(path=path), self.assertRaisesRegex(
+                    ValueError, path.name
+                ):
                     cuda.check_launchers(site, "1.7.0")
                 path.unlink()
             cuda.check_launchers(site, "1.7.0")
@@ -295,9 +398,13 @@ class CudaWheelTests(unittest.TestCase):
         with ZipFile(wheel) as archive:
             archive.extractall(site)
         (site / self.ext).write_bytes(b"previous CPU binary")
-        modules = {"cpp_easygraph": SimpleNamespace(__file__=str(site / self.ext)),
-                   "easygraph": SimpleNamespace(__file__=str(site / "easygraph/__init__.py"))}
-        with patch.object(sys, "prefix", str(self.work)), patch.dict(sys.modules, modules), \
-                patch.object(sys, "path", [str(site), *sys.path]), \
-                self.assertRaisesRegex(ValueError, "Stale file cpp_easygraph"):
+        modules = {
+            "cpp_easygraph": SimpleNamespace(__file__=str(site / self.ext)),
+            "easygraph": SimpleNamespace(__file__=str(site / "easygraph/__init__.py")),
+        }
+        with patch.object(sys, "prefix", str(self.work)), patch.dict(
+            sys.modules, modules
+        ), patch.object(sys, "path", [str(site), *sys.path]), self.assertRaisesRegex(
+            ValueError, "Stale file cpp_easygraph"
+        ):
             cuda.installed(wheel, "12")

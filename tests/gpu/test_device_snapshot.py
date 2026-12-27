@@ -1,12 +1,16 @@
 """Checks for public one-shot inputs, including normal dispatcher fallbacks."""
 
 import sys
+
 from types import SimpleNamespace
 
-import easygraph as eg
 import numpy as np
 import pytest
-from easygraph.gpu import _cooperative, _prepared_graph
+
+import easygraph as eg
+
+from easygraph.gpu import _cooperative
+from easygraph.gpu import _prepared_graph
 
 
 def columns():
@@ -148,7 +152,9 @@ def test_automatic_snapshot_skips_busy_devices(monkeypatch, tmp_path, options):
     monkeypatch.setattr(_cooperative, "mygpu", lambda: snapshot)
     monkeypatch.setattr(_prepared_graph, "_native", lambda: native)
     plain = eg.gpu.run_csr(row, col, "bfs", source=0, dry_run=True, **options)
-    plan = eg.gpu.run_csr(row, col, "bfs", weights=weights, source=0, dry_run=True, **options)
+    plan = eg.gpu.run_csr(
+        row, col, "bfs", weights=weights, source=0, dry_run=True, **options
+    )
     assert plan.steps[0].memory_per_device == plain.steps[0].memory_per_device
     result = eg.gpu.run_csr(row, col, "bfs", weights=weights, source=0, **options)
     step = result.steps[0]
@@ -241,8 +247,14 @@ def test_compiled_cache_recovers_after_failed_byte_patch(monkeypatch):
         (third, 0, full),
         (fresh, full, 0),
     ):
-        assert request.steps[0].new_input_bytes == request.cache["new_input_bytes"] == new
-        assert request.steps[0].reused_input_bytes == request.cache["reused_input_bytes"] == reused
+        assert (
+            request.steps[0].new_input_bytes == request.cache["new_input_bytes"] == new
+        )
+        assert (
+            request.steps[0].reused_input_bytes
+            == request.cache["reused_input_bytes"]
+            == reused
+        )
         assert "transient_csr_bytes" not in request.cache
     assert [x.last("sssp")[0, 1] for x in (original, second, third, fresh)] == [
         1,
@@ -300,7 +312,8 @@ def test_retained_input_counts_survive_a_later_fallback(monkeypatch):
             return (out.copy() if self.calls < 3 else None), 0
 
     native = SimpleNamespace(
-        _CompactWorkflow=Layout, _compact_snapshot=Layout,
+        _CompactWorkflow=Layout,
+        _compact_snapshot=Layout,
         _compact_cooperative=lambda d: d == 0,
     )
     card = SimpleNamespace(id=0, supported=True, free_bytes=4 << 30)

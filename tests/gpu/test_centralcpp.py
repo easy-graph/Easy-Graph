@@ -85,7 +85,7 @@ def test_eigenvector_empty_singleton_and_isolates():
     with pytest.raises(eg.EasyGraphPointlessConcept):
         eg.eigenvector_centrality(graph)
     graph.add_nodes_from(["y", "z"])
-    assert eg.eigenvector_centrality(graph) == {"x": 0., "y": 0., "z": 0.}
+    assert eg.eigenvector_centrality(graph) == {"x": 0.0, "y": 0.0, "z": 0.0}
 
 
 @pytest.mark.parametrize("graph_type", [eg.Graph, eg.GraphC])
@@ -176,7 +176,9 @@ def test_paired_tiny_tie_with_huge_incoming_edge():
     graph.add_edge("s", "t", cost=2 * small)
     graph.add_edge("u", "t", cost=1e308)
     result = call_without_gpu(
-        lambda: eg.gpu.centralities(graph, ["s", "a", "s"], weight="cost", normalized=False)
+        lambda: eg.gpu.centralities(
+            graph, ["s", "a", "s"], weight="cost", normalized=False
+        )
     )
     assert result.steps[1].shared_with == "bc"
     np.testing.assert_array_equal(result.last("bc"), [0, 1, 0, 0])
@@ -185,7 +187,7 @@ def test_paired_tiny_tie_with_huge_incoming_edge():
     )
 
 
-@pytest.mark.parametrize("first,second", [(1e308, 1.), (1., 1e308)])
+@pytest.mark.parametrize("first,second", [(1e308, 1.0), (1.0, 1e308)])
 def test_native_rounded_increment_is_not_a_tie(first, second):
     import cpp_easygraph as cpp
 

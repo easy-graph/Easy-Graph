@@ -5,6 +5,7 @@ import math
 import numpy as np
 import pytest
 
+
 pytestmark = pytest.mark.gpu
 
 
@@ -257,6 +258,7 @@ def test_centrality_deep_tied_layers(gpu):
 @pytest.mark.parametrize("directed", [True, False])
 def test_bit_parallel_closeness_handles_leftovers_and_long_paths(gpu, directed):
     import cupy as cp
+
     import easygraph as eg
 
     nx = pytest.importorskip("networkx")

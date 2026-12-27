@@ -2,9 +2,10 @@
 
 import math
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 from easygraph.analysis import PageRankNotConverged
 from easygraph.analysis import sparse_pagerank

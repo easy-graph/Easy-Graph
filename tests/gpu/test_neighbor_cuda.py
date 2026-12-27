@@ -2,13 +2,18 @@
 
 from types import SimpleNamespace
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
+
 from easygraph.gpu import _cooperative_metrics as metrics
-from easygraph.gpu import _mutual_cuda, _selected_cuda
-from easygraph.gpu._cooperative_cuda import UnsupportedInput, dedicated_scratch
-from easygraph.gpu._prepared_graph import PreparedGraph, RequestGraph
+from easygraph.gpu import _mutual_cuda
+from easygraph.gpu import _selected_cuda
+from easygraph.gpu._cooperative_cuda import UnsupportedInput
+from easygraph.gpu._cooperative_cuda import dedicated_scratch
+from easygraph.gpu._prepared_graph import PreparedGraph
+from easygraph.gpu._prepared_graph import RequestGraph
 from easygraph.gpu._retained_views import DeviceViews
 
 
@@ -67,7 +72,9 @@ def test_conditional_slice_does_not_stage_or_reuse_a_full_view():
 def test_selected_slice_supports_storage_without_borrow_forward():
     request = SimpleNamespace(
         original=SimpleNamespace(_col=[1], _weight=np.array([2], dtype="u1")),
-        n=2, directed=True, storage=object(),
+        n=2,
+        directed=True,
+        storage=object(),
     )
     assert _selected_cuda.resident(request, (0,), "weight", np.array([0])) is ...
 
@@ -79,8 +86,12 @@ def test_unsupported_weights_do_not_reach_device_projection(monkeypatch):
     monkeypatch.setattr(_mutual_cuda, "project", fail)
     g = SimpleNamespace(_weight=np.ones(3), _col=range(1 << 20))
     req = SimpleNamespace(
-        original=g, n=3, directed=True, compact=True,
-        storage=SimpleNamespace(borrow_forward=fail), device_cache=fail,
+        original=g,
+        n=3,
+        directed=True,
+        compact=True,
+        storage=SimpleNamespace(borrow_forward=fail),
+        device_cache=fail,
     )
     assert _mutual_cuda.resident(req, "weight", (0,), ("mutual", "weight")) == {}
     assert _selected_cuda.resident(req, (0,), "weight", np.array([0])) is ...
@@ -101,8 +112,12 @@ def cuda(count):
 def require_projection(cp, weighted):
     cs = pytest.importorskip("cupy_backends.cuda.libs.cusparse")
     required = (
-        "csr2cscEx2", "csr2cscEx2_bufferSize", "CUSPARSE_CSR2CSC_ALG1",
-        "CUSPARSE_ACTION_SYMBOLIC", "CUSPARSE_ACTION_NUMERIC", "CUSPARSE_INDEX_BASE_ZERO",
+        "csr2cscEx2",
+        "csr2cscEx2_bufferSize",
+        "CUSPARSE_CSR2CSC_ALG1",
+        "CUSPARSE_ACTION_SYMBOLIC",
+        "CUSPARSE_ACTION_NUMERIC",
+        "CUSPARSE_INDEX_BASE_ZERO",
     )
     if not all(hasattr(cs, name) for name in required):
         pytest.skip("cuSPARSE CSR conversion unavailable")
@@ -156,7 +171,9 @@ def test_device_projection_wide_columns_and_borrowed_subset(weighted):
     expected = metrics._mutual_view(req, weight)
     with cp.cuda.Device(device):
         for wide in (False, True):
-            view = _checked_projection(cp, _mutual_cuda.project, req, device, weighted, wide)
+            view = _checked_projection(
+                cp, _mutual_cuda.project, req, device, weighted, wide
+            )
             if view is None:
                 continue
             assert view[0].dtype == (cp.int64 if wide else cp.int32)

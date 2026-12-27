@@ -3,15 +3,18 @@ from types import MappingProxyType
 
 from scipy.sparse import csr_matrix
 
-from easygraph.gpu._arena.input_hotpath.csr_session import (
-    CSRInput, CSRPreparation, CSRSession, CSRStore)
+from easygraph.gpu._arena.input_hotpath.csr_session import CSRInput
+from easygraph.gpu._arena.input_hotpath.csr_session import CSRPreparation
+from easygraph.gpu._arena.input_hotpath.csr_session import CSRSession
+from easygraph.gpu._arena.input_hotpath.csr_session import CSRStore
 from easygraph.gpu._arena.retained_node_map import ImmutableNodeDomain
 from easygraph.gpu._arena.round2_topology.state import Direction
 
 
 def _transpose(outgoing, n):
-    incoming = csr_matrix((outgoing.ids, outgoing.col, outgoing.row),
-                          shape=(n, n), copy=False).tocsc()
+    incoming = csr_matrix(
+        (outgoing.ids, outgoing.col, outgoing.row), shape=(n, n), copy=False
+    ).tocsc()
     return Direction(incoming.indptr, incoming.indices, incoming.data)
 
 
@@ -23,7 +26,7 @@ class LinearCSRStore(CSRStore):
         domain.nodes, domain.n = labels, len(labels)
         domain.node_to_id = MappingProxyType(mapping)
         domain.source_mapping_identity = id(mapping)
-        domain.registration_seconds = 0.
+        domain.registration_seconds = 0.0
         return domain
 
     @staticmethod

@@ -4,7 +4,9 @@ import argparse
 import heapq
 import json
 import sys
+
 import numpy as np
+
 import easygraph as eg
 
 

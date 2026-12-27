@@ -311,7 +311,8 @@ def reduce_sources(
                 )
                 if parts > 1:
                     combine(
-                        (count,), (128,),
+                        (count,),
+                        (128,),
                         (distances, temporary, out, np.int32(n), np.int32(parts)),
                     )
     if check_steps is not None:

@@ -6,7 +6,9 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu._native import verify_manifest
+
 
 cpp = pytest.importorskip("cpp_easygraph")
 pytestmark = pytest.mark.skipif(
@@ -109,7 +111,9 @@ def test_one_shot_topology_matches_edge_snapshot(kind, projection, monkeypatch):
     g.add_weighted_edges_from(
         [(50, 4, 7), (50, -3, 3), (50, 50, 5), (-3, 50, 2), ("a", 4, 9), (4, 4, 6)]
     )
-    opts = dict(devices=(2, 0), graph_id="graph", projection=projection, partition="work")
+    opts = dict(
+        devices=(2, 0), graph_id="graph", projection=projection, partition="work"
+    )
     order = g.edges
     with monkeypatch.context() as patch:
         patch.delattr(cpp, "_graph_topology_csr")
@@ -695,6 +699,7 @@ def test_stored_preparation_isolates_concurrent_weight_updates(monkeypatch, dtyp
 def test_preparation_keeps_full_private_columns_across_worker_limits():
     import hashlib
     import os
+
     from unittest.mock import patch
 
     from easygraph.gpu._memory import PreparedInput
@@ -715,7 +720,9 @@ def test_preparation_keeps_full_private_columns_across_worker_limits():
             reference = None
             for plan, omp in ((4, 1), (2, 4), (4, 3), (4, 4)):
                 with patch.dict(
-                    os.environ, EGGPU_HOST_PLAN_THREADS=str(plan), OMP_NUM_THREADS=str(omp)
+                    os.environ,
+                    EGGPU_HOST_PLAN_THREADS=str(plan),
+                    OMP_NUM_THREADS=str(omp),
                 ):
                     g = cpp.cpp_egmgpu_prepare_csr(
                         row, col, weights, devices, "input", True, cuts
@@ -736,16 +743,23 @@ def test_preparation_keeps_full_private_columns_across_worker_limits():
                 assert profile["memory_digest_bytes"] == total
                 for key in ("partition_workers", "memory_digest_workers"):
                     assert 1 <= profile[key] <= min(plan, omp)
-                elapsed = profile["partitions_wall_seconds"] + profile["memory_digest_seconds"]
+                elapsed = (
+                    profile["partitions_wall_seconds"]
+                    + profile["memory_digest_seconds"]
+                )
                 assert elapsed <= profile["native_total_seconds"]
             if len(devices) == 1:
                 assert g.partition(0).indices_sha256 == hashlib.sha256(col).hexdigest()
                 expected = weights.astype("<f8")
-                assert g.partition(0).weights_sha256 == hashlib.sha256(expected).hexdigest()
+                assert (
+                    g.partition(0).weights_sha256
+                    == hashlib.sha256(expected).hexdigest()
+                )
 
 
 def test_preparation_rejects_bad_tails_before_sealing_and_allows_retry():
     import os
+
     from unittest.mock import patch
 
     from easygraph.gpu import _memory
@@ -761,10 +775,17 @@ def test_preparation_rejects_bad_tails_before_sealing_and_allows_retry():
 
     with patch.dict(os.environ, EGGPU_HOST_PLAN_THREADS="2", OMP_NUM_THREADS="2"):
         base = prepare()
-        with patch.object(_memory, "_make_document", wraps=_memory._make_document) as seal:
+        with patch.object(
+            _memory, "_make_document", wraps=_memory._make_document
+        ) as seal:
             for a, index, invalid in (
-                (col, -1, n), (col, -1, n - 2), (col, -1, n - 3), (col, -1, -1),
-                (row, -2, -1), (weights, -1, np.nan), (weights, -1, -1.0),
+                (col, -1, n),
+                (col, -1, n - 2),
+                (col, -1, n - 3),
+                (col, -1, -1),
+                (row, -2, -1),
+                (weights, -1, np.nan),
+                (weights, -1, -1.0),
             ):
                 previous = a[index]
                 a[index] = invalid

@@ -2,13 +2,15 @@ import json
 import os
 import pickle
 import sys
+
 from collections.abc import Mapping
 from importlib import import_module
 from types import SimpleNamespace
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 from easygraph.utils import gpu_eggpu_backend as eggpu_backend
 

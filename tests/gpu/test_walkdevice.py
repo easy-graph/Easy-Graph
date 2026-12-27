@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
@@ -36,7 +37,9 @@ def _csr(cpp, n, edges):
     offsets.cumsum(out=offsets)
     edges = sorted(edges)
     return cpp.cpp_graph_from_csr_arrays(
-        offsets, np.array([v for _, v, _ in edges], "i4"), directed=True,
+        offsets,
+        np.array([v for _, v, _ in edges], "i4"),
+        directed=True,
         weights=np.array([w for _, _, w in edges], "f8"),
     )
 
@@ -67,13 +70,20 @@ def test_cached_graph_and_frontier_switch(cuda, monkeypatch, legacy):
         assert before["structure_misses"] >= 2
         np.testing.assert_array_equal(rows(a, [0, 1], weight="weight"), expected)
         if before["active_entries"] >= 2:
-            assert cuda.cpp_gpu_device_csr_cache_stats()["weight_hits"] > before["weight_hits"]
+            assert (
+                cuda.cpp_gpu_device_csr_cache_stats()["weight_hits"]
+                > before["weight_hits"]
+            )
 
         # Leave B's minima in the workspace before warming the changed A.
-        np.testing.assert_array_equal(rows(b, [0, 2]), [[0, np.inf, np.inf], [1, np.inf, 0]])
+        np.testing.assert_array_equal(
+            rows(b, [0, 2]), [[0, np.inf, np.inf], [1, np.inf, 0]]
+        )
         a.add_edge(0, 1, weight=3 * w)
         np.testing.assert_array_equal(rows(a, [0]), [[0, 3 * w, 4 * w]])
-        np.testing.assert_array_equal(rows(a, [0, 2]), [[0, 3 * w, 4 * w], [np.inf, np.inf, 0]])
+        np.testing.assert_array_equal(
+            rows(a, [0, 2]), [[0, 3 * w, 4 * w], [np.inf, np.inf, 0]]
+        )
         np.testing.assert_array_equal(first, expected)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -87,7 +97,8 @@ def test_native_frontier_rounds_and_workers(cuda, tmp_path, monkeypatch):
         pytest.skip("requires nvcc and the CUDA source checkout")
     source = tmp_path / "walk.cu"
     binary = tmp_path / "walk"
-    source.write_text(r"""
+    source.write_text(
+        r"""
 #undef NDEBUG
 #include <atomic>
 #include <cassert>
@@ -145,14 +156,29 @@ int main() {
     std::chrono::duration<double> span = std::max(stop[0], stop[1]) - std::min(start[0], start[1]);
     assert(seconds[0] + seconds[1] > span.count());
 }
-""", encoding="utf8")
+""",
+        encoding="utf8",
+    )
     common = root / "common"
-    subprocess.run([
-        nvcc, "--default-stream", "per-thread", "-Xcompiler=-pthread",
-        "-I", common, "-I", root / "functions", source,
-        common / "device_graph_cache.cu", common / "adaptive_transfer_policy.cpp",
-        "-o", binary,
-    ], check=True, cwd=tmp_path)
+    subprocess.run(
+        [
+            nvcc,
+            "--default-stream",
+            "per-thread",
+            "-Xcompiler=-pthread",
+            "-I",
+            common,
+            "-I",
+            root / "functions",
+            source,
+            common / "device_graph_cache.cu",
+            common / "adaptive_transfer_policy.cpp",
+            "-o",
+            binary,
+        ],
+        check=True,
+        cwd=tmp_path,
+    )
     monkeypatch.setenv("EASYGRAPH_GPU_SSSP_FRONTIER", "1")
     subprocess.run([binary], check=True, cwd=tmp_path, timeout=60)
 
@@ -167,20 +193,27 @@ def test_competing_frontier_improvements(cuda, monkeypatch):
     row = [0, 1, 1] + [2] * 129 + [3] + [4] * 256
     other = [np.inf] * 131 + [0, 1] + [2] * 256
     np.testing.assert_array_equal(dense(graph, [0])["values_dense"], [row])
-    np.testing.assert_array_equal(dense(graph, [0, 131, 0])["values_dense"], [row, other, row])
+    np.testing.assert_array_equal(
+        dense(graph, [0, 131, 0])["values_dense"], [row, other, row]
+    )
 
     for w in (0.0, 2.0**900):
         diamond = _csr(cuda, 5, [(0, 1, w), (0, 2, w), (1, 3, w), (2, 3, w), (3, 0, w)])
-        np.testing.assert_array_equal(dense(diamond, [0])["values_dense"], [[0, w, w, 2 * w, np.inf]])
+        np.testing.assert_array_equal(
+            dense(diamond, [0])["values_dense"], [[0, w, w, 2 * w, np.inf]]
+        )
 
 
-@pytest.mark.parametrize("edges", [
-    [(0, 1, -1e308), (1, 0, -1e308)],
-    [(0, 1, 2**54), (1, 1, -1)],
-    [(0, 1, 2**54), (1, 2, -1), (2, 1, 0.5)],
-    [(0, 1, 1e308), (1, 2, 1e308), (2, 3, -1), (3, 2, 0)],
-    [(0, 1, 0), (1, 2, -(2.0**900)), (2, 3, -_MIN_SUBNORMAL), (3, 1, 2.0**900)],
-])
+@pytest.mark.parametrize(
+    "edges",
+    [
+        [(0, 1, -1e308), (1, 0, -1e308)],
+        [(0, 1, 2**54), (1, 1, -1)],
+        [(0, 1, 2**54), (1, 2, -1), (2, 1, 0.5)],
+        [(0, 1, 1e308), (1, 2, 1e308), (2, 3, -1), (3, 2, 0)],
+        [(0, 1, 0), (1, 2, -(2.0**900)), (2, 3, -_MIN_SUBNORMAL), (3, 1, 2.0**900)],
+    ],
+)
 def test_only_reachable_negative_cycles_raise(cuda, edges):
     bellman = cuda.cpp_gpu_bellman_ford_multisource_dense
     graph = _csr(cuda, 5, edges)
@@ -195,7 +228,9 @@ def test_only_reachable_negative_cycles_raise(cuda, edges):
 def test_bellman_zero_cycle_and_overflowing_chain(cuda):
     bellman = cuda.cpp_gpu_bellman_ford_multisource_dense
     graph = _csr(cuda, 3, [(0, 1, 2**54), (1, 2, -1), (2, 1, 1)])
-    np.testing.assert_array_equal(bellman(graph, [0])["values_dense"], [[0, 2**54, 2**54]])
+    np.testing.assert_array_equal(
+        bellman(graph, [0])["values_dense"], [[0, 2**54, 2**54]]
+    )
     for cost in (1e308, -1e308):
         with pytest.raises(OverflowError, match="float64"):
             bellman(_csr(cuda, 4, [(0, 1, cost), (1, 2, cost)]), [0])
@@ -241,7 +276,9 @@ def test_bellman_rounds_once_after_cancellation(cuda):
     big, tiny = 2.0**54, _MIN_SUBNORMAL
     edges = [(0, 1, big), (1, 2, 2), (2, 3, tiny), (3, 4, -big), (4, 5, -2)]
     row = cuda.cpp_gpu_bellman_ford_multisource_dense(_csr(cuda, 6, edges), [0])
-    np.testing.assert_array_equal(row["values_dense"], [[0, big, big, big + 4, 2, tiny]])
+    np.testing.assert_array_equal(
+        row["values_dense"], [[0, big, big, big + 4, 2, tiny]]
+    )
 
 
 def test_bellman_negative_cycle_precedes_overflow_in_another_row(cuda):

@@ -43,10 +43,16 @@ def write_partitioned_graph(
     if not 0 < n <= np.iinfo(np.int32).max:
         raise ValueError("vertex_count must fit a positive int32")
     selected = _devices(devices, n)
-    if np.ma.is_masked(edges) or np.ma.is_masked(weights) or (
-        not isinstance(edges, (np.ndarray, memoryview))
-        and hasattr(edges, "__getitem__")
-        and any(np.ma.is_masked(row) for row in edges if isinstance(row, np.ndarray))
+    if (
+        np.ma.is_masked(edges)
+        or np.ma.is_masked(weights)
+        or (
+            not isinstance(edges, (np.ndarray, memoryview))
+            and hasattr(edges, "__getitem__")
+            and any(
+                np.ma.is_masked(row) for row in edges if isinstance(row, np.ndarray)
+            )
+        )
     ):
         raise ValueError("Missing edge endpoints or weights are not supported")
     arcs = np.asarray(edges)
@@ -290,7 +296,8 @@ def _local(targets, first, last, halo, n, cross):
 
 def _partition_cuts(offsets, width, partition):
     """Return nonempty consecutive ranges without a second O(n) work array."""
-    from bisect import bisect_left, bisect_right
+    from bisect import bisect_left
+    from bisect import bisect_right
 
     if not isinstance(partition, str) or partition not in ("vertices", "work"):
         raise ValueError("Expected partition='vertices' or 'work'")

@@ -15,9 +15,7 @@ def _snapshot_floor(graph, cost, plan):
         if len(graph) * maximum >= 2**31 - 1:
             return None
 
-    incoming = any(
-        op == "pr" or (op == "kcore" and kw["directed"]) for op, kw in plan
-    )
+    incoming = any(op == "pr" or (op == "kcore" and kw["directed"]) for op, kw in plan)
     input_bytes = graph._row.nbytes + graph._col.nbytes
     # Include tiled queues, visited masks and the bounded-distance spill.
     work = (56 if incoming else 28) * len(graph) + len(graph._col) // 8 + 1024
@@ -31,7 +29,11 @@ def _snapshot_floor(graph, cost, plan):
             and n <= len(graph._col) <= 4 * n
             and not (
                 incoming
-                and getattr(sys.modules.get("cpp_easygraph"), "_compact_shared_path_scratch", False)
+                and getattr(
+                    sys.modules.get("cpp_easygraph"),
+                    "_compact_shared_path_scratch",
+                    False,
+                )
             )
         ):
             # Older runtimes reserve a separate queue for aligned rows.
@@ -122,21 +124,29 @@ class _Upload:
             # Verification still checks every reverse weight in both cases.
             verify_for = next(
                 (
-                    op for _, _, op, _, kw in jobs
+                    op
+                    for _, _, op, _, kw in jobs
                     if op in ("sssp", "dijkstra") and kw.get("weight") is not None
                 ),
                 (),
             )
         graph = CSRGraph.__new__(CSRGraph)
         graph._initialize(
-            self._row, self._col, self._weight, self._directed, None,
-            private=self._from_file, verify_for=verify_for,
+            self._row,
+            self._col,
+            self._weight,
+            self._directed,
+            None,
+            private=self._from_file,
+            verify_for=verify_for,
         )
         return graph
 
     def _profile(self, native):
         """Use identical bounded observations for live and dry requests."""
-        from ._planner import GraphProfile, _sample_distance, _sample_rows
+        from ._planner import GraphProfile
+        from ._planner import _sample_distance
+        from ._planner import _sample_rows
 
         # Only offsets and a bounded sample enter planning. All accesses
         # to caller-owned columns here use Python/NumPy bounds checks.
@@ -239,7 +249,8 @@ class _Upload:
         compiler = self._compiler(engine, active, jobs)
         if compiler is None:
             return None
-        from ._compact_workflow import _compact_choice, _Execution
+        from ._compact_workflow import _compact_choice
+        from ._compact_workflow import _Execution
 
         native, plan, build, usable = compiler
         pair = len(active.requested or ()) == 2
@@ -258,7 +269,11 @@ class _Upload:
             return None
         devices, reasons, free = choice
         # Undirected inputs must prove symmetry even for unweighted queries.
-        cost = self._weight if not self._directed or any(k.get("weighted") for _, k in plan) else None
+        cost = (
+            self._weight
+            if not self._directed or any(k.get("weighted") for _, k in plan)
+            else None
+        )
         if not _fits_snapshot(self, cost, plan, free):
             return None
         if not pair and len(devices) == 2:
@@ -286,7 +301,14 @@ class _Upload:
 
 
 def run_csr(
-    offsets, indices, sequence="w1", *, weights=None, directed=True, file_format=None, **options
+    offsets,
+    indices,
+    sequence="w1",
+    *,
+    weights=None,
+    directed=True,
+    file_format=None,
+    **options,
 ):
     """Run once from CSR columns, without keeping a separate input graph.
 
@@ -314,7 +336,9 @@ def run_csr(
     if file_format is not None:
         from ._csr_files import request
 
-        offsets, indices, weights = request(offsets, indices, weights, file_format, options)
+        offsets, indices, weights = request(
+            offsets, indices, weights, file_format, options
+        )
 
     import numpy as np
 
@@ -358,7 +382,9 @@ def run_csr(
             _prepare_array_runtime(options, automatic=automatic)
         from ._pipeline import run
 
-        request = _Upload(offsets, indices, weights, directed, from_file=file_format is not None)
+        request = _Upload(
+            offsets, indices, weights, directed, from_file=file_format is not None
+        )
         del offsets, indices, weights
         try:
             return run(request, sequence, **options)

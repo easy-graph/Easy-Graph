@@ -9,12 +9,14 @@ import heapq
 import json
 import os
 import tempfile
+
 from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
 
 import easygraph as eg
+
 from easygraph.gpu.io import write_partitioned_csr
 
 
@@ -155,11 +157,13 @@ def main():
     if min(args.counts) < 1:
         parser.error("GPU counts must be positive")
     print(
-        json.dumps([
-            check(width, case)
-            for width in args.counts
-            for case in ("promote", "zero", "random", "fraction", "heavy", "chain")
-        ])
+        json.dumps(
+            [
+                check(width, case)
+                for width in args.counts
+                for case in ("promote", "zero", "random", "fraction", "heavy", "chain")
+            ]
+        )
     )
 
 

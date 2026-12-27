@@ -1,14 +1,18 @@
 import unittest
 
-import easygraph as eg
 import numpy as np
+
+import easygraph as eg
+
 
 try:
     import cpp_easygraph as cpeg
 except ImportError:
     cpeg = None
 
-requires_cpp = unittest.skipUnless(hasattr(cpeg, "Graph"), "cpp_easygraph module not available")
+requires_cpp = unittest.skipUnless(
+    hasattr(cpeg, "Graph"), "cpp_easygraph module not available"
+)
 
 
 def _to_undirected_cpp(G_cpp_digraph):
@@ -33,19 +37,19 @@ def _to_undirected_cpp(G_cpp_digraph):
 def _csr_dict_to_graph(csr_dict):
     import cpp_easygraph
 
-    if not csr_dict or 'nodes' not in csr_dict:
+    if not csr_dict or "nodes" not in csr_dict:
         return cpp_easygraph.Graph()
 
     G = cpp_easygraph.Graph()
-    
-    nodes = csr_dict['nodes']
+
+    nodes = csr_dict["nodes"]
     for node in nodes:
         G.add_node(node)
-    
-    V = csr_dict['V']
-    E = csr_dict['E']
-    W = csr_dict.get('W', [1.0] * len(E))
-    
+
+    V = csr_dict["V"]
+    E = csr_dict["E"]
+    W = csr_dict.get("W", [1.0] * len(E))
+
     for u in range(len(V) - 1):
         start = V[u]
         end = V[u + 1]
@@ -53,7 +57,7 @@ def _csr_dict_to_graph(csr_dict):
             v_idx = E[i]
             weight = W[i] if i < len(W) else 1.0
             G.add_edge(nodes[u], nodes[v_idx], weight=weight)
-    
+
     return G
 
 
@@ -104,7 +108,7 @@ class TestEgoGraph(unittest.TestCase):
 
     def test_ego_graph_weighted_with_distance(self):
         G_cpp = self.weighted_graph.cpp()
-        G_cpp.generate_linkgraph('weight')
+        G_cpp.generate_linkgraph("weight")
         ego = cpeg.cpp_ego_graph(G_cpp, 0, radius=2, distance="weight")
         self.assertIsInstance(ego, type(G_cpp))
         self.assertIn(0, ego.nodes)
@@ -184,12 +188,12 @@ class TestEgoGraphCSR(unittest.TestCase):
 
     def test_ego_graph_csr_simple(self):
         G_cpp = self.simple_graph.cpp()
-        G_cpp.generate_linkgraph('weight')
+        G_cpp.generate_linkgraph("weight")
         ego_csr_dict = cpeg.cpp_ego_graph_csr(G_cpp, 2, radius=1)
-        
+
         ego = _csr_dict_to_graph(ego_csr_dict)
-        
-        self.assertTrue(hasattr(ego, 'nodes'))
+
+        self.assertTrue(hasattr(ego, "nodes"))
         self.assertIn(2, ego.nodes)
 
     def test_undirected_search_keeps_directed_edges_and_costs(self):
@@ -199,7 +203,9 @@ class TestEgoGraphCSR(unittest.TestCase):
         graph.add_edge(0, 2, cost=9)
         graph.add_edge(1, 2, weight=5)
         graph.add_edge(0, 3, cost=3)
-        csr = cpeg.cpp_ego_graph_csr(graph, 0, radius=2, undirected=True, distance="cost")
+        csr = cpeg.cpp_ego_graph_csr(
+            graph, 0, radius=2, undirected=True, distance="cost"
+        )
         nodes, offsets = csr["nodes"], csr["V"]
         self.assertCountEqual(nodes, [0, 1, 2])
         edges = [
@@ -211,37 +217,37 @@ class TestEgoGraphCSR(unittest.TestCase):
 
     def test_ego_graph_csr_disconnected(self):
         G_cpp = self.disconnected_graph.cpp()
-        G_cpp.generate_linkgraph('weight')
+        G_cpp.generate_linkgraph("weight")
         ego_csr_dict = cpeg.cpp_ego_graph_csr(G_cpp, 0, radius=1)
-        
+
         ego = _csr_dict_to_graph(ego_csr_dict)
-        
-        self.assertTrue(hasattr(ego, 'nodes'))
+
+        self.assertTrue(hasattr(ego, "nodes"))
         self.assertIn(0, ego.nodes)
         self.assertIn(1, ego.nodes)
 
     def test_ego_graph_csr_single_node(self):
         G_cpp = self.single_node_graph.cpp()
-        G_cpp.generate_linkgraph('weight')
+        G_cpp.generate_linkgraph("weight")
         ego_csr_dict = cpeg.cpp_ego_graph_csr(G_cpp, 42, radius=1)
-        
+
         ego = _csr_dict_to_graph(ego_csr_dict)
-        
-        self.assertTrue(hasattr(ego, 'nodes'))
+
+        self.assertTrue(hasattr(ego, "nodes"))
         self.assertIn(42, ego.nodes)
 
     def test_csr_vs_original_consistency(self):
         G_cpp = self.simple_graph.cpp()
-        G_cpp.generate_linkgraph('weight')
+        G_cpp.generate_linkgraph("weight")
 
         ego_original = cpeg.cpp_ego_graph(G_cpp, 2, radius=1, undirected=False)
         ego_csr_dict = cpeg.cpp_ego_graph_csr(G_cpp, 2, radius=1)
-        
+
         ego_csr = _csr_dict_to_graph(ego_csr_dict)
 
         self.assertIn(2, ego_original.nodes)
         self.assertIn(2, ego_csr.nodes)
-        
+
         self.assertTrue(set(ego_csr.nodes).issubset(set(ego_original.nodes) | {4}))
 
 

@@ -15,12 +15,19 @@ import subprocess
 import sys
 import time
 import uuid
-from dataclasses import asdict, dataclass, replace
-from typing import Optional, Tuple
+
+from dataclasses import asdict
+from dataclasses import dataclass
+from dataclasses import replace
+from typing import Optional
+from typing import Tuple
 
 from easygraph._gpu_context import cuda_devices_hidden
 
-from ._discovery import _acquire, _placement_only, _start, _try
+from ._discovery import _acquire
+from ._discovery import _placement_only
+from ._discovery import _start
+from ._discovery import _try
 from ._discovery import mygpu as mygpu
 
 
@@ -116,16 +123,25 @@ class Device:
     def idle(self):
         """Conservative snapshot, not a reservation. None means unobservable."""
         return _idle(
-            self.total_bytes, self.reserved_bytes, self.free_bytes, self.utilization,
-            self.memory_utilization, self.compute_processes,
+            self.total_bytes,
+            self.reserved_bytes,
+            self.free_bytes,
+            self.utilization,
+            self.memory_utilization,
+            self.compute_processes,
         )
 
     @property
     def idle_reason(self):
         """First busy or missing signal in this sample, empty when idle."""
         return _idle(
-            self.total_bytes, self.reserved_bytes, self.free_bytes, self.utilization,
-            self.memory_utilization, self.compute_processes, explain=True,
+            self.total_bytes,
+            self.reserved_bytes,
+            self.free_bytes,
+            self.utilization,
+            self.memory_utilization,
+            self.compute_processes,
+            explain=True,
         )
 
 
@@ -193,7 +209,8 @@ class Inventory:
         result["devices"] = list(result["devices"])
         for d, row in zip(self.devices, result["devices"]):
             row.update(
-                idle=d.idle, idle_reason=d.idle_reason,
+                idle=d.idle,
+                idle_reason=d.idle_reason,
                 memory_bandwidth_gbs=d.memory_bandwidth_gbs,
             )
         result.update(
@@ -231,7 +248,8 @@ class Inventory:
             lines.append(self.message)
         if self.verified_count < self.supported_count:
             lines.append(
-                "Compatibility is preliminary. Use eg.gpu.info(check=True) to test idle GPUs."
+                "Compatibility is preliminary. Use eg.gpu.info(check=True) to test idle"
+                " GPUs."
             )
         for d in self.devices:
             status = {True: "idle", False: "busy", None: "unknown"}[d.idle]
@@ -764,10 +782,12 @@ def _fallback(devices):
 def _smi_topology(devices, links):
     """Map physical topo matrix headings to CUDA logical IDs by UUID."""
     rows = csv.reader(
-        _smi([
-            "--query-gpu=uuid,index,pcie.link.gen.max,pcie.link.width.max",
-            "--format=csv,noheader,nounits",
-        ]).splitlines(),
+        _smi(
+            [
+                "--query-gpu=uuid,index,pcie.link.gen.max,pcie.link.width.max",
+                "--format=csv,noheader,nounits",
+            ]
+        ).splitlines(),
         skipinitialspace=True,
     )
     by_uuid = {r[0][4:]: r[1:] for r in rows if len(r) == 4 and r[0].startswith("GPU-")}
@@ -884,7 +904,8 @@ def _report(lib, check):
         message = "CUDA unavailable. Check the driver and CUDA_VISIBLE_DEVICES."
     if not devices and not message:
         message = "No visible CUDA devices. Check CUDA_VISIBLE_DEVICES and the driver."
-    from ._link_probe import _attach, _attach_host
+    from ._link_probe import _attach
+    from ._link_probe import _attach_host
 
     sampled, links, count, driver, source = _telemetry(devices, peers)
     sampled = _attach_host(sampled, driver)

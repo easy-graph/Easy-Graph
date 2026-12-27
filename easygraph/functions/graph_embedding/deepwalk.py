@@ -1,11 +1,12 @@
 import random
 
+from tqdm import tqdm
+
 from easygraph.functions.graph_embedding.node2vec import (
     _get_embedding_result_from_gensim_skipgram_model,
 )
 from easygraph.functions.graph_embedding.node2vec import learn_embeddings
 from easygraph.utils import *
-from tqdm import tqdm
 
 
 __all__ = ["deepwalk"]

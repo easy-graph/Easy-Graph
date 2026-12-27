@@ -15,10 +15,11 @@ import optuna
 import torch
 import torch.nn as nn
 
+from optuna.samplers import TPESampler
+
 from easygraph.classes.base import load_structure
 from easygraph.ml_metrics import BaseEvaluator
 from easygraph.utils import default_log_formatter
-from optuna.samplers import TPESampler
 
 
 def _study_path(parent, name):

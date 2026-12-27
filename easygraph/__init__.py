@@ -124,9 +124,9 @@ def __getattr__(name):
                     matrix = _import_module(".utils.convert_to_matrix", __name__)
                     if name in matrix.__all__:
                         attr = getattr(matrix, name)
-            if callable(attr) and (
-                getattr(attr, "__module__", "") or ""
-            ).startswith("easygraph."):
+            if callable(attr) and (getattr(attr, "__module__", "") or "").startswith(
+                "easygraph."
+            ):
                 globals()[name] = attr
                 return attr
     _load_legacy_exports()

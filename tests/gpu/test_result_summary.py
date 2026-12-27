@@ -36,7 +36,11 @@ def test_paths_omit_unreachable_at_block_boundaries(native_summary, dtype):
     values.flags.writeable = False
     assert native_summary(values, False) == expected
     assert native_summary(values[6:13], False) == (0, 0.0)
-    for view in (values.reshape(1, -1), values[::-1], values.astype(values.dtype.newbyteorder())):
+    for view in (
+        values.reshape(1, -1),
+        values[::-1],
+        values.astype(values.dtype.newbyteorder()),
+    ):
         assert native_summary(view, False) is None
 
 

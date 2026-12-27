@@ -406,7 +406,9 @@ def minimum_spanning_tree(G, weight="weight", algorithm="kruskal", ignore_nan=Fa
         if gpu_tree is not None:
             return gpu_tree
 
-    edges = minimum_spanning_edges(G, algorithm, weight, data=True, ignore_nan=ignore_nan)
+    edges = minimum_spanning_edges(
+        G, algorithm, weight, data=True, ignore_nan=ignore_nan
+    )
     return _spanning_tree(G, edges)
 
 
@@ -461,7 +463,9 @@ def maximum_spanning_tree(G, weight="weight", algorithm="kruskal", ignore_nan=Fa
     Isolated nodes with self-loops are in the tree as edgeless isolated nodes.
 
     """
-    edges = maximum_spanning_edges(G, algorithm, weight, data=True, ignore_nan=ignore_nan)
+    edges = maximum_spanning_edges(
+        G, algorithm, weight, data=True, ignore_nan=ignore_nan
+    )
     return _spanning_tree(G, edges)
 
 
@@ -734,8 +738,10 @@ def _minimum_spanning_tree_gpu_runtime_dispatch(G, weight="weight"):
 
         if not eggpu_backend.eggpu_backend_enabled():
             return None
-        if isinstance(G, Graph) and not G.is_directed() and (
-            type(G).edges is not Graph.edges or type(G).adj is not Graph.adj
+        if (
+            isinstance(G, Graph)
+            and not G.is_directed()
+            and (type(G).edges is not Graph.edges or type(G).adj is not Graph.adj)
         ):
             return None
         tree = eggpu_backend.minimum_spanning_tree(G, weight=weight)

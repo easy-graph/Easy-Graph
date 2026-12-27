@@ -9,12 +9,14 @@ from itertools import combinations
 from itertools import islice
 from operator import index
 
-import easygraph as eg
 import numpy as np
+
+from scipy.special import comb
+
+import easygraph as eg
 
 # from easygraph.classes.hypergraph import Hypergraph
 from easygraph.utils.exception import EasyGraphError
-from scipy.special import comb
 
 from .lattice import *
 from .uniform import _index_to_edge

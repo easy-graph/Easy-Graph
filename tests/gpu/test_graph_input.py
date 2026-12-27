@@ -1,8 +1,9 @@
 import json
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 from easygraph.gpu._dynamic import stage_weights
 from easygraph.gpu._dynamic import verify_manifest

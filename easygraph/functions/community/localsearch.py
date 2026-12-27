@@ -14,35 +14,43 @@ Local dominance unveils clusters in networks, Communications Physics, 2024, 7:17
 
 import os
 import random
-import easygraph as eg
-import numpy as np
-from queue import Queue
+
 from datetime import datetime
+from queue import Queue
+
+import numpy as np
+
+import easygraph as eg
+
+
 # from LS_other_function import plot_combination
 
-font = {'family': 'Times New Roman',
-        'style': 'italic',
-        'weight': 'normal',
-        'size': 22,
-        }
+font = {
+    "family": "Times New Roman",
+    "style": "italic",
+    "weight": "normal",
+    "size": 22,
+}
+
 
 def plot_combination(
-        x,
-        y,
-        text,
-        x1,
-        y1,
-        text1,
-        center_id,
-        subplot_location,
-        xlim_start_end,
-        ylim_start_end,
-        font_location,
-        filepath='./',
-        dataname='LS_default',
-        save=False,
-        show=False):
-    '''
+    x,
+    y,
+    text,
+    x1,
+    y1,
+    text1,
+    center_id,
+    subplot_location,
+    xlim_start_end,
+    ylim_start_end,
+    font_location,
+    filepath="./",
+    dataname="LS_default",
+    save=False,
+    show=False,
+):
+    """
     input:
         x：节点的度值(数据类型：list)k
         y：节点的最短路径(数据类型：list)l
@@ -55,15 +63,19 @@ def plot_combination(
         save：是否需要存储文件(数据类型：boolean)
     return:
        plot
-    '''
+    """
 
     try:
-        import matplotlib.pyplot as plt
-        from matplotlib.ticker import MultipleLocator
-        import matplotlib.colors as mc
         import colorsys
+
+        import matplotlib.colors as mc
+        import matplotlib.pyplot as plt
+
+        from matplotlib.ticker import MultipleLocator
     except ImportError as exc:
-        raise ImportError("plot_combination requires matplotlib to be installed") from exc
+        raise ImportError(
+            "plot_combination requires matplotlib to be installed"
+        ) from exc
 
     def adjust_lightness(color, amount=0.5):
         try:
@@ -71,18 +83,27 @@ def plot_combination(
         except KeyError:
             c = color
         hls_color = colorsys.rgb_to_hls(*mc.to_rgb(c))
-        return colorsys.hls_to_rgb(hls_color[0], max(0, min(1, amount * hls_color[1])), hls_color[2])
+        return colorsys.hls_to_rgb(
+            hls_color[0], max(0, min(1, amount * hls_color[1])), hls_color[2]
+        )
 
     fig = plt.figure(figsize=(8, 7))
-    basecolor = '#FFA900'
+    basecolor = "#FFA900"
     edgecolor = adjust_lightness(basecolor, amount=1)
     left, bottom, width, height = 0.1, 0.1, 0.8, 0.8
     ax = fig.add_axes([left, bottom, width, height])
     for i in range(len(x)):
         # ax.scatter(x[i], y[i], c=basecolor, marker='o', s=200, edgecolor=edgecolor)
         if text[i] in center_id:
-            ax.text(x[i], y[i] + font_location, str(text[i]), ha='center', fontsize=12, fontweight='bold')
-    ax.scatter(x, y, c=basecolor, marker='o', s=200)
+            ax.text(
+                x[i],
+                y[i] + font_location,
+                str(text[i]),
+                ha="center",
+                fontsize=12,
+                fontweight="bold",
+            )
+    ax.scatter(x, y, c=basecolor, marker="o", s=200)
 
     if np.max(np.array(x)) // 10 < 1:
         x_unit = 1
@@ -98,22 +119,28 @@ def plot_combination(
     ax.yaxis.set_major_locator(y_major_locator)
     ax.set_xlim(xlim_start_end[0], max(x) + xlim_start_end[1])
     ax.set_ylim(ylim_start_end[0], max(y) + ylim_start_end[1])
-    ax.set_xlabel(r'$k_i$', font)
-    ax.set_ylabel(r'$l_i$', font)
+    ax.set_xlabel(r"$k_i$", font)
+    ax.set_ylabel(r"$l_i$", font)
     ax.tick_params(labelsize=16)
 
-    font1 = {'family': 'Times New Roman',
-             'style': 'italic',
-             'weight': 'normal',
-             'size': 16,
-             }
-    basecolor = '#A73489'
+    font1 = {
+        "family": "Times New Roman",
+        "style": "italic",
+        "weight": "normal",
+        "size": 16,
+    }
+    basecolor = "#A73489"
     edgecolor = adjust_lightness(basecolor, amount=1)
     #     left, bottom, width, height = 0.25,0.595,0.35,0.3 # darkar
     #     left, bottom, width, height = 0.18,0.55,0.35,0.3 # Abidjan
     #     left, bottom, width, height = 0.25,0.55,0.35,0.3 # Beijing
     # 添加子图
-    left, bottom, width, height = subplot_location[0], subplot_location[1], subplot_location[2], subplot_location[3]
+    left, bottom, width, height = (
+        subplot_location[0],
+        subplot_location[1],
+        subplot_location[2],
+        subplot_location[3],
+    )
     ax1 = fig.add_axes([left, bottom, width, height])
     # 对x1,y1进行log-log处理
     x1_new = np.log(np.array(x1) + 1)
@@ -130,31 +157,32 @@ def plot_combination(
     #     #     else:
     #     #         ax1.scatter(x1_new[i], y1_new[i], color=basecolor, marker='o', s=2, edgecolor=edgecolor)
     #     # #             ax1.text(x1_new[i], y1_new[i]-0.1, str(int(text1[i])), ha='center', fontsize=10,fontweight='bold')
-    ax1.scatter(x1_new, y1_new, color=basecolor, marker='o', s=2)
+    ax1.scatter(x1_new, y1_new, color=basecolor, marker="o", s=2)
     center_x = []
     center_y = []
     for i in range(len(x1_new)):
         if text1[i] in center_id:
             center_x.append(x1_new[i])
             center_y.append(y1_new[i])
-    ax1.scatter(center_x, center_y, color=basecolor, marker='^', s=20)
+    ax1.scatter(center_x, center_y, color=basecolor, marker="^", s=20)
 
-    ax1.set_xlabel(r'$\ln \, rank$', font1)
-    ax1.set_ylabel(r'$\ln \, ( \~{k_i} \times \~{l_i} ) $', font1)
+    ax1.set_xlabel(r"$\ln \, rank$", font1)
+    ax1.set_ylabel(r"$\ln \, ( \~{k_i} \times \~{l_i} ) $", font1)
     ax1.tick_params(labelsize=16)
     fig.tight_layout()
     if save:
         os.makedirs(filepath, exist_ok=True)
         filename = os.path.join(filepath, f"{dataname}.pdf")
-        fig.savefig(filename, bbox_inches='tight', dpi=300)
+        fig.savefig(filename, bbox_inches="tight", dpi=300)
     if show:
         plt.show()
     else:
         plt.close(fig)
     return fig
 
+
 def max_degree_hierarchy_dag(G, selfloop_nodes=None):
-    '''
+    """
     Create a maximum degree hierarchy DAG from a graph G
 
     All edges present are from a source node to neighbours which have a larger degree
@@ -166,7 +194,7 @@ def max_degree_hierarchy_dag(G, selfloop_nodes=None):
     but still that neighbouir has a degree which is less than the largest degree
     of all the neighbours.
 
-	This subroutine create the DAG in Fig.1b in the maintext of our paper
+        This subroutine create the DAG in Fig.1b in the maintext of our paper
 
     Input
     -----
@@ -175,7 +203,7 @@ def max_degree_hierarchy_dag(G, selfloop_nodes=None):
     Return
     ------
     D -- A directed acyclic graph
-    '''
+    """
     D = eg.DiGraph()
     D.add_nodes_from(G)
     # Never change the degree dictionary cached by the input graph.
@@ -189,7 +217,8 @@ def max_degree_hierarchy_dag(G, selfloop_nodes=None):
             largest = max(map(degree.__getitem__, neighbors))
             if largest >= degree[v]:
                 D.add_edges_from(
-                    (v, w) for w in neighbors
+                    (v, w)
+                    for w in neighbors
                     if degree[w] == largest and not D.has_edge(w, v)
                 )
     if G.is_directed():
@@ -217,15 +246,17 @@ def max_degree_hierarchy_dag(G, selfloop_nodes=None):
     return D
 
 
-def degree_hierarchy_random_tree(G, maximum_tree=True, random_seed=None, selfloop_nodes=None):
-    '''
+def degree_hierarchy_random_tree(
+    G, maximum_tree=True, random_seed=None, selfloop_nodes=None
+):
+    """
     Create a degree hierarchy tree from a graph G.
 
     Unless seed=None, this uses a certain random number series to break ties
     where neighbours have same (maximum) degree and they are
     both at the same distance from a root node.
 
-	This subroutine create the DAG comprising all short-dahsed-arrows in Fig.1c in the maintext of our paper
+        This subroutine create the DAG comprising all short-dahsed-arrows in Fig.1c in the maintext of our paper
 
     Input
     -----
@@ -240,7 +271,7 @@ def degree_hierarchy_random_tree(G, maximum_tree=True, random_seed=None, selfloo
 
     D --- A directed acyclic graph (DAG)
     tree_edge_list --- list of edges in terms of node ID used in G of a shortest path tree in G
-    '''
+    """
     rng = random if random_seed is None else random.Random(random_seed)
     if not maximum_tree:
         raise ValueError("Only maximum_tree=True is supported")
@@ -250,7 +281,9 @@ def degree_hierarchy_random_tree(G, maximum_tree=True, random_seed=None, selfloo
     outgoing = D.out_degree()
     for root_node in D:
         if outgoing[root_node] == 0:
-            D.nodes[root_node].update(rootnode=root_node, parentnode=None, distancetoroot=0)
+            D.nodes[root_node].update(
+                rootnode=root_node, parentnode=None, distancetoroot=0
+            )
             node_queue.put(root_node)
 
     # All candidate parents at the same depth are processed before their
@@ -372,20 +405,20 @@ def _nearest_leader(G, source, leaders, degrees):
 
 
 def hierarchical_degree_communities(
-        G,
-        center_num=None,
-        auto_choose_centers=False,
-        maximum_tree=True,
-        isdraw=False,
-        seed=None,
-        self_loop=False,
-        plot_filepath="./",
-        plot_dataname="LS_default",
-        plot_show=False,
+    G,
+    center_num=None,
+    auto_choose_centers=False,
+    maximum_tree=True,
+    isdraw=False,
+    seed=None,
+    self_loop=False,
+    plot_filepath="./",
+    plot_dataname="LS_default",
+    plot_show=False,
 ):
-    '''
+    """
     Produces hierarchical degree forest (HDF) of trees and hence communities.
-	The main part of our Local Search (LS) algorithm
+        The main part of our Local Search (LS) algorithm
 
     Input
     -----
@@ -404,7 +437,7 @@ def hierarchical_degree_communities(
     ------
     On screen statistics of communities
 
-    '''
+    """
     # Ensure we work on an EasyGraph Graph copy so downstream methods (e.g., remove_edges_from) exist
     if not hasattr(G, "remove_edges_from"):
         converted = eg.Graph()
@@ -442,7 +475,6 @@ def hierarchical_degree_communities(
         plot_combination_data = None
         return D, center_dcd, y_dcd, y_partition, grouped_dict, plot_combination_data
 
-
     selfloop_edges = []
     if eg.number_of_selfloops(G) > 0:
         selfloop_edges = list(eg.selfloop_edges(G))
@@ -463,12 +495,14 @@ def hierarchical_degree_communities(
     # print ("\n===== "+treename+" seed "+str(seed)+" =====")
     print("\n====Local Search Algorithm (random seed " + str(seed) + ")==========")
     print("Network: " + str(len(G.nodes)) + " nodes," + str(len(G.edges)) + " edges")
-    D, tree_edge_list = degree_hierarchy_random_tree(G, maximum_tree=maximum_tree, random_seed=seed,
-                                                     selfloop_nodes=selfloop_nodes)
+    D, tree_edge_list = degree_hierarchy_random_tree(
+        G, maximum_tree=maximum_tree, random_seed=seed, selfloop_nodes=selfloop_nodes
+    )
     # D is the DAG comprising short-dahsed-arrows in Fig.1c in the main text of our paper
     # print("With "+str(G.number_of_nodes())+" nodes, now left with "+str(len(tree_edge_list))+" edges in tree" )
 
-    from collections import Counter, defaultdict
+    from collections import Counter
+    from collections import defaultdict
 
     # Only roots with followers participate in the leader search. Keep
     # singleton trees, and count isolates separately from the requested cut.
@@ -496,7 +530,7 @@ def hierarchical_degree_communities(
     node_plot = root_decision.copy()
     for n in G:
         if n not in node_plot:
-            node_plot[n] = [D.nodes[n]['parentnode'], 1, degrees[n]]
+            node_plot[n] = [D.nodes[n]["parentnode"], 1, degrees[n]]
     distance, influence = np.asarray([item[1:] for item in node_plot.values()]).T
     distance[influence <= 1] = 1
     degree = get_indicator_rank(influence)
@@ -511,11 +545,14 @@ def hierarchical_degree_communities(
     except TypeError:
         ordered = sorted(ranked, key=lambda kv: kv[1], reverse=True)
     if auto_choose_centers:
-        center_num = max(center_num or 0, choose_center(np.asarray(ordered, dtype=object)))
+        center_num = max(
+            center_num or 0, choose_center(np.asarray(ordered, dtype=object))
+        )
     # (2). Rank leaders before ordinary members. A tree with no superior needs
     # its root even when normalization gives the entire tree a zero score.
     candidates = [
-        node for node, score in ordered
+        node
+        for node, score in ordered
         if node in terminal_roots or (node in root_decision and score > 0)
     ]
     if center_num and center_num > len(candidates):
@@ -544,16 +581,21 @@ def hierarchical_degree_communities(
                 break
             centers.add(node)
 
-    center_dcd = [node for node, _ in ordered if node in centers] if center_num else candidates
+    center_dcd = (
+        [node for node, _ in ordered if node in centers] if center_num else candidates
+    )
     center_dcd.extend(isolates)
     centers.update(isolates)
     print("The number of local leaders: " + str(len(center_dcd)))
     plot_combination_data = [
-        influence, distance, nodeid, list(range(len(ordered))),
-        np.asarray([score for _, score in ordered]), [label for label, _ in ordered],
+        influence,
+        distance,
+        nodeid,
+        list(range(len(ordered))),
+        np.asarray([score for _, score in ordered]),
+        [label for label, _ in ordered],
         center_dcd,
     ]
-
 
     # (4). Superior links strictly increase degree until a center is reached.
     y_partition = {}
@@ -567,15 +609,18 @@ def hierarchical_degree_communities(
 
     end_time = datetime.now()
     stamp = (end_time - start_time).total_seconds() * 1000
-    print('Running Time: %d ms' % stamp)
+    print("Running Time: %d ms" % stamp)
 
     # print('The number of community  centers: '+str(center_dcd))
-    print('The number of community  centers: ' + str(len(plot_combination_data[6])))
-    print('The id of the centers are: ' + str(plot_combination_data[6]))
+    print("The number of community  centers: " + str(len(plot_combination_data[6])))
+    print("The id of the centers are: " + str(plot_combination_data[6]))
     # print('Modularity of the partition by LS: '+str(community.modularity(y_partition, G)))
 
-    print("The decision graph for determining the number of centers, " +
-          "where centers are nodes with both a large influence k_i and path length l_i to other local leaders with a higher influence.")
+    print(
+        "The decision graph for determining the number of centers, "
+        + "where centers are nodes with both a large influence k_i and path length l_i"
+        " to other local leaders with a higher influence."
+    )
 
     grouped_dict = defaultdict(list)
     for key, value in y_partition.items():
@@ -593,27 +638,45 @@ def hierarchical_degree_communities(
         xlim_start_end = [0.3, 0.7]
         ylim_start_end = [0.7, 0.3]
         font_location = -0.04
-        plot_combination(plot_combination_data[0], plot_combination_data[1], plot_combination_data[2],
-                         plot_combination_data[3], plot_combination_data[4], plot_combination_data[5],
-                         plot_combination_data[6], subplot_location, xlim_start_end, ylim_start_end, font_location,
-                         filepath=plot_filepath, dataname=plot_dataname, save=True, show=plot_show)
+        plot_combination(
+            plot_combination_data[0],
+            plot_combination_data[1],
+            plot_combination_data[2],
+            plot_combination_data[3],
+            plot_combination_data[4],
+            plot_combination_data[5],
+            plot_combination_data[6],
+            subplot_location,
+            xlim_start_end,
+            ylim_start_end,
+            font_location,
+            filepath=plot_filepath,
+            dataname=plot_dataname,
+            save=True,
+            show=plot_show,
+        )
 
     print(
-        "Note: If multi-scale community structure, which can be common in real networks, is of interest, the number of communities at different level can be explicitly set by some sophisticaed methods or simply by visual inspection for notable gaps in the decision graph. In the default setting, LS alorithm returns community partition at the finest level.")
+        "Note: If multi-scale community structure, which can be common in real"
+        " networks, is of interest, the number of communities at different level can be"
+        " explicitly set by some sophisticaed methods or simply by visual inspection"
+        " for notable gaps in the decision graph. In the default setting, LS alorithm"
+        " returns community partition at the finest level."
+    )
     return D, center_dcd, y_dcd, y_partition, grouped_dict, plot_combination_data
 
 
 def LS_degree_communities(
-        G,
-        center_num=None,
-        auto_choose_centers=False,
-        maximum_tree=True,
-        isdraw=False,
-        seed=None,
-        self_loop=False,
-        plot_filepath="./",
-        plot_dataname="LS_default",
-        plot_show=False,
+    G,
+    center_num=None,
+    auto_choose_centers=False,
+    maximum_tree=True,
+    isdraw=False,
+    seed=None,
+    self_loop=False,
+    plot_filepath="./",
+    plot_dataname="LS_default",
+    plot_show=False,
 ):
     """Alias for hierarchical_degree_communities with the same parameters."""
     return hierarchical_degree_communities(

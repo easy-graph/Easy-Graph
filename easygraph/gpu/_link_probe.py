@@ -104,9 +104,9 @@ def _attach(devices, links, driver):
         return tuple(
             replace(
                 pair,
-                transfer_gbs=None if _blocked(pair) else _samples.get(
-                    _key(by_id, pair, driver, affinity)
-                ),
+                transfer_gbs=None
+                if _blocked(pair)
+                else _samples.get(_key(by_id, pair, driver, affinity)),
             )
             for pair in links
         )
@@ -333,7 +333,8 @@ def benchmark_links(
         links=_attach(inventory.devices, inventory.links, inventory.driver),
         message=(
             "Load sampled before the probe. GPU pairs report the slower directional"
-            " median." + note
+            " median."
+            + note
         ),
     )
 
@@ -364,7 +365,8 @@ def load_links(path, *, max_age=86400):
     )
     with _lock:
         pairs = {
-            k: v for k, v in pairs.items()
+            k: v
+            for k, v in pairs.items()
             if not _blocked(paths[k]) and _samples.get(k, 0) is not None
         }
         if not host and not pairs:

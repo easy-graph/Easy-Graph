@@ -5,14 +5,16 @@ are relative to CUDA_VISIBLE_DEVICES. This test does not reset GPU contexts.
 """
 import argparse
 import json
+
 from unittest.mock import patch
 
 import numpy as np
 
 
 def check(device):
-    import cupy as cp
     import cpp_easygraph as cpp
+    import cupy as cp
+
     from easygraph.gpu import _cooperative_cuda as cuda
 
     upload = cpp._graph_upload
@@ -35,11 +37,17 @@ def check(device):
                         with patch.object(cpp, "_graph_upload", wraps=upload) as hit:
                             result = cuda.upload_vector(values)
                             assert hit.call_count == int(values.nbytes >= 32 << 20)
-                        assert result.device.id == device and result.dtype == values.dtype
-                        assert result.shape == values.shape and result.flags.c_contiguous
+                        assert (
+                            result.device.id == device and result.dtype == values.dtype
+                        )
+                        assert (
+                            result.shape == values.shape and result.flags.c_contiguous
+                        )
                         values.flags.writeable = True
                         values.fill(0)
-                        np.testing.assert_array_equal(result.get(stream=stream), expected)
+                        np.testing.assert_array_equal(
+                            result.get(stream=stream), expected
+                        )
                         assert cp.cuda.get_current_stream().ptr == stream.ptr
                         checked += 1
                         del result, expected, values
@@ -59,7 +67,9 @@ def check(device):
             fallback = cuda.upload_vector(sample)
         np.testing.assert_array_equal(fallback.get(), sample)
         del fallback
-        with patch.object(cp.cuda, "alloc_pinned_memory", side_effect=ValueError("test")):
+        with patch.object(
+            cp.cuda, "alloc_pinned_memory", side_effect=ValueError("test")
+        ):
             try:
                 cuda.upload_vector(sample)
             except ValueError as error:

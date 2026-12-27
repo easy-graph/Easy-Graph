@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+
 pytestmark = pytest.mark.gpu
 
 
@@ -110,7 +111,12 @@ def test_native_sample_requires_one_tree_and_valid_endpoints():
             broken = edges.copy()
             broken[-1, pos] = bad
             assert not probe(0, broken.ravel())
-    for bad in (np.empty(0, "i4"), np.zeros(3, "i4"), np.zeros(4, "i8"),
-                np.zeros(4, "i4")[::2], np.zeros((2, 2), "i4")):
+    for bad in (
+        np.empty(0, "i4"),
+        np.zeros(3, "i4"),
+        np.zeros(4, "i8"),
+        np.zeros(4, "i4")[::2],
+        np.zeros((2, 2), "i4"),
+    ):
         with pytest.raises((ValueError, TypeError)):
             probe(0, bad)

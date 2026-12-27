@@ -9,11 +9,12 @@ if not __debug__:
 import argparse
 import json
 
-import numpy as np
-from scipy.sparse import csr_matrix
-from scipy.sparse.csgraph import connected_components, dijkstra
-
 import cpp_easygraph as cpp
+import numpy as np
+
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components
+from scipy.sparse.csgraph import dijkstra
 
 
 def array_results(r, c, w, s):
@@ -225,7 +226,9 @@ def main():
             ("crowded", crowded),
         ):
             count = run(device, rng) if name in ("branching", "spread") else run(device)
-            print(json.dumps({"device": device, "case": name, "arcs": count}), flush=True)
+            print(
+                json.dumps({"device": device, "case": name, "arcs": count}), flush=True
+            )
 
 
 if __name__ == "__main__":

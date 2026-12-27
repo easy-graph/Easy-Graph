@@ -10,12 +10,18 @@ import easygraph as eg
 
 cpp = pytest.importorskip("cpp_easygraph")
 if not all(isinstance(getattr(cpp, name, None), type) for name in ("Graph", "DiGraph")):
-    pytest.skip("requires the compiled cpp_easygraph extension", allow_module_level=True)
+    pytest.skip(
+        "requires the compiled cpp_easygraph extension", allow_module_level=True
+    )
 
 
 def requires(*names):
-    missing = [name for name in names if not callable(getattr(cpp, "cpp_" + name, None))]
-    return pytest.mark.skipif(bool(missing), reason=f"missing native bindings {missing}")
+    missing = [
+        name for name in names if not callable(getattr(cpp, "cpp_" + name, None))
+    ]
+    return pytest.mark.skipif(
+        bool(missing), reason=f"missing native bindings {missing}"
+    )
 
 
 class Label:
@@ -36,7 +42,9 @@ def test_layout_requested_during_insertion(kind):
     label = Label()
     label.on_hash = lambda: graph.generate_linkgraph("cost")
     graph.add_node(label)
-    np.testing.assert_equal(eg.multi_source_dijkstra(graph, ["a"], "cost"), [[0, 2, np.inf]])
+    np.testing.assert_equal(
+        eg.multi_source_dijkstra(graph, ["a"], "cost"), [[0, 2, np.inf]]
+    )
     assert eg.single_source_dijkstra(graph, label, "cost") == {label: 0}
     np.testing.assert_equal(eg.Spfa(graph, label, "cost"), [np.inf, np.inf, 0])
     with pytest.raises(eg.EasyGraphError, match="connected"):
@@ -140,7 +148,9 @@ def test_dijkstra_owns_the_requested_labels(dijkstra_rows):
     for as_iterator in (False, True):
         requested = [label, "a", label]
         label.on_hash = requested.clear
-        rows = dijkstra_rows(graph, iter(requested) if as_iterator else requested, target=label)
+        rows = dijkstra_rows(
+            graph, iter(requested) if as_iterator else requested, target=label
+        )
         np.testing.assert_equal(rows, [[np.inf, 0], [0, 1], [np.inf, 0]])
         assert not requested
 
@@ -210,7 +220,10 @@ def test_efficiency_preserves_missing_and_repeated_positions(node, monkeypatch):
     monkeypatch.delenv("EASYGRAPH_ENABLE_GPU", raising=False)
     graph = eg.GraphC()
     graph.add_edge(node, 9)
-    for labels, expected in [([node, 42, node], [1, np.nan, 1]), ([42, 43], [np.nan, np.nan])]:
+    for labels, expected in [
+        ([node, 42, node], [1, np.nan, 1]),
+        ([42, 43], [np.nan, np.nan]),
+    ]:
         with pytest.warns(UserWarning, match="Node 42") as caught:
             scores = eg.efficiency(graph, nodes=labels)
         assert len(caught) == 1
@@ -229,13 +242,18 @@ def test_efficiency_legacy_and_scoped_cuda_selection(monkeypatch, node):
     monkeypatch.setenv("EASYGRAPH_ENABLE_GPU", "1")
     graph = eg.GraphC()
     graph.add_edge(node, 9)
-    for labels, expected in [([node, 42, node], [1, np.nan, 1]), ([42, 43], [np.nan, np.nan])]:
+    for labels, expected in [
+        ([node, 42, node], [1, np.nan, 1]),
+        ([42, 43], [np.nan, np.nan]),
+    ]:
         with pytest.warns(UserWarning, match="Node 42") as caught:
             scores = eg.efficiency(graph, nodes=iter(labels))
         assert len(caught) == 1
         assert list(scores) == list(dict.fromkeys(labels))
         np.testing.assert_equal(list(scores.values()), expected[:2])
-        with eg.gpu.use(devices=[0]), pytest.warns(UserWarning, match="Node 42") as caught:
+        with eg.gpu.use(devices=[0]), pytest.warns(
+            UserWarning, match="Node 42"
+        ) as caught:
             values = eg.efficiency(graph, nodes=labels)
         assert len(caught) == 1
         np.testing.assert_equal(values, expected)
@@ -246,10 +264,18 @@ def test_efficiency_legacy_and_scoped_cuda_selection(monkeypatch, node):
 def test_order_through_target_and_dense_rows(kind):
     graph = kind()
     a, b = ("branch", 1), 4
-    graph.add_weighted_edges_from([
-        ("s", a, 2), ("s", b, 2), ("s", "far", 99), ("s", "s", 0),
-        (a, "tie", 0), (b, "tie", 0), (a, "far", 1), (b, "far", 1),
-    ])
+    graph.add_weighted_edges_from(
+        [
+            ("s", a, 2),
+            ("s", b, 2),
+            ("s", "far", 99),
+            ("s", "s", 0),
+            (a, "tie", 0),
+            (b, "tie", 0),
+            (a, "far", 1),
+            (b, "far", 1),
+        ]
+    )
     graph.add_node("alone")
     adjacent = [v for v in graph.adj["s"] if v != "s"]
     left, right = (v for v in adjacent if v != "far")
@@ -260,7 +286,10 @@ def test_order_through_target_and_dense_rows(kind):
             prefix = order[:stop]
             if weight is None:
                 assert list(eg.single_source_bfs(graph, "s", target).items()) == prefix
-            assert list(eg.single_source_dijkstra(graph, "s", weight, target).items()) == prefix
+            assert (
+                list(eg.single_source_dijkstra(graph, "s", weight, target).items())
+                == prefix
+            )
             settled = dict(prefix)
             expected = [settled.get(v, np.inf) for v in graph]
             isolated = [0 if v == "alone" else np.inf for v in graph]
@@ -286,7 +315,9 @@ def test_signed_path_cancellation_and_cycle(small):
     assert eg.Floyd(graph)[0][0] == eg.Spfa(graph, 0)[0] == 0
     graph[3][0]["weight"] = 0
     for function, args in [(eg.Spfa, (0,)), (eg.Floyd, ())]:
-        with pytest.raises(ValueError, match="negative weight cycle|Negative weight cycle"):
+        with pytest.raises(
+            ValueError, match="negative weight cycle|Negative weight cycle"
+        ):
             function(graph, *args)
 
 
@@ -329,7 +360,10 @@ def test_native_average_rejects_disconnected_graph_before_costs(kind):
     def cost(*_):
         pytest.fail("examined edge costs on a disconnected graph")
 
-    for average in (cpp.cpp_average_shortest_path_length, eg.average_shortest_path_length):
+    for average in (
+        cpp.cpp_average_shortest_path_length,
+        eg.average_shortest_path_length,
+    ):
         for method in ("bellman-ford", "floyd-warshall", "dijkstra"):
             for weight in (cost, "cost"):
                 with pytest.raises(eg.EasyGraphError, match="not .*connected"):
@@ -352,15 +386,27 @@ def test_average_checks_method_before_graph_size_and_connectivity():
     graph.add_edge("t", "s", cost=5)
     for name in ["single_source_bfs", "unweighted"]:
         assert average(graph, "cost", name) == 1
-    for name in ["Floyed", "Floyd", "floyd-warshall", "floyd-warshall-numpy", "bellman-ford"]:
+    for name in [
+        "Floyed",
+        "Floyd",
+        "floyd-warshall",
+        "floyd-warshall-numpy",
+        "bellman-ford",
+    ]:
         assert average(graph, "cost", name) == 1.5
     with pytest.raises(ValueError, match="nonnegative"):
         average(graph, "cost")
 
 
-@pytest.mark.parametrize("kind", [
-    eg.Graph, pytest.param(eg.GraphC, marks=requires("average_shortest_path_length", "constraint"))
-])
+@pytest.mark.parametrize(
+    "kind",
+    [
+        eg.Graph,
+        pytest.param(
+            eg.GraphC, marks=requires("average_shortest_path_length", "constraint")
+        ),
+    ],
+)
 def test_average_weight_callback_is_private_and_detects_edits(kind):
     graph = kind()
     graph.add_edge("a", "b", cost=3)
@@ -382,10 +428,13 @@ def test_average_weight_callback_is_private_and_detects_edits(kind):
     assert average(graph, "cost") == 9
 
 
-spanning_algorithms = pytest.mark.parametrize("algorithm", [
-    pytest.param(eg.Prim, marks=requires("Prim")),
-    pytest.param(eg.Kruskal, marks=requires("Kruskal")),
-])
+spanning_algorithms = pytest.mark.parametrize(
+    "algorithm",
+    [
+        pytest.param(eg.Prim, marks=requires("Prim")),
+        pytest.param(eg.Kruskal, marks=requires("Kruskal")),
+    ],
+)
 
 
 @spanning_algorithms
@@ -416,19 +465,22 @@ def test_spanning_tree_distinguishes_unit_and_named_none(algorithm):
 
 
 @requires("boruvka_mst_edges", "graph_csr_arrays")
-@pytest.mark.parametrize("make_tree,cost,named_none", [
-    (eg.minimum_spanning_tree, 3, 7), (eg.maximum_spanning_tree, 11, 13)
-])
+@pytest.mark.parametrize(
+    "make_tree,cost,named_none",
+    [(eg.minimum_spanning_tree, 3, 7), (eg.maximum_spanning_tree, 11, 13)],
+)
 def test_boruvka_switches_unit_and_named_weights_without_losing_isolates(
     make_tree, cost, named_none
 ):
     graph = eg.GraphC()
     graph.add_node("isolated")
-    graph.add_edges_from([
-        (1, 2, {"cost": 1, "None": 8}),
-        (1, 3, {"cost": 9, "None": 2}),
-        (2, 3, {"cost": 2, "None": 5}),
-    ])
+    graph.add_edges_from(
+        [
+            (1, 2, {"cost": 1, "None": 8}),
+            (1, 3, {"cost": 9, "None": 2}),
+            (2, 3, {"cost": 2, "None": 5}),
+        ]
+    )
     unit = make_tree(graph, weight=None, algorithm="boruvka")
     assert type(unit) is type(graph) and list(unit) == list(graph)
     assert len(unit.edges) == 2 and not unit["isolated"]

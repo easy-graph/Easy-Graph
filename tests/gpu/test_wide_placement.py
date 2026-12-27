@@ -7,6 +7,7 @@ from random import Random
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _planner
 from easygraph.gpu._link_groups import LinkGroups
 from easygraph.gpu._link_groups import RouteTable
@@ -267,9 +268,7 @@ def test_fixed_width_rechecks_the_live_snapshot(monkeypatch, op):
     group = next(c.devices for c in plan.candidates if len(c.devices) == 4)
 
     def capacity(k, **changes):
-        devices = tuple(
-            replace(d, **changes) if d.id == k else d for d in base.devices
-        )
+        devices = tuple(replace(d, **changes) if d.id == k else d for d in base.devices)
         return replace(base, devices=devices)
 
     shift = replace(
@@ -401,7 +400,9 @@ def test_fast_spokes_can_hide_a_better_triangle(n):
             transfer_gbs=(
                 130.0
                 if j >= n - 3 and i == j - (n - 3)
-                else 90.0 if i >= n - 3 else 19.0
+                else 90.0
+                if i >= n - 3
+                else 19.0
             ),
         )
         for i, j in combinations(range(n), 2)

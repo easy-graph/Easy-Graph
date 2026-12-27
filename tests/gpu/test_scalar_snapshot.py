@@ -1,8 +1,10 @@
 """Equality to the general Python view for dense, mixed and wide numeric inputs."""
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
+
 from easygraph.gpu import _prepared_graph as views
 from easygraph.gpu._cooperative_cuda import UnsupportedInput
 

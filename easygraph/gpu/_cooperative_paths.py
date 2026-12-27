@@ -157,9 +157,10 @@ def _formats(graph, weight, costs):
         if low < 0:
             # A pair of binary64 words is needed only for signed weights
             # whose partial sums cannot be certified as exact integers.
-            if max(-low, high) > (1 << 53) // graph.n or not np.equal(
-                costs, np.trunc(costs)
-            ).all():
+            if (
+                max(-low, high) > (1 << 53) // graph.n
+                or not np.equal(costs, np.trunc(costs)).all()
+            ):
                 return "c16", "f8"
             if max(-low, high) > limit:
                 return "f8", "f8"
@@ -430,7 +431,9 @@ def _distances(
                 if dtype == "c16" and (flags & 2).any():
                     from ._cooperative_cuda import UnsupportedInput
 
-                    raise UnsupportedInput("Signed distances need more than two FP64 words")
+                    raise UnsupportedInput(
+                        "Signed distances need more than two FP64 words"
+                    )
                 changed = flags[:, 0].astype(bool) if independent else flags.any(axis=0)
                 if not changed.any():
                     break
@@ -488,13 +491,19 @@ def run(op, graph, devices, **kw):
             low, high = np.min(weights, initial=1), np.max(weights, initial=1)
             if not isfinite(low) or not isfinite(high):
                 raise ValueError(
-                    "Dijkstra requires finite nonnegative weights. BellmanFord requires finite weights."
+                    "Dijkstra requires finite nonnegative weights. BellmanFord requires"
+                    " finite weights."
                 )
             return low >= 0, low == high == 1
 
-        nonnegative, unit = graph.host_cache(("paths.valid", weight), valid_costs, dependency=weight)
+        nonnegative, unit = graph.host_cache(
+            ("paths.valid", weight), valid_costs, dependency=weight
+        )
         if not nonnegative and op != "bellman_ford":
-            raise ValueError("Dijkstra requires finite nonnegative weights. Use BellmanFord for signed weights.")
+            raise ValueError(
+                "Dijkstra requires finite nonnegative weights. Use BellmanFord for"
+                " signed weights."
+            )
     try:
         indices = [graph.index[s] for s in sources]
     except KeyError as exc:
@@ -517,8 +526,13 @@ def run(op, graph, devices, **kw):
         [] if dense and multiple and weight is not None and len(sources) > 1 else None
     )
     rows = _distances(
-        graph, devices, weight, indices, op == "bellman_ford",
-        integer_bfs=op == "bfs" and dense, sink=sink,
+        graph,
+        devices,
+        weight,
+        indices,
+        op == "bellman_ford",
+        integer_bfs=op == "bfs" and dense,
+        sink=sink,
     )
     if dense:
         if len(sources) == 1:
@@ -551,7 +565,8 @@ def run(op, graph, devices, **kw):
     result = np.full((len(sources), graph.n), np.inf) if positional else {}
     ordered = op in {"bfs", "dijkstra", "sssp"}
     if ordered and target is not None:
-        from ._path_output import ordered_neighbors, settled_prefix
+        from ._path_output import ordered_neighbors
+        from ._path_output import settled_prefix
 
         neighbors = ordered_neighbors(graph.original, weight)
     elif ordered and not graph.compact:
@@ -567,6 +582,7 @@ def run(op, graph, devices, **kw):
         ):
             row = {target: float(dist[graph.index[target]])}
         elif ordered and target is not None:
+
             def distance(v):
                 d = float(dist[graph.index[v]])
                 return int(d) if op == "bfs" and isfinite(d) else d
@@ -578,8 +594,13 @@ def run(op, graph, devices, **kw):
                 continue
         elif ordered and not graph.compact:
             row = _ordered_path_mapping(
-                graph, label, dist, None if unit else weight,
-                integral=op == "bfs", start=indices[i], source_count=len(sources),
+                graph,
+                label,
+                dist,
+                None if unit else weight,
+                integral=op == "bfs",
+                start=indices[i],
+                source_count=len(sources),
             )
         else:
             row = result_mapping(

@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _prepared_graph
 from easygraph.gpu._retained_views import DeviceViews
 
@@ -61,10 +62,14 @@ def test_invalid_pair_does_not_become_resident():
 
 def test_failed_pair_patch_retires_both_copies():
     cache = DeviceViews(4096)
-    pair = SimpleNamespace(_device_allocations=((100, 64), (120, 64)), _update_shape=(8, 24))
+    pair = SimpleNamespace(
+        _device_allocations=((100, 64), (120, 64)), _update_shape=(8, 24)
+    )
     key = object()
     cache.get(key, "weight", (0, 1), ("compiled.csr", False), lambda: pair)
-    cache.invalidate_weights(key, {"weight"}, {"weight": np.array([1], "i4")}, byte_rank=True)
+    cache.invalidate_weights(
+        key, {"weight"}, {"weight": np.array([1], "i4")}, byte_rank=True
+    )
 
     def failed(entry, changes):
         assert entry is pair and len(changes) == 1
@@ -270,7 +275,9 @@ def test_recycled_pair_does_not_overwrite_live_results(weighted):
     "bits, sparse, extra",
     [(16, True, 9), (18, True, 9), (18, False, 129), (19, False, 9), (19, True, 257)],
 )
-def test_exchange_preserves_distances_at_and_above_the_marker(weighted, bits, sparse, extra):
+def test_exchange_preserves_distances_at_and_above_the_marker(
+    weighted, bits, sparse, extra
+):
     native = _prepared_graph._native()
     if not hasattr(getattr(native, "_CompactPair", None), "_device_allocations"):
         pytest.skip("needs paired CUDA snapshots")
@@ -356,6 +363,7 @@ def test_sparse_windows_after_weight_and_topology_reads(paired):
         layout = native._CompactPair(1, 0, rows, columns, costs, False, True)
     else:
         layout = native._compact_snapshot(0, rows, columns, costs, False, True)
+
     def solve():
         return layout.query("sssp", 0, True)[0]
 

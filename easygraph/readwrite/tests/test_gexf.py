@@ -4,8 +4,9 @@ import time
 
 from xml.etree.ElementTree import fromstring
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 
 def _roundtrip(G):
@@ -150,7 +151,7 @@ def test_mutual_edge_avoids_an_ordinary_reverse_key():
     </gexf>"""
     G = eg.read_gexf(io.StringIO(xml))
     assert G["b"]["a"][0]["weight"] == 9
-    assert G.to_undirected(reciprocal=True)["a"]["b"] == {1: {"weight": 1.}}
+    assert G.to_undirected(reciprocal=True)["a"]["b"] == {1: {"weight": 1.0}}
 
 
 @pytest.mark.parametrize("mutual_first", [False, True])

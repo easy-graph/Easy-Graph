@@ -4,8 +4,9 @@ UCINET tests
 
 import io
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 
 # from nose import SkipTest

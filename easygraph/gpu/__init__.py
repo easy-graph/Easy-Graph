@@ -11,6 +11,7 @@ from importlib import import_module as _import_module
 
 from ._discovery import mygpu
 
+
 info = mygpu
 
 
@@ -51,10 +52,13 @@ _LAZY = {
 
 def _lazy_exports(namespace, modules):
     """Expose original objects through both public and earlier module paths."""
+
     def resolve(name):
         module = modules.get(name)
         if module is None:
-            raise AttributeError(f"module {namespace['__name__']!r} has no attribute {name!r}")
+            raise AttributeError(
+                f"module {namespace['__name__']!r} has no attribute {name!r}"
+            )
         value = getattr(_import_module(module, __name__), name)
         namespace[name] = value
         return value
@@ -187,7 +191,9 @@ def ego_metrics(G, nodes=None, weight=None, *, metrics=None):
     if selected is not None and any(n not in G for n in selected):
         # Individual public metrics already preserve missing positions, including
         # the different native dense and label-keyed return conventions.
-        return {name: getattr(eg, name)(G, nodes=selected, weight=weight) for name in names}
+        return {
+            name: getattr(eg, name)(G, nodes=selected, weight=weight) for name in names
+        }
     result = dispatch(
         "ego_metrics", _ego_binder(), (G, selected, weight), {"metrics": names}
     )

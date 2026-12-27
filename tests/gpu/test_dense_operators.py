@@ -1,8 +1,9 @@
 """Dense workflow contract against independent public, label-based results."""
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 
 def _devices(count):
@@ -51,7 +52,8 @@ def _verify(r, expected, placement, dtype=np.float64):
 def test_effective_size_rational_ties_and_tiled_hubs(placement, compact):
     # Three stars with different degrees and alter ties have the same
     # effective size, 5/3. The large separate star also exercises tiled rows.
-    from itertools import combinations, islice
+    from itertools import combinations
+    from itertools import islice
 
     centers, edges = [], []
     start = 0
@@ -243,7 +245,7 @@ def test_structural_hole_columns_use_public_first_occurrence_order(placement, co
                 [("ego_metrics", dict(nodes=[-1]))],
                 output="array",
                 dry_run=dry,
-                **placement
+                **placement,
             )
 
 
@@ -431,10 +433,12 @@ def test_brokers_keeps_label_ties_and_array_contract(placement):
         )
         if mode == "array":
             rows = result["profile"]
-            assert (
-                [r["operation"] for r in rows]
-                == ["ego_metrics", "closeness", "bfs", "wcc"]
-            )
+            assert [r["operation"] for r in rows] == [
+                "ego_metrics",
+                "closeness",
+                "bfs",
+                "wcc",
+            ]
             for row in rows:
                 assert "value" not in row and row["elapsed_ms"] >= 0
                 assert (row["backend"] == "cooperative") == bool(placement)

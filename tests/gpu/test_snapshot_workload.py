@@ -1,24 +1,43 @@
 """Offline sequence plans must stay independent of the reader's GPUs."""
 import json
+
 from dataclasses import replace
 
 import numpy as np
 import pytest
 
 import easygraph as eg
-from easygraph.gpu import Device, Inventory, Link
+
+from easygraph.gpu import Device
+from easygraph.gpu import Inventory
+from easygraph.gpu import Link
 from easygraph.gpu import _cooperative as engine
 
 
 def inventory():
     a = Device(
-        2, "Example", "a", "", (8, 0), 108, 40 << 30, free_bytes=39 << 30,
-        supported=True, utilization=0, compute_processes=0,
-        memory_mhz=1215, memory_bus_bits=5120, clock_mhz=1410,
+        2,
+        "Example",
+        "a",
+        "",
+        (8, 0),
+        108,
+        40 << 30,
+        free_bytes=39 << 30,
+        supported=True,
+        utilization=0,
+        compute_processes=0,
+        memory_mhz=1215,
+        memory_bus_bits=5120,
+        clock_mhz=1410,
     )
     return Inventory(
         (a, replace(a, id=7, uuid="b")),
-        (Link(2, 7, False, "SYS"),), 2, "fixture", "test", True,
+        (Link(2, 7, False, "SYS"),),
+        2,
+        "fixture",
+        "test",
+        True,
     )
 
 
@@ -28,16 +47,23 @@ def forbidden(*args, **kwargs):
 
 @pytest.fixture
 def isolate(monkeypatch):
-    from easygraph.gpu import (
-        _discovery, _parallel_w1, _planner, _preview, _tuning, _workflow_layout,
-    )
+    from easygraph.gpu import _discovery
+    from easygraph.gpu import _parallel_w1
+    from easygraph.gpu import _planner
+    from easygraph.gpu import _preview
+    from easygraph.gpu import _tuning
+    from easygraph.gpu import _workflow_layout
 
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
     for m, k in (
-        (engine, "mygpu"), (engine, "dispatch"),
-        (_discovery, "_placement_inventory"), (_planner, "mygpu"),
-        (_parallel_w1, "_default_context"), (_tuning, "_lookup"),
-        (_preview, "_lookup"), (_workflow_layout, "_lookup"),
+        (engine, "mygpu"),
+        (engine, "dispatch"),
+        (_discovery, "_placement_inventory"),
+        (_planner, "mygpu"),
+        (_parallel_w1, "_default_context"),
+        (_tuning, "_lookup"),
+        (_preview, "_lookup"),
+        (_workflow_layout, "_lookup"),
     ):
         monkeypatch.setattr(m, k, forbidden)
 
@@ -59,8 +85,12 @@ def test_offline_workflow_isolated_from_caller_and_never_executes(tmp_path):
             assert plan.offline and plan.to_dict()["offline"] is True
             assert "Offline snapshot" in repr(plan)
             assert len(plan.steps) == 4
-            assert all(s.memory_per_device > 0 and len(s.devices) == 2 for s in plan.steps)
-            assert plan == eg.gpu.run_csr(row, col, "w1", source=0, dry_run=True, snapshot=x, count=2)
+            assert all(
+                s.memory_per_device > 0 and len(s.devices) == 2 for s in plan.steps
+            )
+            assert plan == eg.gpu.run_csr(
+                row, col, "w1", source=0, dry_run=True, snapshot=x, count=2
+            )
         with pytest.raises(ValueError):
             g.run("pr", snapshot=inv, dry_run=True, devices=[13])
         with pytest.raises(ValueError, match="snapshot"):
@@ -94,8 +124,14 @@ def test_offline_excludes_busy_missing_and_insufficient_even_when_pinned():
         with pytest.raises((ValueError, RuntimeError)):
             g.run("pr", snapshot=snap, dry_run=True, count=2)
         with pytest.raises(ValueError, match="snapshot"):
-            g.run("sssp", snapshot=snap, dry_run=True, source=0,
-                  backend="native", devices=[2])
+            g.run(
+                "sssp",
+                snapshot=snap,
+                dry_run=True,
+                source=0,
+                backend="native",
+                devices=[2],
+            )
         chosen = g.run("w1", snapshot=snap, dry_run=True, source=0, backend="native")
         assert chosen.devices == (7,) and chosen.offline
     empty = replace(inv, cupy=False)
@@ -176,8 +212,13 @@ def test_native_preview_quotes_the_weight_column_used_for_placement(
 
     monkeypatch.setattr(_native_run, "_profile", measured)
     options = dict(
-        snapshot=inv, backend="native", dry_run=True, source=0,
-        output="array", updates=changes, cycles=2,
+        snapshot=inv,
+        backend="native",
+        dry_run=True,
+        source=0,
+        output="array",
+        updates=changes,
+        cycles=2,
     )
     plan = eg.gpu.run(graphs, preset, count=1, **options)
     assert plan.offline and plan.updates_per_cycle == (1, 1)

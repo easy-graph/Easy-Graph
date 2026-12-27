@@ -11,17 +11,23 @@ import json
 import os
 import statistics
 import time
+
 from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
-from benchmark_idle import add_wait, check_devices, ready
+
+from benchmark_idle import add_wait
+from benchmark_idle import check_devices
+from benchmark_idle import ready
 from reference_answers import component_labels
 from scipy import sparse
 from scipy.sparse import csgraph
 
 import easygraph as eg
-from easygraph._version import DISTRIBUTION, __version__
+
+from easygraph._version import DISTRIBUTION
+from easygraph._version import __version__
 
 
 def inputs(args):

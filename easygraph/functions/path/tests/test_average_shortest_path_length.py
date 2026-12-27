@@ -35,14 +35,23 @@ class TestAverageShortestPathLength(unittest.TestCase):
             ([float_info.max, float_info.max], float("inf")),
         ):
             graph = eg.Graph()
-            graph.add_weighted_edges_from((i, (i + 1) % 3, w) for i, w in enumerate(costs))
+            graph.add_weighted_edges_from(
+                (i, (i + 1) % 3, w) for i, w in enumerate(costs)
+            )
             for g in self._backends(graph):
                 for method in (
-                    None, "dijkstra", "bellman-ford", "floyd-warshall",
-                    "Floyd", "Floyed", "floyd-warshall-numpy",
+                    None,
+                    "dijkstra",
+                    "bellman-ford",
+                    "floyd-warshall",
+                    "Floyd",
+                    "Floyed",
+                    "floyd-warshall-numpy",
                 ):
                     with self.subTest(kind=type(g), costs=costs, method=method):
-                        self.assertEqual(average_shortest_path_length(g, "weight", method), expected)
+                        self.assertEqual(
+                            average_shortest_path_length(g, "weight", method), expected
+                        )
 
     def test_one_callback_per_arc_even_when_paths_overflow(self):
         graph = eg.DiGraph()
@@ -59,7 +68,9 @@ class TestAverageShortestPathLength(unittest.TestCase):
                     return data.pop("weight")
 
                 with self.subTest(kind=type(g), method=method):
-                    self.assertEqual(average_shortest_path_length(g, cost, method), expected)
+                    self.assertEqual(
+                        average_shortest_path_length(g, cost, method), expected
+                    )
                     self.assertCountEqual(calls, [(0, 1), (1, 2), (2, 0)])
                     self.assertEqual(g[0][1]["weight"], costs[0])
 
@@ -71,13 +82,22 @@ class TestAverageShortestPathLength(unittest.TestCase):
         for g in self._backends(graph):
             for method in ("bellman-ford", "floyd-warshall"):
                 with self.subTest(kind=type(g), method=method):
-                    self.assertEqual(average_shortest_path_length(g, "weight", method), expected)
+                    self.assertEqual(
+                        average_shortest_path_length(g, "weight", method), expected
+                    )
 
     def test_unweighted_path_graph(self):
         G = eg.path_graph(5)
         for method in (
-            None, "unweighted", "single_source_bfs", "dijkstra", "bellman-ford",
-            "floyd-warshall", "floyd-warshall-numpy", "Floyed", "Floyd",
+            None,
+            "unweighted",
+            "single_source_bfs",
+            "dijkstra",
+            "bellman-ford",
+            "floyd-warshall",
+            "floyd-warshall-numpy",
+            "Floyed",
+            "Floyd",
         ):
             with self.subTest(method=method):
                 self.assertEqual(average_shortest_path_length(G, method=method), 2.0)
@@ -98,7 +118,9 @@ class TestAverageShortestPathLength(unittest.TestCase):
                 self.assertEqual(average_shortest_path_length(graph, weight, method), 5)
                 self.assertEqual(seen, {("a", 2), (2, "a")})
                 self.assertEqual(average_shortest_path_length(graph, "cost", method), 2)
-                self.assertEqual(average_shortest_path_length(graph, "missing", method), 1)
+                self.assertEqual(
+                    average_shortest_path_length(graph, "missing", method), 1
+                )
         self.assertEqual(average_shortest_path_length(graph, weight, "unweighted"), 1)
         self.assertEqual(eg.eccentricity(graph, weight=weight), {"a": 2, 2: 8})
         self.assertEqual(eg.diameter(graph, weight=weight), 8)
@@ -123,9 +145,13 @@ class TestAverageShortestPathLength(unittest.TestCase):
 
         graph = eg.DiGraph()
         graph.add_weighted_edges_from([(0, 1, 1e20), (1, 2, 1), (2, 0, -1e20)])
-        self.assertEqual(average_shortest_path_length(graph, "weight", "bellman-ford"), 0.5)
+        self.assertEqual(
+            average_shortest_path_length(graph, "weight", "bellman-ford"), 0.5
+        )
         with patch.object(backend, "eggpu_backend_enabled", return_value=True):
-            with patch.object(backend, "connected_components", side_effect=RuntimeError), patch.object(
+            with patch.object(
+                backend, "connected_components", side_effect=RuntimeError
+            ), patch.object(
                 backend, "single_source_bellman_ford", side_effect=RuntimeError
             ) as run:
                 result = average_shortest_path_length(graph, "weight", "bellman-ford")

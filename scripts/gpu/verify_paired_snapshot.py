@@ -6,13 +6,15 @@ Use --mixed for additional WCC, traversal and reversible PageRank checks.
 """
 
 import argparse
-from collections import Counter
 import json
+
+from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import easygraph as eg
 import numpy as np
+
+import easygraph as eg
 
 
 def example(n, layout):
@@ -31,7 +33,9 @@ def example(n, layout):
         "dense": u >= 0,
         "two-thirds": u % 3 != 0,
     }[layout]
-    first = np.where(boundary, mid - start + (u * 13 + 1) % other, start + (u * 11 + 7) % local)
+    first = np.where(
+        boundary, mid - start + (u * 13 + 1) % other, start + (u * 11 + 7) % local
+    )
     offset = np.where(boundary, mid - start, start)
     width = np.where(boundary, other, local)
     second = offset + (first - offset + 5) % width
@@ -103,13 +107,18 @@ def validate(devices, n, layout, limit, epsilon, fmt, require_peer=False):
     assert step.rank_sweeps == iterations
     direct = step.peer_payload_bytes is not None
     if require_peer and not direct:
-        raise RuntimeError("The selected pair did not obtain reciprocal private pool access")
+        raise RuntimeError(
+            "The selected pair did not obtain reciprocal private pool access"
+        )
     if direct:
         payload = 8 * sum(sizes) * (iterations - 1)
         assert step.staged_payload_bytes == 0
         assert step.peer_payload_bytes == payload, (step.peer_payload_bytes, payload)
     else:
-        assert step.staged_payload_bytes == payload, (step.staged_payload_bytes, payload)
+        assert step.staged_payload_bytes == payload, (
+            step.staged_payload_bytes,
+            payload,
+        )
     assert step.value.shape == x.shape
     error = np.abs(x - step.value).sum()
     assert error < 1.0e-12 and abs(step.value.sum() - 1.0) < 1.0e-12
@@ -232,7 +241,10 @@ def check_bytes(step, route, payload, speculative=0):
         assert step.peer_payload_bytes == payload, (step.peer_payload_bytes, payload)
     else:
         expected = 2 * payload + speculative
-        assert step.staged_payload_bytes == expected, (step.staged_payload_bytes, expected)
+        assert step.staged_payload_bytes == expected, (
+            step.staged_payload_bytes,
+            expected,
+        )
 
 
 def report(case, devices, n, route, steps, totals, **extra):
@@ -281,7 +293,9 @@ def feedback(devices, require_peer):
         (step,) = run.steps
         assert step.operation == "pr"
         x = step.value
-        y = 0.15 / n + 0.85 * np.bincount(col, weights=x[src] / degree[src], minlength=n)
+        y = 0.15 / n + 0.85 * np.bincount(
+            col, weights=x[src] / degree[src], minlength=n
+        )
         error = float(np.abs(x - y).sum())
         assert x.min() >= 0 and abs(x.sum() - 1) < 1e-11 and error <= 1e-6
         saved = step.rank_saved_bytes or 0
@@ -312,9 +326,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--devices", nargs=2, type=int, required=True)
     parser.add_argument("--tiled", action="store_true")
-    parser.add_argument("--require-peer", action="store_true", help="Reject host-staged fallback")
     parser.add_argument(
-        "--mixed", action="store_true", help="Include mixed workloads and precision checks"
+        "--require-peer", action="store_true", help="Reject host-staged fallback"
+    )
+    parser.add_argument(
+        "--mixed",
+        action="store_true",
+        help="Include mixed workloads and precision checks",
     )
     args = parser.parse_args()
     if min(args.devices) < 0 or len(set(args.devices)) != 2:

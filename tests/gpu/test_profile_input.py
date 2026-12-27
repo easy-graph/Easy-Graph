@@ -1,11 +1,13 @@
 """Saved profiles must produce the same estimates without retaining the graph."""
 
 import json
+
 from dataclasses import replace
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 
 def _inventory():
@@ -67,7 +69,8 @@ def test_portable_graph_matches_live_graph(compact, directed, shape, tmp_path):
 
 
 def test_saved_profile_ignores_unrelated_tuning(monkeypatch):
-    from easygraph.gpu import _planner, _tuning
+    from easygraph.gpu import _planner
+    from easygraph.gpu import _tuning
 
     def forbidden(*args, **kwargs):
         pytest.fail("tried to access a tuning record with no graph")

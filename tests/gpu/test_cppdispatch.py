@@ -29,8 +29,11 @@ def runtime():
 
 def _graph(cpp, row, col, costs=None):
     return cpp.cpp_graph_from_csr_arrays(
-        np.array(row, "i4"), np.array(col, "i4"), directed=True,
-        weights=None if costs is None else np.array(costs, "f8"), weight_key="cost",
+        np.array(row, "i4"),
+        np.array(col, "i4"),
+        directed=True,
+        weights=None if costs is None else np.array(costs, "f8"),
+        weight_key="cost",
     )
 
 
@@ -61,7 +64,9 @@ def test_unsorted_neighbors_and_zero_cost_ties(runtime):
     g = _graph(cpp, [0, 2, 2, 3, 3, 3], [2, 1, 3], [1, 1, 0])
 
     def run(op, target, **params):
-        result = cpp.cpp_egmgpu_single_execute(g, op, dict(params, target=target), devices[0])
+        result = cpp.cpp_egmgpu_single_execute(
+            g, op, dict(params, target=target), devices[0]
+        )
         return result["values_dense"]
 
     prefix = [0, inf, 1, inf, inf]
@@ -82,7 +87,9 @@ def test_unsorted_neighbors_and_zero_cost_ties(runtime):
     np.testing.assert_array_equal(mixed, prefix + [inf] * 5 + prefix)
     for target in (9, 2**80):
         with pytest.warns(UserWarning, match="Target node"):
-            np.testing.assert_array_equal(run("bfs", target, source=0), [0, 1, 1, 2, inf])
+            np.testing.assert_array_equal(
+                run("bfs", target, source=0), [0, 1, 1, 2, inf]
+            )
 
 
 @pytest.mark.parametrize("scan", ["0", "1"])
@@ -101,16 +108,22 @@ def test_path_cost_checks_require_a_valid_source(runtime):
     g = _graph(cpp, [0, 1, 1], [1], [-1])
 
     def run(op, **params):
-        return cpp.cpp_egmgpu_single_execute(g, op, dict(params, weight="cost"), devices[0])
+        return cpp.cpp_egmgpu_single_execute(
+            g, op, dict(params, weight="cost"), devices[0]
+        )
 
     assert run("sssp", sources=[])["values_dense"].size == 0
     with pytest.warns(UserWarning, match="Source node"):
-        np.testing.assert_array_equal(run("dijkstra", source=9)["values_dense"], [inf, inf])
+        np.testing.assert_array_equal(
+            run("dijkstra", source=9)["values_dense"], [inf, inf]
+        )
     with pytest.warns(UserWarning, match="Source node") as warnings:
         missing = run("sssp", sources=[9, -1])
     assert len(warnings) == 1 and missing["kernel_seconds"] == 0
     np.testing.assert_array_equal(missing["values_dense"], [inf] * 4)
-    with pytest.warns(UserWarning, match="Source node"), pytest.raises(ValueError, match="nonnegative"):
+    with pytest.warns(UserWarning, match="Source node"), pytest.raises(
+        ValueError, match="nonnegative"
+    ):
         run("sssp", sources=[9, 0])
 
 
@@ -157,7 +170,9 @@ def test_replicated_source_order_and_empty_rows(runtime):
     assert scores["devices_used"] == devices
     np.testing.assert_array_equal(scores["values_dense"], [0, 2, 2, 0])
     np.testing.assert_allclose(
-        cc(g, sources, devices=devices)["values_dense"], [1 / 3, 1 / 2, 4 / 9], rtol=1e-14
+        cc(g, sources, devices=devices)["values_dense"],
+        [1 / 3, 1 / 2, 4 / 9],
+        rtol=1e-14,
     )
     np.testing.assert_array_equal(bc(g, [])["values_dense"], [0, 0, 0, 0])
     assert cc(g, [])["values_dense"].size == 0

@@ -5,6 +5,7 @@ from warnings import warn
 from easygraph.functions._node_checks import warn_missing
 from easygraph.utils import not_implemented_for
 
+
 __all__ = ["modularity"]
 
 

@@ -1,9 +1,11 @@
 import unittest
 
-import easygraph as eg
 import numpy as np
 
+import easygraph as eg
+
 from easygraph._optional import HAS_TORCH
+
 
 if HAS_TORCH:
     import torch

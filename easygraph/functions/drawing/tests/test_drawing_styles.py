@@ -10,6 +10,7 @@ import pytest
 
 import easygraph as eg
 
+
 mpl = pytest.importorskip("matplotlib")
 mpl.use("Agg")
 from matplotlib.backends.backend_agg import FigureCanvasAgg

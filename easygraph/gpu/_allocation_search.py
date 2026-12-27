@@ -7,6 +7,7 @@ Optimize estimated history loss at one completed request boundary.
 
 import numpy as np
 
+
 OWNER_LIMIT = 12
 
 

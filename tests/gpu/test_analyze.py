@@ -52,7 +52,14 @@ def test_archive_maps_representatives_and_preserves_int64_ids(sample, tmp_path):
         ["wcc", "scc", "bfs", "sssp", "kcore", "pagerank"],
         source=labels.tolist().index(42),
     )
-    assert [s.operation for s in result.steps] == ["wcc", "scc", "bfs", "sssp", "kcore", "pr"]
+    assert [s.operation for s in result.steps] == [
+        "wcc",
+        "scc",
+        "bfs",
+        "sssp",
+        "kcore",
+        "pr",
+    ]
     assert labels[result.last("wcc")].tolist() == [-7, 8, -7, -7, 8]
     assert labels[result.last("scc")].tolist() == [-7, 8, 42, 42, 9007199254740993]
     np.testing.assert_array_equal(result.last("bfs"), [-1, -1, 0, 1, -1])
@@ -68,14 +75,21 @@ def test_include_isolates_and_duplicate_policy(tmp_path, monkeypatch):
     graph = eg.gpu.from_edgelist(table, directed=False, num_nodes=6, duplicates="last")
     assert len(graph) == 6 and graph.number_of_edges() == 1
     result = graph.run(["sssp", "wcc"], source=0)
-    np.testing.assert_array_equal(result.last("sssp"), [[0, 2, np.inf, np.inf, np.inf, np.inf]])
+    np.testing.assert_array_equal(
+        result.last("sssp"), [[0, 2, np.inf, np.inf, np.inf, np.inf]]
+    )
     np.testing.assert_array_equal(result.last("wcc"), [0, 0, 2, 3, 4, 5])
 
 
-@pytest.mark.parametrize("options", [
-    dict(source=5), dict(source=2**63 + 1), dict(source=0, devices=(1, 1)),
-    dict(source=0, count=0),
-])
+@pytest.mark.parametrize(
+    "options",
+    [
+        dict(source=5),
+        dict(source=2**63 + 1),
+        dict(source=0, devices=(1, 1)),
+        dict(source=0, count=0),
+    ],
+)
 def test_invalid_request_fails_before_work(sample, options):
     graph, _ = sample
     with pytest.raises(ValueError):

@@ -6,12 +6,14 @@ sibling branch after another version has lost its integer-weight proof.
 """
 
 import argparse
+import hashlib
 import json
 import os
-import hashlib
+
 from unittest.mock import patch
 
 import numpy as np
+
 import easygraph as eg
 
 

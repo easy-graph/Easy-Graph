@@ -184,7 +184,9 @@ def test_rank_preloads_one_path_column_on_a_nonblocking_stream(monkeypatch):
     from easygraph.gpu._cooperative_cuda import cooperative_blocks
 
     devices = tuple(
-        d.id for d in eg.gpu.info().devices if d.supported and (d.idle or d.context_active)
+        d.id
+        for d in eg.gpu.info().devices
+        if d.supported and (d.idle or d.context_active)
     )
     if not devices or not cooperative_blocks(os.getpid(), devices[0]):
         pytest.skip("Requires a compatible GPU with cooperative launch")
@@ -209,7 +211,9 @@ def test_rank_preloads_one_path_column_on_a_nonblocking_stream(monkeypatch):
 
         monkeypatch.setattr(_frontier, "upload_vector", copy)
         result = g.run("w1", source=0, devices=[d], output="array", **options)
-        assert all(s.backend == "cooperative" and s.devices == (d,) for s in result.steps)
+        assert all(
+            s.backend == "cooperative" and s.devices == (d,) for s in result.steps
+        )
         assert result.steps[0].rank_prefetched_bytes == prefetched
         paths = [s.value for s in result.steps if s.operation == "sssp"]
         assert len(paths) == 2
@@ -274,7 +278,9 @@ def test_projection_certifies_full_graph_even_with_biased_sample_or_low_memory(
     from easygraph.gpu import _rank_projection as projection
 
     devices = tuple(
-        d.id for d in eg.gpu.info().devices if d.supported and (d.idle or d.context_active)
+        d.id
+        for d in eg.gpu.info().devices
+        if d.supported and (d.idle or d.context_active)
     )[:width]
     if len(devices) < width:
         pytest.skip("Requires the selected GPUs")

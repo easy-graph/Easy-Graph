@@ -30,8 +30,9 @@ from io import StringIO
 from itertools import chain
 from itertools import islice
 
-import easygraph as eg
 import numpy as np
+
+import easygraph as eg
 
 from easygraph.utils import open_file
 

@@ -7,8 +7,9 @@ from pathlib import Path
 
 import numpy as np
 
-from . import _rank_costs, _rank_prepare
+from . import _rank_costs
 from . import _rank_locality
+from . import _rank_prepare
 from ._cooperative_cuda import cooperative_blocks
 from ._cooperative_cuda import cooperative_grid
 from ._cooperative_cuda import drain
@@ -67,10 +68,19 @@ def _kernel(
     if unweighted and not byte_weights:
         from ._bundled_paths import named
 
-        family = "total" if total else "tiles" if tile else "finish" if finish else "sweep"
+        family = (
+            "total" if total else "tiles" if tile else "finish" if finish else "sweep"
+        )
         flags = (
-            resident, normalized, separate, accelerated, projected,
-            compact_gather, shifted, grouped, replay,
+            resident,
+            normalized,
+            separate,
+            accelerated,
+            projected,
+            compact_gather,
+            shifted,
+            grouped,
+            replay,
         )
         layout = "".join(str(int(flag)) for flag in flags)
         return named(kernel, f"eg_{family}_{layout}")
@@ -323,7 +333,9 @@ def local(
         stats = cp.empty((2 * blocks + 1, 2), dtype=cp.float64)
         older = cp.empty_like(result) if accelerated else np.uint64(0)
         _rank_prepare.seed(
-            result, view[2] if normalized else None, x if normalized else None,
+            result,
+            view[2] if normalized else None,
+            x if normalized else None,
             prior=older if accelerated else None,
         )
         sweep(
@@ -431,8 +443,7 @@ def _stage_indices(graph, devices, transition, tol, projection, *, routes=True):
     gpu_weights = transition[3] is None
     partitions = _partitions(graph, devices)
     cuts = {
-        d: _source_cut(graph, d, transition, projection, tol)
-        for d, _, _ in partitions
+        d: _source_cut(graph, d, transition, projection, tol) for d, _, _ in partitions
     }
     copies = None
     if gpu_weights:
@@ -461,9 +472,7 @@ def _stage_indices(graph, devices, transition, tol, projection, *, routes=True):
             )
             # An existing grouping is invertible, even if the next
             # request needs ordinary IDs. Do not upload all edges again.
-            and graph.storage.missing(
-                graph.key, None, (d,), ("rank.grouped", lo, hi)
-            )
+            and graph.storage.missing(graph.key, None, (d,), ("rank.grouped", lo, hi))
         )
         if len(pending_ids) > 1 and not reciprocal(graph, pending_ids[0]):
             copies = forward_copies(graph, pending_ids, *graph.csr()[:2])

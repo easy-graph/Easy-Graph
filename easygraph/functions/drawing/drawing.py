@@ -1484,7 +1484,9 @@ def _draw_communities(G, communities):
                 color="white",
             )
     if len(pos) < len(G):
-        warnings.warn("Omitting nodes without a community and their edges.", stacklevel=3)
+        warnings.warn(
+            "Omitting nodes without a community and their edges.", stacklevel=3
+        )
     edge_label = edge_partition(G, groups)
     loop_height = 0.1 * max(ax.dataLim.width, ax.dataLim.height, 1.0)
     for edge in G.edges:

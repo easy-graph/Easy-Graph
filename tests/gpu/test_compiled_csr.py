@@ -1,12 +1,14 @@
 """Private compiled workflow admission, ownership and public result contracts."""
 
 import sys
+
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _compact_workflow as compact
 from easygraph.gpu import _cooperative as engine
 from easygraph.gpu import _prepared_graph
@@ -219,6 +221,7 @@ def test_compiled_column_binding_checks_geometry():
 
 def test_cached_host_topology_is_immutable_and_excluded_from_graph_copies(monkeypatch):
     import pickle
+
     from copy import copy
 
     memory = []
@@ -413,13 +416,13 @@ def test_owned_transition_matches_cpu_reference_after_mixed_cost_edits():
     # The general path preserves finite probabilities for tiny and huge costs.
     upper = np.finfo(float).max
     lower = np.nextafter(0.0, 1.0)
-    for a, b, goal in [(upper, upper, (0.5, 0.5)), (lower, 0., (1., 0.))]:
+    for a, b, goal in [(upper, upper, (0.5, 0.5)), (lower, 0.0, (1.0, 0.0))]:
         g.update_weights([(0, 1, a), (0, 2, b)])
         coef, mask = g._probabilities(g._weight)
-        np.testing.assert_array_equal(coef, [*goal, 0., 1.])
+        np.testing.assert_array_equal(coef, [*goal, 0.0, 1.0])
         np.testing.assert_array_equal(mask, [False, True, False, True, True])
         result = g._cpu("pr", params, dense=True)
-        assert np.isfinite(result).all() and abs(result.sum()-1) < 1e-12
+        assert np.isfinite(result).all() and abs(result.sum() - 1) < 1e-12
 
 
 @pytest.mark.parametrize("raw", [False, True])

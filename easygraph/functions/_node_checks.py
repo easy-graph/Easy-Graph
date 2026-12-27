@@ -11,6 +11,7 @@ from easygraph._gpu_operators import call_binder
 def warn_missing(node, role="Node", hint="Check its value and type."):
     import sys
     import warnings
+
     from reprlib import repr as short
 
     # Point to the caller, past aliases and dispatch wrappers.
@@ -51,7 +52,8 @@ def node_bunch(nodes, labels):
 
 
 def selected_nodes(nodes, labels, strict):
-    """Keep the first occurrence of each requested node, without consuming a generator twice."""
+    """Keep the first occurrence of each requested node, without consuming a generator twice.
+    """
     if not isinstance(strict, bool):
         raise TypeError("strict must be True or False")
     selection = {}
@@ -68,7 +70,9 @@ def selected_nodes(nodes, labels, strict):
 
             from easygraph.exception import NodeNotFound
 
-            raise NodeNotFound(f"Node {short(label)} is not in the graph. Check its value and type.")
+            raise NodeNotFound(
+                f"Node {short(label)} is not in the graph. Check its value and type."
+            )
         else:
             if not missing:
                 first = label
@@ -92,7 +96,9 @@ def _partial(function, graph, params, key, missing):
     native = getattr(graph, "cflag", False)
     # GraphC efficiency is positional except in the original CUDA binding.
     # An empty selection resolves this without materializing the graph.
-    rows = function(graph, **params) if valid or (native and name == "efficiency") else ()
+    rows = (
+        function(graph, **params) if valid or (native and name == "efficiency") else ()
+    )
     if native and name == "multi_source_dijkstra":
         import numpy as np
 
@@ -103,10 +109,14 @@ def _partial(function, graph, params, key, missing):
     # GraphC's CPU extension returns dense rows for some metrics. The GPU
     # adapter can return a label mapping for the very same graph.
     if name == "closeness_centrality" or (
-        key == "nodes" and native and name != "hierarchy"
+        key == "nodes"
+        and native
+        and name != "hierarchy"
         and not isinstance(rows, Mapping)
     ):
-        entries = (rows[node] for node in valid) if isinstance(rows, Mapping) else iter(rows)
+        entries = (
+            (rows[node] for node in valid) if isinstance(rows, Mapping) else iter(rows)
+        )
         result = [nan if i in missing else next(entries) for i in range(len(labels))]
         if not native:
             return result
@@ -178,9 +188,7 @@ def check_sources(function):
                 first = labels[min(missing)]
                 if subset:
                     warn_missing(first, hint="Skipping missing nodes.")
-                    params[key] = [
-                        s for i, s in enumerate(labels) if i not in missing
-                    ]
+                    params[key] = [s for i, s in enumerate(labels) if i not in missing]
                     return function(graph, **params) if params[key] else {}
                 if key == "nodes":
                     warn_missing(first, hint="Missing scores are NaN.")

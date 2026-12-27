@@ -94,17 +94,22 @@ class test_mst(unittest.TestCase):
             graph.add_node("isolated", color="red")
             graph.add_weighted_edges_from(
                 [(0, 1, low), (1, 2, one), (2, 0, two)],
-                weight="cost", tag="original",
+                weight="cost",
+                tag="original",
             )
             for algorithm in ("kruskal", "prim", "boruvka"):
                 for build, expected in (
                     (eg.maximum_spanning_tree, [1, 2]),
                     (eg.minimum_spanning_tree, [int(low), 1]),
                 ):
-                    with self.subTest(dtype=type(low), algorithm=algorithm, build=build):
+                    with self.subTest(
+                        dtype=type(low), algorithm=algorithm, build=build
+                    ):
                         with np.errstate(over="raise"):
                             tree = build(graph, weight="cost", algorithm=algorithm)
-                        self.assertEqual(sorted(int(d["cost"]) for _, _, d in tree.edges), expected)
+                        self.assertEqual(
+                            sorted(int(d["cost"]) for _, _, d in tree.edges), expected
+                        )
                         self.assertEqual(tree.name, "triangle")
                         self.assertEqual(list(tree), list(graph))
                         self.assertEqual(tree.nodes["isolated"], {"color": "red"})

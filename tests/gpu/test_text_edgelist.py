@@ -1,11 +1,14 @@
 """Text edge lists share labels without freezing a caller's weight list."""
 
 import io
+
 from types import SimpleNamespace
-from unittest.mock import ANY, Mock
+from unittest.mock import ANY
+from unittest.mock import Mock
+
+import pytest
 
 import easygraph as eg
-import pytest
 
 
 @pytest.mark.parametrize("kind", [eg.Graph, eg.DiGraph])
@@ -73,7 +76,9 @@ def test_weight_list_fallback_does_not_restart_input():
     assert g["last"]["first"] == {"weight": 3.0}
 
 
-@pytest.mark.parametrize("bad, error", [("2 3 oops", TypeError), ("2 3 4 5", IndexError)])
+@pytest.mark.parametrize(
+    "bad, error", [("2 3 oops", TypeError), ("2 3 4 5", IndexError)]
+)
 def test_weight_list_failure_leaves_iterator_at_next_line(bad, error):
     lines = iter(["1 2 3"] * 1200 + [bad, "3 4 5"])
     with pytest.raises(error) as exc:
@@ -98,9 +103,12 @@ def test_weight_list_preserves_supplied_graph_and_node_hook():
         assert g["source"]["hub"] == {"weight": 1.0}
         yield "hub last 2"
 
-    assert eg.parse_edgelist(
-        lines(), create_using=g, nodetype=cast, data=[("weight", float)]
-    ) is g
+    assert (
+        eg.parse_edgelist(
+            lines(), create_using=g, nodetype=cast, data=[("weight", float)]
+        )
+        is g
+    )
     assert seen == [("source", 0), ("hub", 0), ("hub", 2), ("last", 2)]
 
 
@@ -146,4 +154,6 @@ def test_legacy_reader(monkeypatch, data):
     read = Mock(return_value=([], None))
     monkeypatch.setattr(_native_graphs, "_cpp", SimpleNamespace(_graph_read_lines=read))
     eg.parse_edgelist(["#"] * 1025, nodetype=int, data=data)
-    read.assert_called_once_with(ANY, "#", None, True, type(data) is tuple, data is False)
+    read.assert_called_once_with(
+        ANY, "#", None, True, type(data) is tuple, data is False
+    )

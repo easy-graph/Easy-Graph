@@ -437,7 +437,11 @@ class _DenseDistanceDict(Mapping):
             indices = np.empty(len(finite), dtype=np.int32)
             indices[starts[hops]] = finite
             neighbors = adj.neighbors if native else adj.__getitem__
-            lookup = self._idx if self._node_to_idx is None else self._node_to_idx.__getitem__
+            lookup = (
+                self._idx
+                if self._node_to_idx is None
+                else self._node_to_idx.__getitem__
+            )
 
             def select(labels, depth):
                 candidates = np.fromiter(map(lookup, labels), np.intp, len(labels))
@@ -1503,9 +1507,12 @@ def _cpp_gpu_multi_source_dijkstra(prepared, G, sources, weight, target):
         seconds = None if seconds is None or elapsed is None else seconds + elapsed
     if isinstance(values, dict):
         return values, seconds
-    return _DenseMultiSourceSSSPDict(
-        source_list, nodes, values, node_to_idx=prepared.get("node_to_idx")
-    ), seconds
+    return (
+        _DenseMultiSourceSSSPDict(
+            source_list, nodes, values, node_to_idx=prepared.get("node_to_idx")
+        ),
+        seconds,
+    )
 
 
 def _cpp_dijkstra_batch(prepared, cpp_graph, nodes, source_list, weight, target):
@@ -2268,8 +2275,8 @@ def _solve_paths(prepared, G, sources, weight, bellman):
         )
         if hit is None:
             raise RuntimeError(
-                "bellman_ford backend unavailable: cpp_gpu_bellman_ford_multisource_dense"
-                " not found"
+                "bellman_ford backend unavailable:"
+                " cpp_gpu_bellman_ford_multisource_dense not found"
             )
         return hit
 
@@ -2418,10 +2425,8 @@ def _path_rows(G, sources, weight, target, bellman):
         _require_native_cuda()
     exact = not prepared.get("native_path") and _needs_exact_paths(prepared, G, weight)
     if exact or (host and (bellman or prepared.get("bulk_csr"))):
-        from easygraph.functions.path.path import (
-            _dijkstra_cpu,
-            _single_source_bellman_ford_cpu,
-        )
+        from easygraph.functions.path.path import _dijkstra_cpu
+        from easygraph.functions.path.path import _single_source_bellman_ford_cpu
 
         if exact and not host:
             warnings.warn(

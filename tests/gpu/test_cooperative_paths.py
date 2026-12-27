@@ -13,6 +13,7 @@ def branching_graph(eg):
 
 def test_cpu_bfs_stops_at_first_target(monkeypatch):
     import easygraph as eg
+
     from easygraph import gpu
 
     gpu.disable()
@@ -25,8 +26,11 @@ def test_cpu_bfs_stops_at_first_target(monkeypatch):
 
 def test_full_rows_keep_source_and_discovery_order(monkeypatch):
     import numpy as np
+
     import easygraph as eg
-    from easygraph.gpu import _cooperative as engine, _cooperative_paths as paths
+
+    from easygraph.gpu import _cooperative as engine
+    from easygraph.gpu import _cooperative_paths as paths
 
     graph = eg.DiGraph()
     graph.add_nodes_from(["leaf", "a", "b", 0, "alone"])
@@ -57,8 +61,12 @@ def test_full_rows_keep_source_and_discovery_order(monkeypatch):
 
 def test_reentrant_edit_cannot_publish_an_old_settlement_order():
     import numpy as np
+
     import easygraph as eg
-    from easygraph.gpu._prepared_graph import PreparedGraph, RequestGraph, _native
+
+    from easygraph.gpu._prepared_graph import PreparedGraph
+    from easygraph.gpu._prepared_graph import RequestGraph
+    from easygraph.gpu._prepared_graph import _native
     from easygraph.utils.gpu_eggpu_backend import _ordered_path_mapping
 
     if not hasattr(getattr(_native(), "_CentralityRows", None), "path_order"):
@@ -81,13 +89,20 @@ def test_reentrant_edit_cannot_publish_an_old_settlement_order():
         _ordered_path_mapping(request, Source(0), np.array([0, 2, 4]), "cost", start=0)
     assert not state._path_orders
     state.csr("cost")
-    assert list(_ordered_path_mapping(state, 0, np.array([0, 2, 2]), "cost")) == [0, 2, 1]
+    assert list(_ordered_path_mapping(state, 0, np.array([0, 2, 2]), "cost")) == [
+        0,
+        2,
+        1,
+    ]
 
 
 def test_settlement_order_tracks_new_distances_aliases_and_graph_edits():
     import numpy as np
+
     import easygraph as eg
-    from easygraph.gpu._prepared_graph import PreparedGraph, RequestGraph
+
+    from easygraph.gpu._prepared_graph import PreparedGraph
+    from easygraph.gpu._prepared_graph import RequestGraph
     from easygraph.utils.gpu_eggpu_backend import _ordered_path_mapping
 
     graph = eg.DiGraph()
@@ -127,13 +142,17 @@ def test_settlement_order_tracks_new_distances_aliases_and_graph_edits():
 @pytest.mark.parametrize("neighbors", [(2, 1, 3), (1, 2, 3)])
 def test_bulk_target_uses_loaded_snapshot(monkeypatch, weighted, neighbors):
     import json
+
     from pathlib import Path
     from tempfile import TemporaryDirectory
 
-    import easygraph as eg
     import numpy as np
+
+    import easygraph as eg
+
     from easygraph.gpu import _cooperative_paths as paths
-    from easygraph.gpu._prepared_graph import PreparedGraph, RequestGraph
+    from easygraph.gpu._prepared_graph import PreparedGraph
+    from easygraph.gpu._prepared_graph import RequestGraph
 
     cpp = pytest.importorskip("cpp_easygraph")
     if not hasattr(cpp, "cpp_graph_from_csr_files"):
@@ -144,12 +163,18 @@ def test_bulk_target_uses_loaded_snapshot(monkeypatch, weighted, neighbors):
         np.array([0, 3, 3, 3, 3], "i4").tofile(root / "rows")
         np.array(neighbors, "i4").tofile(root / "cols")
         meta = dict(
-            format="eggpu-csr-v1", node_labels="zero_based_contiguous",
-            num_nodes=4, num_entries=3, directed=True,
-            offsets_path="rows", indices_path="cols", offset_dtype="int32", index_dtype="int32",
+            format="eggpu-csr-v1",
+            node_labels="zero_based_contiguous",
+            num_nodes=4,
+            num_entries=3,
+            directed=True,
+            offsets_path="rows",
+            indices_path="cols",
+            offset_dtype="int32",
+            index_dtype="int32",
         )
         if weighted:
-            costs = {1: 2.5, 2: 9., 3: 0.}
+            costs = {1: 2.5, 2: 9.0, 3: 0.0}
             np.array([costs[v] for v in neighbors]).tofile(root / "costs")
             meta.update(weights_path="costs", weight_key="cost", weight_dtype="float64")
         manifest = root / "graph.json"
@@ -165,7 +190,7 @@ def test_bulk_target_uses_loaded_snapshot(monkeypatch, weighted, neighbors):
         assert ids.tolist() == [1, 2, 3]
         dist = np.full(state.n, np.inf)
         dist[0] = 0
-        dist[ids[:ptr[1]]] = values[:ptr[1]]
+        dist[ids[: ptr[1]]] = values[: ptr[1]]
         yield dist
 
     monkeypatch.setattr(type(graph), "edges", property(no_edge_list))
@@ -177,7 +202,12 @@ def test_bulk_target_uses_loaded_snapshot(monkeypatch, weighted, neighbors):
         assert list(row.items()) == expected
     if weighted:
         rows = paths.run(
-            "sssp", RequestGraph(state, "cost"), (0,), sources=[0], weight="cost", target=1
+            "sssp",
+            RequestGraph(state, "cost"),
+            (0,),
+            sources=[0],
+            weight="cost",
+            target=1,
         )
         assert list(rows[0].items()) == [(0, 0), (3, 0), (1, 2.5)]
         hops = paths.run("bfs", RequestGraph(state, None), (0,), source=0, target=1)
@@ -185,20 +215,28 @@ def test_bulk_target_uses_loaded_snapshot(monkeypatch, weighted, neighbors):
         assert tuple(graph.adj[0]) == neighbors
 
 
-@pytest.mark.parametrize("neighbors, key", [((1, 2), None), ((2, 1), "weight"), ((1, 2), "cost")])
+@pytest.mark.parametrize(
+    "neighbors, key", [((1, 2), None), ((2, 1), "weight"), ((1, 2), "cost")]
+)
 def test_bulk_dijkstra_reuses_matching_tuning(monkeypatch, neighbors, key, tmp_path):
     from types import SimpleNamespace
 
     import numpy as np
+
     from easygraph import gpu
-    from easygraph.gpu import _cooperative, _pipeline, _planner, _tuning
+    from easygraph.gpu import _cooperative
+    from easygraph.gpu import _pipeline
+    from easygraph.gpu import _planner
+    from easygraph.gpu import _tuning
     from tests.gpu.test_gpuprofile import inventory
 
     cpp = pytest.importorskip("cpp_easygraph")
     if not hasattr(cpp, "cpp_graph_from_csr_arrays"):
         pytest.skip("requires the native CSR loader")
     graph = cpp.cpp_graph_from_csr_arrays(
-        np.array([0, 2, 2, 2], "i4"), np.array(neighbors, "i4"), directed=True,
+        np.array([0, 2, 2, 2], "i4"),
+        np.array(neighbors, "i4"),
+        directed=True,
     )
     clock = 0.0
 
@@ -218,38 +256,62 @@ def test_bulk_dijkstra_reuses_matching_tuning(monkeypatch, neighbors, key, tmp_p
             gpu.tune(graph, "dijkstra", weight=None, **settings)
             separate = gpu.recommend(graph, "dijkstra", source=0, **options)
             assert all(c.measured_ms is None for c in separate.candidates)
-        tuned = gpu.tune(graph, "dijkstra", save=tmp_path / "timing", **settings, **options)
+        tuned = gpu.tune(
+            graph, "dijkstra", save=tmp_path / "timing", **settings, **options
+        )
     plan = gpu.recommend(graph, "dijkstra", source=0, **options)
     assert tuned.devices == plan.devices == (1,)
-    assert graph.run("dijkstra", source=0, dry_run=True, **options).devices == plan.devices
+    assert (
+        graph.run("dijkstra", source=0, dry_run=True, **options).devices == plan.devices
+    )
     assert {c.devices: c.measured_ms for c in plan.candidates} == pytest.approx(
         {(0,): 9, (1,): 2}
     )
     duplicate = cpp.cpp_graph_from_csr_arrays(
-        np.array([0, 2, 2, 2], "i4"), np.array(neighbors, "i4"), directed=True,
+        np.array([0, 2, 2, 2], "i4"),
+        np.array(neighbors, "i4"),
+        directed=True,
     )
     assert gpu.load_tuning(duplicate, tmp_path / "timing") == 2
-    assert gpu.recommend(duplicate, "dijkstra", source=0, **options).devices == plan.devices
+    assert (
+        gpu.recommend(duplicate, "dijkstra", source=0, **options).devices
+        == plan.devices
+    )
 
 
 @pytest.mark.parametrize("numpy_key", [False, True])
 def test_bulk_missing_weight_fits_unweighted_budget(monkeypatch, numpy_key):
-    import easygraph as eg
     import numpy as np
-    from easygraph.gpu import _cooperative as engine, _cooperative_paths as paths
+
+    import easygraph as eg
+
+    from easygraph.gpu import _cooperative as engine
+    from easygraph.gpu import _cooperative_paths as paths
 
     cpp = pytest.importorskip("cpp_easygraph")
     if not hasattr(cpp, "cpp_graph_from_csr_arrays"):
         pytest.skip("requires the native CSR loader")
     graph = cpp.cpp_graph_from_csr_arrays(
-        np.array([0, 2, 2, 2], "i4"), np.array([2, 1], "i4"),
-        weights=np.array([7., 2.]), weight_key="cost", directed=True,
+        np.array([0, 2, 2, 2], "i4"),
+        np.array([2, 1], "i4"),
+        weights=np.array([7.0, 2.0]),
+        weight_key="cost",
+        directed=True,
     )
 
     def inventory(size):
         card = eg.gpu.Device(
-            0, "test", "", "", (8, 0), 1, size, free_bytes=size,
-            compute_processes=0, utilization=0, supported=True,
+            0,
+            "test",
+            "",
+            "",
+            (8, 0),
+            1,
+            size,
+            free_bytes=size,
+            compute_processes=0,
+            utilization=0,
+            supported=True,
         )
         return eg.gpu.Inventory((card,), (), 1, "test", None, True)
 
@@ -257,14 +319,16 @@ def test_bulk_missing_weight_fits_unweighted_budget(monkeypatch, numpy_key):
     budget = inventory(unit.candidates[0].memory_per_device)
     missing = {"weight": np.str_("weight")} if numpy_key else {}
     cost = np.str_("cost") if numpy_key else "cost"
-    assert eg.gpu.recommend(graph, "dijkstra", snapshot=budget, **missing).devices == (0,)
+    assert eg.gpu.recommend(graph, "dijkstra", snapshot=budget, **missing).devices == (
+        0,
+    )
     assert not eg.gpu.recommend(graph, "dijkstra", weight=cost, snapshot=budget).devices
 
     calls = []
 
     def completed(state, devices, weight, *args, **kwargs):
         calls.append((devices, weight))
-        yield np.array([0., 1., 1.])
+        yield np.array([0.0, 1.0, 1.0])
 
     with eg.gpu.use(count=1, cache_bytes=0):
         config = engine.current()
@@ -280,15 +344,19 @@ def test_bulk_missing_weight_fits_unweighted_budget(monkeypatch, numpy_key):
 
 def test_bulk_signed_paths_keep_incoming_costs(monkeypatch):
     import numpy as np
+
     from easygraph.gpu import _cooperative_paths as paths
-    from easygraph.gpu._prepared_graph import PreparedGraph, RequestGraph
+    from easygraph.gpu._prepared_graph import PreparedGraph
+    from easygraph.gpu._prepared_graph import RequestGraph
 
     cpp = pytest.importorskip("cpp_easygraph")
     if not hasattr(cpp, "cpp_graph_from_csr_arrays"):
         pytest.skip("requires the native CSR loader")
     graph = cpp.cpp_graph_from_csr_arrays(
-        np.array([0, 2, 2, 3, 3], "i4"), np.array([2, 1, 1], "i4"),
-        weights=np.array([3., 6., -4.]), directed=True,
+        np.array([0, 2, 2, 3, 3], "i4"),
+        np.array([2, 1, 1], "i4"),
+        weights=np.array([3.0, 6.0, -4.0]),
+        directed=True,
     )
 
     def completed(state, devices, weight, sources, detect_cycle, **kwargs):
@@ -296,7 +364,7 @@ def test_bulk_signed_paths_keep_incoming_costs(monkeypatch):
         ptr, ids, costs = state.csr(weight, reverse=True)
         assert ptr.tolist() == [0, 0, 2, 3, 3]
         assert list(zip(ids, costs)) == [(0, 6), (2, -4), (0, 3)]
-        yield np.array([0., -1., 3., np.inf])
+        yield np.array([0.0, -1.0, 3.0, np.inf])
 
     monkeypatch.setattr(paths, "_distances", completed)
     state = PreparedGraph(graph, None)
@@ -310,14 +378,17 @@ def test_bulk_signed_paths_keep_incoming_costs(monkeypatch):
     request = RequestGraph(state, "weight")
     with pytest.raises(ValueError, match="nonnegative"):
         paths.run("dijkstra", request, (0,), source=0, target=1)
-    assert paths.run("bellman_ford", request, (0,), sources=[0], target=1) == {0: {1: -1}}
+    assert paths.run("bellman_ford", request, (0,), sources=[0], target=1) == {
+        0: {1: -1}
+    }
     assert graph.pred[1][2]["weight"] == -4
     assert state.csr(None, reverse=True)[1] is graph.pred.col
 
 
 def test_weight_edit_reorders_ties_without_changing_distances():
-    import easygraph as eg
     import numpy as np
+
+    import easygraph as eg
 
     from easygraph.gpu._prepared_graph import PreparedGraph
     from easygraph.utils.gpu_eggpu_backend import _ordered_path_mapping
@@ -342,7 +413,14 @@ def test_weight_edit_reorders_ties_without_changing_distances():
     graph[0]["late"]["weight"] = 2
     state.refresh()
     second = _ordered_path_mapping(state, source, values, "weight")
-    assert first == second and list(first) == [0, "early", "tie", "late", "tail", "zero"]
+    assert first == second and list(first) == [
+        0,
+        "early",
+        "tie",
+        "late",
+        "tail",
+        "zero",
+    ]
     assert list(second) == [0, "early", "late", "tie", "zero", "tail"]
     assert next(iter(second)) is source and type(second["zero"]) is float
     assert values.flags.writeable
@@ -366,6 +444,7 @@ def gpu_count(request):
 @pytest.mark.gpu
 def test_gpu_paths_keep_frontier_order_and_target_scope(gpu_count):
     import easygraph as eg
+
     from easygraph import gpu
 
     g = branching_graph(eg)
@@ -394,9 +473,11 @@ def test_gpu_paths_keep_frontier_order_and_target_scope(gpu_count):
     finally:
         gpu.disable()
 
+
 @pytest.mark.gpu
 def test_batched_paths_preserve_precision_and_weight_epochs(gpu_count):
     import easygraph as eg
+
     from easygraph import gpu
     from easygraph.utils.exception import EasyGraphError
     from easygraph.utils.gpu_runtime import call_without_gpu
@@ -408,7 +489,9 @@ def test_batched_paths_preserve_precision_and_weight_epochs(gpu_count):
         for weight in (1, 0.12345678901234567, (1 << 24) + 1):
             graph["s"]["a"]["cost"] = weight
             for function in (eg.multi_source_dijkstra, eg.multi_source_bellman_ford):
-                expected = call_without_gpu(lambda: function(graph, sources, weight="cost"))
+                expected = call_without_gpu(
+                    lambda: function(graph, sources, weight="cost")
+                )
                 assert function(graph, sources, weight="cost") == expected
         graph.add_edge("b", "a", cost=-3)
         assert eg.multi_source_bellman_ford(graph, ["alone"], weight="cost") == {
@@ -445,10 +528,13 @@ def test_dijkstra_refreshes_shared_edge_weights(gpu_count):
 @pytest.mark.parametrize("custom", [False, True])
 @pytest.mark.parametrize("kind", ["Graph", "DiGraph"])
 def test_equal_cost_reverse_arcs_keep_public_neighbor_order(insertion, custom, kind):
-    import easygraph as eg
     import numpy as np
+
+    import easygraph as eg
+
     from easygraph.functions._host_paths import _VIEW
-    from easygraph.gpu._prepared_graph import PreparedGraph, _native
+    from easygraph.gpu._prepared_graph import PreparedGraph
+    from easygraph.gpu._prepared_graph import _native
     from easygraph.utils.gpu_eggpu_backend import _ordered_path_mapping
 
     class Reverse(dict):
@@ -498,9 +584,12 @@ def test_equal_cost_reverse_arcs_keep_public_neighbor_order(insertion, custom, k
 
 @pytest.mark.parametrize("kind", ["Graph", "DiGraph"])
 def test_weight_key_can_change_during_a_repeated_tie_query(kind, monkeypatch):
-    import easygraph as eg
     import numpy as np
-    from easygraph.gpu import _cooperative as engine, _cooperative_paths as paths
+
+    import easygraph as eg
+
+    from easygraph.gpu import _cooperative as engine
+    from easygraph.gpu import _cooperative_paths as paths
 
     class Key(str):
         __hash__ = str.__hash__
@@ -540,8 +629,10 @@ def test_weight_key_can_change_during_a_repeated_tie_query(kind, monkeypatch):
 @pytest.mark.parametrize("kind", ["Graph", "DiGraph"])
 @pytest.mark.parametrize("key", [None, "weight"])
 def test_reinserting_edge_updates_equal_distance_order(kind, key):
-    import easygraph as eg
     import numpy as np
+
+    import easygraph as eg
+
     from easygraph.gpu._prepared_graph import PreparedGraph
     from easygraph.utils.gpu_eggpu_backend import _ordered_path_mapping
 

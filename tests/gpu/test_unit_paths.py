@@ -1,6 +1,7 @@
 """Unit distances can reuse hops without aliasing output or hiding work."""
 
 import sys
+
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -10,7 +11,10 @@ import pytest
 
 from easygraph import gpu
 from easygraph.gpu import _cooperative as engine
-from easygraph.gpu import _native_run, _prepared_graph, _sequence, _unit_paths
+from easygraph.gpu import _native_run
+from easygraph.gpu import _prepared_graph
+from easygraph.gpu import _sequence
+from easygraph.gpu import _unit_paths
 from easygraph.gpu.session import Session
 
 
@@ -125,7 +129,8 @@ def test_streamed_unit_paths_from_file(monkeypatch, tmp_path):
         ["bfs", "sssp"], source=0, output="array", on_step=seen.append, keep="none"
     )
     assert [(s.operation, s.shared_with) for s in seen] == [
-        ("bfs", None), ("sssp", "bfs")
+        ("bfs", None),
+        ("sssp", "bfs"),
     ]
     np.testing.assert_array_equal(seen[1].value, [[0, 1, 2]])
     assert [s.value for s in run.steps] == [None, None]
@@ -138,7 +143,8 @@ def test_hidden_devices_run_both_steps_on_cpu(monkeypatch, tmp_path):
     g = gpu.from_csr([0, 1, 1], [1])
     run = g.run(["bfs", "sssp"], source=0, output="array")
     assert [(s.operation, s.backend, s.devices) for s in run.steps] == [
-        ("bfs", "default", ()), ("sssp", "default", ())
+        ("bfs", "default", ()),
+        ("sssp", "default", ()),
     ]
     np.testing.assert_array_equal(run.last("bfs"), [0, 1])
     np.testing.assert_array_equal(run.last("sssp"), [[0, 1]])
@@ -261,7 +267,8 @@ def test_native_owned_results_and_physical_lookahead(monkeypatch, output):
         and run.steps[-1].new_input_bytes == 0
     )
     assert [(s.operation, s.shared_with) for s in run.steps] == [
-        ("bfs", None), ("sssp", "bfs")
+        ("bfs", None),
+        ("sssp", "bfs"),
     ] * 2
     independent = sample().run(
         ["bfs", "sssp"],
@@ -300,7 +307,8 @@ def test_overlapping_paths_have_one_completion_per_physical_row(
     monkeypatch, keep, mode
 ):
     """Simulate two event queues. No GPU is needed to check lifetimes and order."""
-    from easygraph.gpu import _path_window, _pipeline
+    from easygraph.gpu import _path_window
+    from easygraph.gpu import _pipeline
     from easygraph.gpu import _workflow_layout as layout
 
     now_ms = 0
@@ -399,7 +407,13 @@ def test_overlapping_paths_have_one_completion_per_physical_row(
         if mode == "cupy":
             assert step.value.device.id == step.devices[0]
         seen.append(
-            (step.operation, step.cycle, step.graph_index, step.devices, step.elapsed_ms)
+            (
+                step.operation,
+                step.cycle,
+                step.graph_index,
+                step.devices,
+                step.elapsed_ms,
+            )
         )
         if step.operation == "bfs":
             step.value[1] = 77
@@ -450,8 +464,17 @@ def _device_order(inventory, width):
 def test_pinned_paths_use_supported_logical_ids(monkeypatch):
     cards = tuple(
         gpu.Device(
-            i, "GPU", str(i), "", capability, 40, 8 << 30,
-            supported=i != 0, free_bytes=8 << 30, utilization=0, compute_processes=0,
+            i,
+            "GPU",
+            str(i),
+            "",
+            capability,
+            40,
+            8 << 30,
+            supported=i != 0,
+            free_bytes=8 << 30,
+            utilization=0,
+            compute_processes=0,
         )
         for i, capability in enumerate(((5, 0), (8, 0), (8, 0)))
     )
@@ -469,8 +492,12 @@ def test_pinned_paths_use_supported_logical_ids(monkeypatch):
         graph.run("bfs", source=0, devices=(0,), dry_run=True)
     with gpu.use(devices=_device_order(inv, 1)):
         plan = gpu.run_csr(
-            np.array([0, 1, 2], "i4"), np.array([1, 0], "i4"), "bfs",
-            source=0, directed=False, dry_run=True,
+            np.array([0, 1, 2], "i4"),
+            np.array([1, 0], "i4"),
+            "bfs",
+            source=0,
+            directed=False,
+            dry_run=True,
         )
         assert [s.devices for s in plan.steps] == [(1,)]
 
@@ -489,7 +516,9 @@ def test_real_device_costs_stay_local_and_owned(width):
             ["bfs", "sssp"], source=0, output="cupy", devices=devices, cache_bytes=0
         )
         assert r.cache["shared_traversals"] == 1
-        assert [(s.backend, s.devices) for s in r.steps] == [("cooperative", devices)] * 2
+        assert [(s.backend, s.devices) for s in r.steps] == [
+            ("cooperative", devices)
+        ] * 2
         hops, costs = r.last("bfs"), r.last("sssp")
         assert costs.device.id == hops.device.id == devices[0]
         assert costs.dtype == cp.float64 and hops.dtype == cp.int32

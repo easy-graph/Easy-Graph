@@ -1,10 +1,11 @@
 """Run the native worker, planning and ownership code without CUDA."""
 
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+
+from pathlib import Path
 
 import pytest
 
@@ -19,14 +20,31 @@ def runtime_check(tmp_path_factory):
     (tmp / "cuda_runtime_api.h").write_text(_CUDA)
     (tmp / "check.cpp").write_text(_CHECK)
     sources = [
-        "device_worker.cpp", "device_topology.cpp", "runtime_types.cpp",
-        "native_runtime.cpp", "gang_completion.cpp", "triangle_count_plan.cpp",
+        "device_worker.cpp",
+        "device_topology.cpp",
+        "runtime_types.cpp",
+        "native_runtime.cpp",
+        "gang_completion.cpp",
+        "triangle_count_plan.cpp",
         "shared_device_array_catalog.cpp",
     ]
     subprocess.run(
-        [compiler, "-std=c++11", "-pthread", "-I", tmp, "-I", runtime,
-         "check.cpp", *(runtime / f for f in sources), "-o", "check"],
-        cwd=tmp, check=True, timeout=90,
+        [
+            compiler,
+            "-std=c++11",
+            "-pthread",
+            "-I",
+            tmp,
+            "-I",
+            runtime,
+            "check.cpp",
+            *(runtime / f for f in sources),
+            "-o",
+            "check",
+        ],
+        cwd=tmp,
+        check=True,
+        timeout=90,
     )
     return tmp / "check"
 
@@ -35,7 +53,9 @@ def runtime_check(tmp_path_factory):
     "case", ["shutdown", "start", "triangles", "resources", "allocations", "catalog"]
 )
 def test_runtime(runtime_check, case):
-    subprocess.run([runtime_check, case], cwd=runtime_check.parent, check=True, timeout=15)
+    subprocess.run(
+        [runtime_check, case], cwd=runtime_check.parent, check=True, timeout=15
+    )
 
 
 # Only the device discovery and thread binding calls need stand-ins.

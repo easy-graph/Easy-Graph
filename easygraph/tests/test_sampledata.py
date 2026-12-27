@@ -9,12 +9,13 @@ from pathlib import Path
 from threading import Barrier
 from types import SimpleNamespace
 
-import easygraph as eg
 import numpy as np
 import pytest
 import requests
 import scipy.io
 import scipy.sparse as sp
+
+import easygraph as eg
 
 from easygraph._optional import HAS_TORCH
 

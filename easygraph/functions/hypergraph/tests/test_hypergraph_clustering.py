@@ -18,7 +18,9 @@ class test_hypergraph_operation(unittest.TestCase):
 
     def test_hypergraph_clustering_coefficient(self):
         for i in self.hg:
-            self.assertEqual(eg.hypergraph_clustering_coefficient(i), dict.fromkeys(i.v, 0))
+            self.assertEqual(
+                eg.hypergraph_clustering_coefficient(i), dict.fromkeys(i.v, 0)
+            )
 
     def test_hypergraph_local_clustering_coefficient(self):
         for i in self.hg:

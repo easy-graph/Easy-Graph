@@ -2,14 +2,18 @@
 
 import importlib.util
 import sys
+
 from contextlib import nullcontext
 from itertools import combinations
 from types import SimpleNamespace
 
-import easygraph as eg
 import numpy as np
 import pytest
-from easygraph.gpu import _cooperative, _prepared_graph
+
+import easygraph as eg
+
+from easygraph.gpu import _cooperative
+from easygraph.gpu import _prepared_graph
 from easygraph.gpu._upload import _Upload
 
 
@@ -68,8 +72,18 @@ def staged(monkeypatch):
 
 def _idle_board(i, busy=0):
     return eg.gpu.Device(
-        i, "GPU", str(i), str(i), (8, 9), 128, 8 << 30, supported=True,
-        free_bytes=8 << 30, compute_processes=busy, utilization=0, memory_utilization=0,
+        i,
+        "GPU",
+        str(i),
+        str(i),
+        (8, 9),
+        128,
+        8 << 30,
+        supported=True,
+        free_bytes=8 << 30,
+        compute_processes=busy,
+        utilization=0,
+        memory_utilization=0,
     )
 
 
@@ -99,6 +113,7 @@ def test_large_placement_uses_confirmed_readings_only(
     staged, monkeypatch, readings, checks, chosen
 ):
     from dataclasses import replace
+
     from easygraph.gpu import _compact_workflow as impl
 
     log, _, _ = staged
@@ -116,7 +131,11 @@ def test_large_placement_uses_confirmed_readings_only(
         card = replace(
             _idle_board(0, int(signal == "process")),
             uuid="different" if signal == "changed" else "0",
-            utilization=signal if type(signal) is int else None if signal == "unknown" else 0,
+            utilization=signal
+            if type(signal) is int
+            else None
+            if signal == "unknown"
+            else 0,
             memory_utilization=15 if signal == "memory" else 1,
         )
         return eg.gpu.Inventory(
@@ -143,11 +162,27 @@ def test_large_placement_uses_confirmed_readings_only(
 
 @pytest.mark.parametrize(
     "case",
-    ["small", "explicit", "busy", "low", "unknown", "free", "smi", "io_missing",
-     "own", "rejected", "no telemetry", "enough", "unsupported", "width", "other"],
+    [
+        "small",
+        "explicit",
+        "busy",
+        "low",
+        "unknown",
+        "free",
+        "smi",
+        "io_missing",
+        "own",
+        "rejected",
+        "no telemetry",
+        "enough",
+        "unsupported",
+        "width",
+        "other",
+    ],
 )
 def test_immediate_placements_do_not_wait(staged, monkeypatch, case):
     from dataclasses import replace
+
     from easygraph.gpu import _compact_workflow as impl
 
     n = 100 if case == "small" else 1 << 19
@@ -162,16 +197,26 @@ def test_immediate_placements_do_not_wait(staged, monkeypatch, case):
         active.rejected.add(0)
     base = _idle_board(0, int(case == "busy"))
     d = replace(
-        base, utilization=5 if case == "free" else 8,
+        base,
+        utilization=5 if case == "free" else 8,
         free_bytes=(1 << 30) if case == "low" else base.free_bytes,
         compute_processes=None if case == "unknown" else base.compute_processes,
-        context_active=case == "own", supported=case != "unsupported",
+        context_active=case == "own",
+        supported=case != "unsupported",
         memory_utilization=None if case == "io_missing" else 0,
     )
     cards = (d, _idle_board(1)) if case == "enough" else (d,)
     report = eg.gpu.Inventory(
-        cards, (), len(cards), "nvidia-smi" if case == "smi" else
-        "no telemetry" if case == "no telemetry" else "NVML", "test", True
+        cards,
+        (),
+        len(cards),
+        "nvidia-smi"
+        if case == "smi"
+        else "no telemetry"
+        if case == "no telemetry"
+        else "NVML",
+        "test",
+        True,
     )
     monkeypatch.setattr(_cooperative, "mygpu", lambda: report)
     monkeypatch.setattr(impl, "sleep", lambda t: pytest.fail("unexpected wait"))
@@ -189,8 +234,11 @@ def test_immediate_placements_do_not_wait(staged, monkeypatch, case):
         ("bfs", {"source": 1}, 0),
     ],
 )
-def test_hub_workload_rechecks_activity_only_for_full_ego_jobs(monkeypatch, op, params, waits):
+def test_hub_workload_rechecks_activity_only_for_full_ego_jobs(
+    monkeypatch, op, params, waits
+):
     from dataclasses import replace
+
     from easygraph.gpu import _compact_workflow as impl
 
     # One hub has over 2**26 two-hop walks. The graph itself is small.
@@ -217,7 +265,9 @@ def test_hub_workload_rechecks_activity_only_for_full_ego_jobs(monkeypatch, op, 
 
 def test_planned_pair_excludes_busy_ordinal(staged, columns, monkeypatch):
     log, _, _ = staged
-    _sample_pair(monkeypatch, staged, [_idle_board(0), _idle_board(1, 1), _idle_board(2)])
+    _sample_pair(
+        monkeypatch, staged, [_idle_board(0), _idle_board(1, 1), _idle_board(2)]
+    )
     r, c, w = columns
     result = eg.gpu.run_csr(r, c, "bfs", source=0, weights=w, count=2)
     step = result.steps[0]
@@ -253,8 +303,12 @@ def test_automatic_pair_respects_order_and_shared_choice(staged, columns, monkey
     assert log == [("free", 1, 0), ("upload", 1, 0, True, None), ("call", "bfs", 0)]
 
 
-@pytest.mark.parametrize("case", ["busy", "unknown", "small", "stale", "context", "probe"])
-def test_both_planned_replicas_must_fit_before_upload(case, staged, columns, monkeypatch):
+@pytest.mark.parametrize(
+    "case", ["busy", "unknown", "small", "stale", "context", "probe"]
+)
+def test_both_planned_replicas_must_fit_before_upload(
+    case, staged, columns, monkeypatch
+):
     from dataclasses import replace
     from time import perf_counter
 
@@ -299,7 +353,9 @@ def test_count_pair_preserves_borrowed_graph_and_does_not_extend_session(
     assert log == [("free", 0, 1)]
 
 
-def test_csr_dry_run_prices_a_fresh_graph_without_a_cuda_probe(staged, columns, monkeypatch):
+def test_csr_dry_run_prices_a_fresh_graph_without_a_cuda_probe(
+    staged, columns, monkeypatch
+):
     log, _, _ = staged
     _sample_pair(monkeypatch, staged, [_idle_board(0), _idle_board(1)])
     r, c, w = columns
@@ -324,9 +380,21 @@ def test_startup_is_separate_from_existing_placements_and_full_links(op):
 
     cards = tuple(
         eg.gpu.Device(
-            i, "GPU", str(i), str(i), (8, 0), 108, 40 << 30, supported=True,
-            free_bytes=39 << 30, compute_processes=0, utilization=0, memory_utilization=0,
-            clock_mhz=1410, memory_mhz=1215, memory_bus_bits=5120,
+            i,
+            "GPU",
+            str(i),
+            str(i),
+            (8, 0),
+            108,
+            40 << 30,
+            supported=True,
+            free_bytes=39 << 30,
+            compute_processes=0,
+            utilization=0,
+            memory_utilization=0,
+            clock_mhz=1410,
+            memory_mhz=1215,
+            memory_bus_bits=5120,
         )
         for i in range(2)
     )
@@ -334,8 +402,20 @@ def test_startup_is_separate_from_existing_placements_and_full_links(op):
     link = eg.gpu.Link(0, 1, True, "NVSwitch", transfer_gbs=100.0)
     fast = replace(host, links=(link,))
     p = eg.gpu.GraphProfile(
-        1 << 23, 1 << 28, 1 << 28, True, 32., 100, 1.2, 0.01, 8, 4096,
-        weight_bytes=1, compact=True, remote_source_fraction=0.05, sink_fraction=0.22,
+        1 << 23,
+        1 << 28,
+        1 << 28,
+        True,
+        32.0,
+        100,
+        1.2,
+        0.01,
+        8,
+        4096,
+        weight_bytes=1,
+        compact=True,
+        remote_source_fraction=0.05,
+        sink_fraction=0.22,
     )
 
     def pick(inv, calls, fresh=True, **kwargs):
@@ -350,7 +430,7 @@ def test_startup_is_separate_from_existing_placements_and_full_links(op):
     assert pick(fast, middle).count == 2
     assert pick(host, 4096).count == 2
     assert pick(host, 1, count=2) == pick(host, 1, False, count=2)
-    times = {(0,): 4., (0, 1): 3.}
+    times = {(0,): 4.0, (0, 1): 3.0}
     assert pick(host, 1, measured=times) == pick(host, 1, False, measured=times)
     assert pick(host, 1, measured=times).count == 2
     assert pick(host, middle, False) == resident
@@ -366,26 +446,37 @@ def test_explicit_order_and_transient_bytes(staged, columns, directed):
         c = np.array([1, 2, 0, 0], "i4")
         w = np.array([0, 8, 0, 8], "u1")
     with eg.gpu.use(devices=[2, 0]):
-        a = eg.gpu.run_csr(r, c, "bfs", source=0, weights=w, directed=directed, cycles=3)
+        a = eg.gpu.run_csr(
+            r, c, "bfs", source=0, weights=w, directed=directed, cycles=3
+        )
         for step in a.steps:
             assert tuple(step.devices) == (2, 0) and step.solver == "paired_device_csr"
             np.testing.assert_array_equal(step.value, [0, 1, 1, -1])
         assert a.cache["transient_csr_bytes"] == 8192 and a.cache["bytes"] == 0
         costs = None if directed else (0, 8, 0, 8)
-        assert log == [("free", 2, 0), ("upload", 2, 0, directed, costs)] + [
-            ("call", "bfs", 0)
-        ] * 3
+        assert (
+            log
+            == [("free", 2, 0), ("upload", 2, 0, directed, costs)]
+            + [("call", "bfs", 0)] * 3
+        )
         size = 2 * (r.nbytes + c.nbytes + (0 if directed else w.nbytes))
         assert [step.new_input_bytes for step in a.steps] == [size, 0, 0]
         assert [step.reused_input_bytes for step in a.steps] == [0, size, size]
-        assert a.cache["new_input_bytes"] == size and a.cache["reused_input_bytes"] == 2 * size
+        assert (
+            a.cache["new_input_bytes"] == size
+            and a.cache["reused_input_bytes"] == 2 * size
+        )
         w[0] = 1
         if not directed:
             w[2] = 1
-        b = eg.gpu.run_csr(r, c, "bfs", source=0, weights=w, directed=directed, output="python")
+        b = eg.gpu.run_csr(
+            r, c, "bfs", source=0, weights=w, directed=directed, output="python"
+        )
         costs = None if directed else (1, 8, 1, 8)
         assert log[-3:] == [
-            ("free", 2, 0), ("upload", 2, 0, directed, costs), ("call", "bfs", 0)
+            ("free", 2, 0),
+            ("upload", 2, 0, directed, costs),
+            ("call", "bfs", 0),
         ]
         assert b.steps[0].new_input_bytes == size and not b.steps[0].reused_input_bytes
         assert dict(b.last("bfs")) == {0: 0, 1: 1, 2: 1}
@@ -398,8 +489,10 @@ def test_directed_raw_pair_shares_costs_with_a_later_weighted_step(staged, colum
     w[:] = (2, 8, 1)
     run = eg.gpu.run_csr(r, c, ["bfs", "sssp"], source=0, weights=w, devices=(2, 0))
     assert log == [
-        ("free", 2, 0), ("upload", 2, 0, True, (2, 8, 1)),
-        ("call", "bfs", 0), ("call", "sssp", 0),
+        ("free", 2, 0),
+        ("upload", 2, 0, True, (2, 8, 1)),
+        ("call", "bfs", 0),
+        ("call", "sssp", 0),
     ]
     size = 2 * (r.nbytes + c.nbytes + w.nbytes)
     assert [s.new_input_bytes for s in run.steps] == [size, 0]
@@ -439,13 +532,17 @@ def test_paired_paths_publish_measured_bytes_including_zero(
         assert [step.operation for step in run.steps] == ops
         for step in run.steps:
             assert step.solver == "paired_device_csr" and step.devices == (2, 0)
-            assert (step.staged_payload_bytes, step.peer_payload_bytes) == traffic[step.operation]
+            assert (step.staged_payload_bytes, step.peer_payload_bytes) == traffic[
+                step.operation
+            ]
         np.testing.assert_array_equal(run.last("bfs"), [0, 1, 1, -1])
         if "sssp" in ops:
             np.testing.assert_array_equal(run.last("sssp"), [[0, 2, 3, np.inf]])
         last = eg.gpu.last_execution()
         assert last["operation"] == ops[-1]
-        assert (last["staged_payload_bytes"], last["peer_payload_bytes"]) == traffic[ops[-1]]
+        assert (last["staged_payload_bytes"], last["peer_payload_bytes"]) == traffic[
+            ops[-1]
+        ]
 
 
 def test_pair_constraints_fall_back_before_any_upload(staged, columns):
@@ -704,7 +801,9 @@ def _cuda_pair(native, minimum=256 << 20):
 
 def test_native_pair_uses_later_visible_device_without_cupy(monkeypatch):
     cards = tuple(SimpleNamespace(id=i, supported=False) for i in range(3))
-    monkeypatch.setattr(eg.gpu, "info", lambda: SimpleNamespace(devices=cards, cupy=False))
+    monkeypatch.setattr(
+        eg.gpu, "info", lambda: SimpleNamespace(devices=cards, cupy=False)
+    )
     native = SimpleNamespace(
         _compact_pair_bytes=lambda a, b: (512 if (a, b) == (0, 2) else 128) << 20
     )
@@ -821,9 +920,11 @@ def test_precision_applies_to_each_paired_step(staged, columns):
     assert exact.rank_sweeps == again.rank_sweeps == 17
     assert exact.rank_delta_steps is None and again.rank_saved_bytes is None
     assert mixed.rank_sweeps == 18 and mixed.rank_delta_steps == 5
-    assert (mixed.staged_payload_bytes, mixed.rank_staged_bytes, mixed.rank_saved_bytes) == (
-        100, 54, 90
-    )
+    assert (
+        mixed.staged_payload_bytes,
+        mixed.rank_staged_bytes,
+        mixed.rank_saved_bytes,
+    ) == (100, 54, 90)
 
 
 @pytest.mark.gpu
@@ -925,7 +1026,8 @@ if __name__ == "__main__":
 
 
 def test_snapshot_headroom_has_the_same_boundary_as_execution(columns):
-    from easygraph.gpu._upload import _fits_snapshot, _snapshot_floor
+    from easygraph.gpu._upload import _fits_snapshot
+    from easygraph.gpu._upload import _snapshot_floor
 
     g = _Upload(*columns, True)
     plan = [("bfs", {"source": 0})]
@@ -937,7 +1039,12 @@ def test_snapshot_headroom_has_the_same_boundary_as_execution(columns):
         need = (7 * (256 << 20)) + gap
         # The simulated column reports the same element count but a wide payload.
         g._weight = SimpleNamespace(
-            nbytes=need - g._row.nbytes - g._col.nbytes - 28 * len(g) - len(g._col) // 8 - 1024
+            nbytes=need
+            - g._row.nbytes
+            - g._col.nbytes
+            - 28 * len(g)
+            - len(g._col) // 8
+            - 1024
         )
         minimum = _snapshot_floor(g, g._weight, plan)
         for free in range(minimum - 2, minimum + 3):
@@ -964,7 +1071,9 @@ def test_owned_preview_prices_each_replica_without_upload(
     expected = (2, 0) if named else (0, 2)
     for name in ("bfs", "sssp"):
         weighted = name == "sssp"
-        floor = _snapshot_floor(g, w if weighted else None, [(name, {"weighted": weighted})])
+        floor = _snapshot_floor(
+            g, w if weighted else None, [(name, {"weighted": weighted})]
+        )
         result = g.run(name, source=0, dry_run=True, **args)
         step = result.steps[0]
         assert step.devices == expected
@@ -1002,6 +1111,7 @@ def test_owned_preview_follows_the_same_free_memory_boundary(
     staged, columns, monkeypatch
 ):
     from dataclasses import replace
+
     from easygraph.gpu._upload import _snapshot_floor
 
     log, _, native = staged
@@ -1128,7 +1238,9 @@ def _check_partitioned_bfs(devices, host, peer):
         ((0,), "host_staging", None, None),
     ],
 )
-def test_partitioned_bfs_excludes_control_bytes(monkeypatch, devices, route, host, peer):
+def test_partitioned_bfs_excludes_control_bytes(
+    monkeypatch, devices, route, host, peer
+):
     from easygraph.gpu import _native_run
 
     def prepare(graph, **options):
@@ -1145,7 +1257,9 @@ def test_partitioned_bfs_excludes_control_bytes(monkeypatch, devices, route, hos
             control_transfer_bytes=4,
             physical_transfer_bytes=payload + 4,
             resource_management=dict(
-                new_input_bytes=0, reused_input_bytes=0, actions=(),
+                new_input_bytes=0,
+                reused_input_bytes=0,
+                actions=(),
                 after_retention={"managed_resident_bytes": 0},
             ),
         )
@@ -1165,9 +1279,10 @@ def test_partitioned_bfs_excludes_control_bytes(monkeypatch, devices, route, hos
 @pytest.mark.gpu
 def test_partitioned_bfs_stages_only_frontier_payload():
     native = _prepared_graph._native()
-    if not hasattr(native, "cpp_egmgpu_partitioned_bfs") or getattr(
-        native, "_eggpu_result_abi", None
-    ) != 1:
+    if (
+        not hasattr(native, "cpp_egmgpu_partitioned_bfs")
+        or getattr(native, "_eggpu_result_abi", None) != 1
+    ):
         pytest.skip("requires a native CUDA build with owned BFS results")
     inventory = eg.gpu.info()
     ids = {d.id for d in inventory.devices if d.capability >= (6, 0)}
@@ -1265,7 +1380,9 @@ def test_paired_exchange_reports_one_route_without_changing_request_precision(
 
         def __init__(self, first, second, r, c, weight, reverse, directed, *, exchange):
             assert (first, second) == (1, 0) and directed
-            log.append(("exchange", exchange, None if weight is None else tuple(weight)))
+            log.append(
+                ("exchange", exchange, None if weight is None else tuple(weight))
+            )
             self.mapped = exchange and direct
 
         @property
@@ -1322,7 +1439,9 @@ def test_paired_exchange_reports_one_route_without_changing_request_precision(
     np.testing.assert_array_equal(bfs.value, [0, 1, 1, -1])
     np.testing.assert_array_equal(last.value, bfs.value)
     assert [x[1:] for x in log if x[0] == "exchange"] == [
-        (True, None), (True, None), (False, None)
+        (True, None),
+        (True, None),
+        (False, None),
     ]
     size = 2 * (row.nbytes + col.nbytes)
     assert [s.new_input_bytes for s in a.steps] == [size, 0, 0]
@@ -1410,6 +1529,7 @@ def test_busy_automatic_request_returns_valid_cpu_data_without_importing_cupy(
     staged, columns, monkeypatch, signal, reason
 ):
     from dataclasses import replace
+
     from easygraph.gpu import _discovery
 
     card = replace(_idle_board(0), **signal)
@@ -1493,7 +1613,8 @@ def test_busy_shortcut_never_replaces_a_required_runtime_probe(
         cards, (), len(cards), "nvidia-smi" if case == "other" else "NVML", "test", True
     )
     with eg.gpu.use(
-        devices=[0] if case == "explicit" else None, count=1 if case == "count" else None
+        devices=[0] if case == "explicit" else None,
+        count=1 if case == "count" else None,
     ):
         config = _cooperative.current()
         config.inventory = status

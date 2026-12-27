@@ -29,8 +29,9 @@ from ._operations import workflow_graph
 from ._prepared_graph import DeviceViews
 from ._prepared_graph import PreparedGraph
 from ._prepared_graph import RequestGraph
-from ._prepared_graph import _UnsupportedWeight
 from ._prepared_graph import _bulk_path_params
+from ._prepared_graph import _UnsupportedWeight
+
 
 __getattr__, __dir__ = _lazy_exports(
     globals(),
@@ -99,7 +100,9 @@ class Configuration:
             if devices is not None and not set(devices).issubset(self.pool):
                 raise ValueError("Device outside the GPU snapshot")
             if count is not None and count > len(self.pool):
-                raise ValueError("Requested more devices than the GPU snapshot contains")
+                raise ValueError(
+                    "Requested more devices than the GPU snapshot contains"
+                )
         self.requested = devices
         self.budget = cache_bytes
         self.cache = DeviceViews((256 << 20) if cache_bytes is None else cache_bytes)
@@ -160,7 +163,9 @@ class Configuration:
         # device assignment in a telemetry record.
         if cuda_devices_hidden():
             if self.requested is not None or self.count is not None:
-                raise RuntimeError("No GPUs are visible to CuPy under CUDA_VISIBLE_DEVICES")
+                raise RuntimeError(
+                    "No GPUs are visible to CuPy under CUDA_VISIBLE_DEVICES"
+                )
             return ()
         if self.devices is not None:
             return self.devices
@@ -205,9 +210,7 @@ class Configuration:
             # toward retention, never toward feasibility. Always leave a
             # quarter of the actual free bytes outside this cache.
             spare, quota = (
-                pool_slack(card.id)
-                if card.context_active and pool_ready
-                else (0, None)
+                pool_slack(card.id) if card.context_active and pool_ready else (0, None)
             )
             limit = min(self.recurring_bytes, (free + spare) * 3 // 5, free * 3 // 4)
             if quota is not None:
@@ -595,10 +598,19 @@ def _decline(op, reason, result=_CPU_FALLBACK):
 
 
 # The C++ graph API uses dense results for these ordinary Python calls.
-_NATIVE_DENSE = frozenset((
-    "pr", "bc", "closeness", "kcore", "sssp",
-    "effective_size", "efficiency", "constraint", "ego_metrics",
-))
+_NATIVE_DENSE = frozenset(
+    (
+        "pr",
+        "bc",
+        "closeness",
+        "kcore",
+        "sssp",
+        "effective_size",
+        "efficiency",
+        "constraint",
+        "ego_metrics",
+    )
+)
 
 
 def dispatch(operation, bind, args, kwargs):
@@ -617,7 +629,9 @@ def dispatch(operation, bind, args, kwargs):
     graph, params = bind(args, kwargs)
     op = {"pagerank": "pr", "weak_wcc": "wcc"}.get(operation, operation)
     native = bool(getattr(graph, "cflag", False))
-    explicit_native = native and (config.requested is not None or config.count is not None)
+    explicit_native = native and (
+        config.requested is not None or config.count is not None
+    )
     if native and not hasattr(graph, "_gpu_csr"):
         if explicit_native:
             raise RuntimeError(
@@ -639,9 +653,17 @@ def dispatch(operation, bind, args, kwargs):
         if explicit_native or _array_output.get() == "cupy":
             from easygraph.utils.exception import EasyGraphNotImplemented
 
-            raise EasyGraphNotImplemented("GPU spanning trees require an undirected graph")
+            raise EasyGraphNotImplemented(
+                "GPU spanning trees require an undirected graph"
+            )
         return _decline(op, "directed spanning forest uses the host implementation")
-    if not (native or compact) and op in {"mst", "bfs", "dijkstra", "sssp", "bellman_ford"}:
+    if not (native or compact) and op in {
+        "mst",
+        "bfs",
+        "dijkstra",
+        "sssp",
+        "bellman_ford",
+    }:
         from easygraph.classes.directed_graph import DiGraph
         from easygraph.classes.graph import Graph
 
@@ -652,8 +674,10 @@ def dispatch(operation, bind, args, kwargs):
             base = DiGraph if isinstance(graph, DiGraph) else Graph
             if cls.edges is not base.edges or cls.adj is not base.adj:
                 return _decline(op, "custom edge view requires the host implementation")
-    if graph.is_multigraph() or (operation in ("scc", "weak_wcc") and not graph.is_directed()) or (
-        operation == "wcc" and graph.is_directed()
+    if (
+        graph.is_multigraph()
+        or (operation in ("scc", "weak_wcc") and not graph.is_directed())
+        or (operation == "wcc" and graph.is_directed())
     ):
         # The public graph-type decorator owns this error in all output modes.
         return _UNHANDLED
@@ -661,7 +685,9 @@ def dispatch(operation, bind, args, kwargs):
         params.get("weight"), (str, type(None))
     ):
         if explicit_native:
-            raise RuntimeError("GraphC GPU calls require a named weight and no CPU workers")
+            raise RuntimeError(
+                "GraphC GPU calls require a named weight and no CPU workers"
+            )
         return _decline(op, "worker count or custom weight", _UNHANDLED)
     if native and op == "efficiency" and not _array_output.get():
         # Source validation may have removed every label. No device is needed.
@@ -678,7 +704,8 @@ def dispatch(operation, bind, args, kwargs):
         and not _array_output.get()
         and "cupy" not in sys.modules
         and config.pid == os.getpid()
-        and operation in (
+        and operation
+        in (
             "pagerank",
             "wcc",
             "weak_wcc",
@@ -711,7 +738,9 @@ def dispatch(operation, bind, args, kwargs):
             config = _config = Configuration(
                 config.requested, config.budget, config.count
             )
-        busy = _busy_snapshot(config) if compact and config.inventory is not None else None
+        busy = (
+            _busy_snapshot(config) if compact and config.inventory is not None else None
+        )
         devices = config.probe() if busy is None else ()
         state = config.state(graph) if devices or busy is not None else None
         if state is not None and config.cache.policy == "planned":
@@ -752,7 +781,9 @@ def dispatch(operation, bind, args, kwargs):
         placement = (
             "explicit"
             if config.requested is not None
-            else "fixed_count" if config.count else "automatic"
+            else "fixed_count"
+            if config.count
+            else "automatic"
         )
         prepared = RequestGraph(state, params.get("weight"))
         if generation != prepared.generation:
@@ -761,7 +792,9 @@ def dispatch(operation, bind, args, kwargs):
             config.requested is None and state.placement.requires_neighborhood
         )
         native_api = native and not _array_output.get()
-        prepared.array_output = bool(_array_output.get()) or (native_api and op in _NATIVE_DENSE)
+        prepared.array_output = bool(_array_output.get()) or (
+            native_api and op in _NATIVE_DENSE
+        )
         prepared.device_output = _array_output.get() == "cupy"
         if op == "pr":
             prepared.rank_precision = _rank_precision.get()
@@ -807,7 +840,9 @@ def dispatch(operation, bind, args, kwargs):
             if op == "mst" and not isinstance(exc, _UnsupportedWeight):
                 raise
             if explicit_native:
-                raise RuntimeError(f"GraphC GPU {op} cannot run this input: {exc}") from exc
+                raise RuntimeError(
+                    f"GraphC GPU {op} cannot run this input: {exc}"
+                ) from exc
             return _decline(op, str(exc))
         if native_api:
             if op == "pr":
@@ -831,25 +866,31 @@ def dispatch(operation, bind, args, kwargs):
         used = prepared.rank_stats.get("devices", selected)
         if used == selected:
             state.placement.observe(samples, selected, perf_counter() - start)
-        _last.set({
-            "backend": "cooperative",
-            "operation": op,
-            "devices": selected,
-            "placement": placement,
-            "reason": (
-                "Explicit CUDA device IDs"
-                if config.requested is not None
-                else state.placement.reason or "CUDA runtime without detailed telemetry"
-            ),
-            "elapsed_ms": (perf_counter() - started) * 1000,
-            "generation": state.generation,
-            "retained_bytes": config.cache.bytes,
-            "solver": prepared.solver,
-            **(state.placement.detail or {}),
-            **({"rank_prefetched_bytes": prepared.rank_prefetched_bytes}
-               if prepared.rank_prefetched_bytes is not None else {}),
-            **prepared.rank_stats,
-        })
+        _last.set(
+            {
+                "backend": "cooperative",
+                "operation": op,
+                "devices": selected,
+                "placement": placement,
+                "reason": (
+                    "Explicit CUDA device IDs"
+                    if config.requested is not None
+                    else state.placement.reason
+                    or "CUDA runtime without detailed telemetry"
+                ),
+                "elapsed_ms": (perf_counter() - started) * 1000,
+                "generation": state.generation,
+                "retained_bytes": config.cache.bytes,
+                "solver": prepared.solver,
+                **(state.placement.detail or {}),
+                **(
+                    {"rank_prefetched_bytes": prepared.rank_prefetched_bytes}
+                    if prepared.rank_prefetched_bytes is not None
+                    else {}
+                ),
+                **prepared.rank_stats,
+            }
+        )
         if window is not None:
             from ._path_window import PendingPath
 

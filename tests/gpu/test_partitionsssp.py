@@ -33,7 +33,10 @@ def test_fractional_chain_without_remote_routes(monkeypatch, count):
         graph = cpp.cpp_egmgpu_prepare_csr(
             np.minimum(np.arange(137, dtype=np.int32), 65),
             np.arange(1, 66, dtype=np.int32),
-            np.full(65, 0.5), list(range(count)), "fractional", True,
+            np.full(65, 0.5),
+            list(range(count)),
+            "fractional",
+            True,
         )
         options = dict(
             delta=16,
@@ -45,7 +48,9 @@ def test_fractional_chain_without_remote_routes(monkeypatch, count):
         )
         first = cpp.cpp_egmgpu_partitioned_sssp(graph, 0, **options)
         last = cpp.cpp_egmgpu_partitioned_sssp(graph, 135, **options)
-        assert first["logical_relaxation_messages"] == first["payload_transfer_bytes"] == 0
+        assert (
+            first["logical_relaxation_messages"] == first["payload_transfer_bytes"] == 0
+        )
         # Per rank, one int per light round, one int and one uint64 per bucket.
         assert first["control_transfer_bytes"] == count * (66 * 4 + 3 * 12)
         assert last["control_transfer_bytes"] == count * (4 + 12)
@@ -64,11 +69,19 @@ def test_idle_scan_sender():
         offsets = np.arange(2 * half + 1, dtype=np.int32)
         offsets[half:] -= 1
         graph = cpp.cpp_egmgpu_prepare_csr(
-            offsets, np.concatenate((vertices[1:], vertices)),
-            np.full(2 * half - 1, 0.5), [0, 1], "idle-sender", True,
+            offsets,
+            np.concatenate((vertices[1:], vertices)),
+            np.full(2 * half - 1, 0.5),
+            [0, 1],
+            "idle-sender",
+            True,
         )
         raw = cpp.cpp_egmgpu_partitioned_sssp(
-            graph, 0, delta=16, dense_output=True, public_fp64_output=True,
+            graph,
+            0,
+            delta=16,
+            dense_output=True,
+            public_fp64_output=True,
             execution_policy=dict(
                 host_assembly="worker", profile=False, exchange_sync="trim"
             ),
@@ -91,7 +104,10 @@ def test_alternating_senders_and_caller_ownership(serial):
         graph = cpp.cpp_egmgpu_prepare_csr(
             np.array([0, 1, 2, 3, 3, 4, 5, 5, 5], np.int32),
             np.array([4, 5, 6, 1, 2], np.int32),
-            np.array([0, 15, 1, 1, 2], np.float64), [0, 1], "alternating", True,
+            np.array([0, 15, 1, 1, 2], np.float64),
+            [0, 1],
+            "alternating",
+            True,
         )
         run = (
             cpp.cpp_egmgpu_partitioned_sssp_serial
@@ -105,7 +121,11 @@ def test_alternating_senders_and_caller_ownership(serial):
         assert first["logical_relaxation_messages"] == 5
         assert first["payload_transfer_bytes"] == 5 * 16 * (1 if serial else 2)
         assert list(run(graph, 4, **options)["values"].items()) == [
-            (1, 1), (2, 18), (4, 0), (5, 16), (6, 19)
+            (1, 1),
+            (2, 18),
+            (4, 0),
+            (5, 16),
+            (6, 19),
         ]
         other = run(graph, 7, dense_output=True, **options)
         assert other["logical_relaxation_messages"] == 0
@@ -113,7 +133,9 @@ def test_alternating_senders_and_caller_ownership(serial):
         assert idle["sssp_remote_candidate_resets"] == 0
         assert active["sssp_remote_candidate_resets"] > 0
         assert not np.shares_memory(first["values_dense"], other["values_dense"])
-        np.testing.assert_array_equal(other["values_dense"], np.r_[np.full(7, np.inf), 0])
+        np.testing.assert_array_equal(
+            other["values_dense"], np.r_[np.full(7, np.inf), 0]
+        )
     np.testing.assert_array_equal(
         first["values_dense"], [0, 1, 18, np.inf, 0, 16, 19, np.inf]
     )
@@ -151,7 +173,10 @@ def test_receive_only_rank_after_device_swap(pinned_placement):
             graph = cpp.cpp_egmgpu_prepare_csr(
                 np.array([0, 1, 2, 2, 2, 3, 3, 3, 3], np.int32),
                 np.array([1, 4, 5], np.int32),
-                np.array([0.5, 1.5, 0]), devices, f"one-way-{devices[0]}", True,
+                np.array([0.5, 1.5, 0]),
+                devices,
+                f"one-way-{devices[0]}",
+                True,
             )
             raw = cpp.cpp_egmgpu_partitioned_sssp(
                 graph, 0, delta=16, execution_policy=policy

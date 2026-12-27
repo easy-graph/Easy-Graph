@@ -1,8 +1,9 @@
 import unittest
 
-import easygraph as eg
 import matplotlib.pyplot as plt
 import numpy as np
+
+import easygraph as eg
 
 
 class TestPositioning(unittest.TestCase):
@@ -48,7 +49,11 @@ class TestPositioning(unittest.TestCase):
         for name in (0, "room", ("host", 1)):
             g = eg.Graph()
             g.add_node(name)
-            for layout in (eg.circular_position, eg.shell_position, eg.kamada_kawai_layout):
+            for layout in (
+                eg.circular_position,
+                eg.shell_position,
+                eg.kamada_kawai_layout,
+            ):
                 with self.subTest(node=name, layout=layout):
                     pos = layout(g, center=(2, 3))
                     self.assertEqual(list(pos), [name])

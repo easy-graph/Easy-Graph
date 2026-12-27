@@ -101,20 +101,23 @@ def run(devices, expect_packed):
                     rec = answer.backend_metrics
                     size = rec["halo_values_per_iteration"]
                     if expect_packed or (
-                        len(devices) == 2 and rec.get("requested_halo_exchange") == "host_sparse"
+                        len(devices) == 2
+                        and rec.get("requested_halo_exchange") == "host_sparse"
                     ):
                         check_packed(rec, devices, sends, attempt)
                     elif len(devices) == 2:
                         assert size == sum(sends), (name, sends, size)
-                checks.append({
-                    "graph": name,
-                    "algorithm": op,
-                    "repetitions": 3,
-                    "exchange": rec["halo_exchange"],
-                    "halo": size,
-                    "bytes": rec["host_staging_bytes"],
-                    "max_error": float(np.max(np.abs(answer.values - reference))),
-                })
+                checks.append(
+                    {
+                        "graph": name,
+                        "algorithm": op,
+                        "repetitions": 3,
+                        "exchange": rec["halo_exchange"],
+                        "halo": size,
+                        "bytes": rec["host_staging_bytes"],
+                        "max_error": float(np.max(np.abs(answer.values - reference))),
+                    }
+                )
     return checks
 
 
@@ -152,11 +155,17 @@ def check_large(devices, expect_packed):
                     assert rec["host_sparse_chunks"] == (8 if half >= 1 << 19 else 1)
                 else:
                     assert rec["halo_values_per_iteration"] == n
-            checks.append({
-                "graph": "pairs", "vertices": n, "algorithm": "weighted_pr",
-                "repetitions": 3, "exchange": rec["halo_exchange"],
-                "chunks": rec["host_sparse_chunks"], "l1_error": error,
-            })
+            checks.append(
+                {
+                    "graph": "pairs",
+                    "vertices": n,
+                    "algorithm": "weighted_pr",
+                    "repetitions": 3,
+                    "exchange": rec["halo_exchange"],
+                    "chunks": rec["host_sparse_chunks"],
+                    "l1_error": error,
+                }
+            )
     return checks
 
 

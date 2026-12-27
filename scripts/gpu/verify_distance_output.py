@@ -4,12 +4,14 @@ import argparse
 import json
 import os
 import tempfile
+
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 
 import easygraph as eg
+
 from easygraph.gpu.io import write_partitioned_csr
 
 

@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
@@ -14,7 +15,8 @@ import pytest
 
 from easygraph import gpu
 from easygraph.egmgpu_control.partition_manifest import load_partition_manifest
-from easygraph.gpu import _csr_input, io
+from easygraph.gpu import _csr_input
+from easygraph.gpu import io
 
 
 @pytest.mark.parametrize("duplicates", ["error", "last"])

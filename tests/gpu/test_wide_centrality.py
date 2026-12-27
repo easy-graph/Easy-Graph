@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _prepared_graph
 
 
@@ -290,4 +291,6 @@ def test_frontier_keeps_equal_paths_beyond_fp64(monkeypatch, n):
             assert run.steps[1].shared_with == "bc"
             np.testing.assert_array_equal(run.last("bc")[:4], bc)
             expected = 9 / (n - 1) / (1.5 + length) / h
-            np.testing.assert_array_max_ulp(run.last("closeness"), [expected] * 2, maxulp=2)
+            np.testing.assert_array_max_ulp(
+                run.last("closeness"), [expected] * 2, maxulp=2
+            )

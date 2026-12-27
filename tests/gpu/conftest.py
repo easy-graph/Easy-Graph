@@ -1,8 +1,9 @@
 """GPU test helpers and opt-in CuPy isolation for CPU arena tests."""
+import sys
+
 from contextlib import contextmanager
 from importlib.util import find_spec
 from pathlib import Path
-import sys
 from types import ModuleType
 from unittest.mock import Mock
 
@@ -16,8 +17,11 @@ if find_spec("scripts") is None:
 
 
 def _arena_modules():
-    return [name for name in tuple(sys.modules)
-            if name == 'easygraph.gpu._arena' or name.startswith('easygraph.gpu._arena.')]
+    return [
+        name
+        for name in tuple(sys.modules)
+        if name == "easygraph.gpu._arena" or name.startswith("easygraph.gpu._arena.")
+    ]
 
 
 @pytest.fixture
@@ -26,19 +30,21 @@ def arena_imports(monkeypatch):
 
     @contextmanager
     def isolated():
-        cp = ModuleType('cupy')
-        cp.RawModule = cp.RawKernel = Mock(side_effect=AssertionError('No CUDA in host tests'))
+        cp = ModuleType("cupy")
+        cp.RawModule = cp.RawKernel = Mock(
+            side_effect=AssertionError("No CUDA in host tests")
+        )
         # Import a separate package tree. Some constructors capture RawModule
         # in their defaults, and nested packages retain their child modules.
         with monkeypatch.context() as patch:
-            patch.setitem(sys.modules, 'cupy', cp)
-            patch.delattr(gpu, '_arena', raising=False)
+            patch.setitem(sys.modules, "cupy", cp)
+            patch.delattr(gpu, "_arena", raising=False)
             for name in _arena_modules():
                 patch.delitem(sys.modules, name)
             try:
                 yield cp
             finally:
-                vars(gpu).pop('_arena', None)
+                vars(gpu).pop("_arena", None)
                 for name in _arena_modules():
                     del sys.modules[name]
 

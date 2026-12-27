@@ -23,7 +23,13 @@ for kind in (eg.Graph, eg.DiGraph):
 assert not {"numpy", "pandas", "scipy", "torch"}.intersection(sys.modules)
 """
     subprocess.run(
-        [sys.executable, "-ISB", "-c", script, str(Path(eg.__file__).resolve().parents[1])],
+        [
+            sys.executable,
+            "-ISB",
+            "-c",
+            script,
+            str(Path(eg.__file__).resolve().parents[1]),
+        ],
         check=True,
         timeout=30,
     )
@@ -96,10 +102,14 @@ def test_frame_batches_keep_integer_ids_and_live_fields(kind, attributes):
     end = first + 1
     target = list(range(n))
     target[0] = target[4095] = target[4096] = target[-1] = end
-    df = pd.DataFrame({
-        "source": [first] * n, "target": target, "flag": [False] * (n - 1) + [True],
-        "cost": [i / 4 for i in range(n)],
-    })
+    df = pd.DataFrame(
+        {
+            "source": [first] * n,
+            "target": target,
+            "flag": [False] * (n - 1) + [True],
+            "cost": [i / 4 for i in range(n)],
+        }
+    )
     g = eg.from_pandas_edgelist(df, edge_attr=attributes, create_using=kind)
     assert list(g.nodes) == [first, *dict.fromkeys(target)]
     assert list(g[first]) == list(dict.fromkeys(target))

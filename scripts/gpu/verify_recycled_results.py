@@ -45,7 +45,7 @@ def check(extension, devices, *, require_reuse=False, require_registration=False
         return x
 
     history = []
-    for op in (("pr",) if paired else ("bfs", "sssp", "pr")):
+    for op in ("pr",) if paired else ("bfs", "sssp", "pr"):
         # Discard any slot left by an earlier operation, then keep a
         # strided view alive. Neither the same reader nor another Python
         # object may overwrite that view in the next request.
@@ -95,8 +95,11 @@ def check(extension, devices, *, require_reuse=False, require_registration=False
     for view, op, nbytes, reused, active in history:
         assert (view == -37).all()
         yield dict(
-            devices=devices, operation=op, bytes=nbytes,
-            recycled_bytes=reused, registered_bytes=active,
+            devices=devices,
+            operation=op,
+            bytes=nbytes,
+            recycled_bytes=reused,
+            registered_bytes=active,
         )
     del view
     history.clear()
@@ -116,12 +119,17 @@ def main():
         devices = tuple(map(int, args.devices.split(",")))
     except ValueError:
         parser.error("pass comma-separated device indices")
-    if len(devices) not in (1, 2) or len(devices) != len(set(devices)) or min(devices) < 0:
+    if (
+        len(devices) not in (1, 2)
+        or len(devices) != len(set(devices))
+        or min(devices) < 0
+    ):
         parser.error("pass one or two different nonnegative device indices")
     import cpp_easygraph
 
     for row in check(
-        cpp_easygraph, devices,
+        cpp_easygraph,
+        devices,
         require_reuse=args.require_reuse,
         require_registration=args.require_registration,
     ):

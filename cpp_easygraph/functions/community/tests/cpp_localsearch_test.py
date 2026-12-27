@@ -1,7 +1,9 @@
 import unittest
 
-import easygraph as eg
 import numpy as np
+
+import easygraph as eg
+
 
 try:
     import cpp_easygraph as cpeg
@@ -31,7 +33,9 @@ def _to_undirected_cpp(G_cpp_digraph):
 class TestLocalsearch(unittest.TestCase):
     def setUp(self):
         self.G_simple = eg.Graph()
-        self.G_simple.add_edges_from([(0, 2), (0, 3), (0, 4), (0, 5), (1, 2), (1, 3), (1, 4), (1, 5)])
+        self.G_simple.add_edges_from(
+            [(0, 2), (0, 3), (0, 4), (0, 5), (1, 2), (1, 3), (1, 4), (1, 5)]
+        )
 
         self.G_disconnected = eg.Graph()
         self.G_disconnected.add_edges_from([(0, 1), (2, 3), (4, 5)])
@@ -43,7 +47,7 @@ class TestLocalsearch(unittest.TestCase):
 
     def test_localsearch_simple(self):
         G_cpp = self.G_simple.cpp()
-        G_cpp.generate_linkgraph('weight')
+        G_cpp.generate_linkgraph("weight")
         result = cpeg.cpp_localsearch(G_cpp, seed=163)
 
         self.assertIsInstance(result, tuple)
@@ -57,7 +61,7 @@ class TestLocalsearch(unittest.TestCase):
 
     def test_localsearch_disconnected(self):
         G_cpp = self.G_disconnected.cpp()
-        G_cpp.generate_linkgraph('weight')
+        G_cpp.generate_linkgraph("weight")
         result = cpeg.cpp_localsearch(G_cpp, seed=163)
 
         self.assertIsInstance(result, tuple)
@@ -71,7 +75,7 @@ class TestLocalsearch(unittest.TestCase):
 
     def test_localsearch_single_node(self):
         G_cpp = self.G_single.cpp()
-        G_cpp.generate_linkgraph('weight')
+        G_cpp.generate_linkgraph("weight")
         result = cpeg.cpp_localsearch(G_cpp, seed=163)
 
         self.assertIsInstance(result, tuple)
@@ -89,7 +93,9 @@ class TestLocalsearch(unittest.TestCase):
             if 2 in order:
                 graph.add_edge(2, 3)
                 expected.append({2, 3})
-            _, centers, labels, partition, grouped, _ = cpeg.cpp_localsearch(graph, seed=42)
+            _, centers, labels, partition, grouped, _ = cpeg.cpp_localsearch(
+                graph, seed=42
+            )
             self.assertEqual(set(partition), set(order))
             self.assertEqual(partition["x"], "x")
             self.assertEqual(labels, [partition[node] for node in order])
@@ -112,10 +118,21 @@ class TestLocalsearch(unittest.TestCase):
 
     def test_directed_centers_sharing_a_sink(self):
         graph = cpeg.DiGraph()
-        graph.add_edges_from([
-            (0, 1), (0, 2), (1, 3), (1, 4),
-            (5, 6), (5, 2), (5, 7), (6, 3), (6, 8), (6, 9), (10, 6),
-        ])
+        graph.add_edges_from(
+            [
+                (0, 1),
+                (0, 2),
+                (1, 3),
+                (1, 4),
+                (5, 6),
+                (5, 2),
+                (5, 7),
+                (6, 3),
+                (6, 8),
+                (6, 9),
+                (10, 6),
+            ]
+        )
         _, centers, _, partition, _, _ = cpeg.cpp_localsearch(graph, center_num=2)
         self.assertCountEqual(centers, [1, 6])
         self.assertEqual(partition[4], 1)
@@ -130,7 +147,9 @@ class TestLocalsearch(unittest.TestCase):
         graph.add_node(6)
         _, centers, _, _, grouped, _ = cpeg.cpp_localsearch(graph, center_num=1)
         self.assertCountEqual(centers, grouped)
-        self.assertCountEqual(list(map(set, grouped.values())), [{0, 1, 2}, {3, 4, 5}, {6}])
+        self.assertCountEqual(
+            list(map(set, grouped.values())), [{0, 1, 2}, {3, 4, 5}, {6}]
+        )
 
     def test_self_loop_influence(self):
         graph = cpeg.Graph()
@@ -155,7 +174,7 @@ class TestLocalsearch(unittest.TestCase):
 
     def test_localsearch_empty_graph(self):
         G_cpp = self.G_empty.cpp()
-        G_cpp.generate_linkgraph('weight')
+        G_cpp.generate_linkgraph("weight")
         result = cpeg.cpp_localsearch(G_cpp, seed=163)
 
         self.assertIsInstance(result, tuple)
@@ -165,7 +184,7 @@ class TestLocalsearch(unittest.TestCase):
 
     def test_localsearch_maximum_tree_true(self):
         G_cpp = self.G_simple.cpp()
-        G_cpp.generate_linkgraph('weight')
+        G_cpp.generate_linkgraph("weight")
         result = cpeg.cpp_localsearch(G_cpp, maximum_tree=True, seed=163)
 
         self.assertIsInstance(result, tuple)
@@ -175,7 +194,7 @@ class TestLocalsearch(unittest.TestCase):
 
     def test_localsearch_maximum_tree_false(self):
         G_cpp = self.G_simple.cpp()
-        G_cpp.generate_linkgraph('weight')
+        G_cpp.generate_linkgraph("weight")
         result = cpeg.cpp_localsearch(G_cpp, maximum_tree=False, seed=163)
 
         self.assertIsInstance(result, tuple)
@@ -185,7 +204,7 @@ class TestLocalsearch(unittest.TestCase):
 
     def test_localsearch_auto_choose_centers(self):
         G_cpp = self.G_simple.cpp()
-        G_cpp.generate_linkgraph('weight')
+        G_cpp.generate_linkgraph("weight")
         result = cpeg.cpp_localsearch(G_cpp, auto_choose_centers=True, seed=163)
 
         self.assertIsInstance(result, tuple)
@@ -195,7 +214,7 @@ class TestLocalsearch(unittest.TestCase):
 
     def test_localsearch_center_num(self):
         G_cpp = self.G_simple.cpp()
-        G_cpp.generate_linkgraph('weight')
+        G_cpp.generate_linkgraph("weight")
         result = cpeg.cpp_localsearch(G_cpp, center_num=2, seed=163)
 
         self.assertIsInstance(result, tuple)
@@ -205,7 +224,7 @@ class TestLocalsearch(unittest.TestCase):
 
     def test_localsearch_with_seed_reproducibility(self):
         G_cpp = self.G_simple.cpp()
-        G_cpp.generate_linkgraph('weight')
+        G_cpp.generate_linkgraph("weight")
 
         result1 = cpeg.cpp_localsearch(G_cpp, seed=42)
         result2 = cpeg.cpp_localsearch(G_cpp, seed=42)

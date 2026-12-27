@@ -31,7 +31,9 @@ def _from_distances(G, v, sp):
             raise eg.EasyGraphError(f"No distances in sp for node {node!r}.")
         row = sp[node]
         if not isinstance(row, Mapping):
-            raise eg.EasyGraphError(f"Expected a mapping of distances for node {node!r}.")
+            raise eg.EasyGraphError(
+                f"Expected a mapping of distances for node {node!r}."
+            )
         if len(row) != len(G):
             raise _disconnected(G)
         if any(label not in G for label in row):
@@ -63,7 +65,12 @@ def eccentricity(G, v=None, sp=None, weight="weight"):
         return native(G, v, sp, weight)
 
     # A full unweighted search does not need a priority queue per vertex.
-    if v is None and weight is not None and not callable(weight) and not G.is_multigraph():
+    if (
+        v is None
+        and weight is not None
+        and not callable(weight)
+        and not G.is_multigraph()
+    ):
         if all(d.get(weight, 1) == 1 for row in G.adj.values() for d in row.values()):
             weight = None
     result = {}

@@ -10,7 +10,9 @@ import pytest
 @pytest.mark.parametrize("first", ["legacy", "pagerank", "cycle", "wildcard"])
 @pytest.mark.parametrize("block_torch", [False, True])
 def test_cycle_helpers_do_not_depend_on_import_order(first, block_torch):
-    program = f"import sys\nsys.path[:] = {list(map(str, sys.path))!r}\n" + """
+    program = (
+        f"import sys\nsys.path[:] = {list(map(str, sys.path))!r}\n"
+        + """
 if sys.argv[2] == "blocked":
     sys.modules["torch"] = None
 import easygraph as eg
@@ -63,8 +65,16 @@ if first == "legacy":
         from easygraph.functions.centrality import pagerank
         assert all(abs(rank - 1 / 3) < 1e-6 for rank in pagerank(g).values())
 """
+    )
     subprocess.run(
-        [sys.executable, "-IB", "-c", program, first, "blocked" if block_torch else "auto"],
+        [
+            sys.executable,
+            "-IB",
+            "-c",
+            program,
+            first,
+            "blocked" if block_torch else "auto",
+        ],
         env=dict(os.environ, CUDA_VISIBLE_DEVICES=""),
         timeout=60,
         check=True,

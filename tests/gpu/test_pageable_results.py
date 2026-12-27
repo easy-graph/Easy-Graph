@@ -2,12 +2,15 @@
 
 import gc
 import sys
+
 from contextlib import nullcontext
 from types import SimpleNamespace
 
-import easygraph as eg
 import numpy as np
 import pytest
+
+import easygraph as eg
+
 from easygraph.gpu._cooperative import _retain_arrays
 
 
@@ -135,6 +138,7 @@ def test_pageable_reuse_waits_for_views_and_expires_with_scope(retained):
     if not hasattr(cpp, "_PageableOutputs"):
         pytest.skip("requires a build with the pageable output allocator")
     import mmap
+
     if not sys.platform.startswith("linux") or not hasattr(mmap.mmap, "madvise"):
         pytest.skip("requires MADV_FREE")
     with mmap.mmap(-1, mmap.PAGESIZE, flags=mmap.MAP_PRIVATE) as probe:

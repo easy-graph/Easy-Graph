@@ -5,9 +5,12 @@ from enum import IntEnum
 import numpy as np
 import pytest
 
-from easygraph import Graph, gpu
+from easygraph import Graph
+from easygraph import gpu
 from easygraph.gpu import _tuning
-from tests.gpu.test_gpuprofile import calibrate as calibrate, inventory, timings
+from tests.gpu.test_gpuprofile import calibrate as calibrate
+from tests.gpu.test_gpuprofile import inventory
+from tests.gpu.test_gpuprofile import timings
 
 
 def test_bulk_csr_defaults_to_python_and_reuses_workflow_timings(calibrate, tmp_path):
@@ -17,8 +20,10 @@ def test_bulk_csr_defaults_to_python_and_reuses_workflow_timings(calibrate, tmp_
 
     def bulk():
         return cpp.cpp_graph_from_csr_arrays(
-            np.array([0, 2, 3, 3, 3], "i4"), np.array([1, 2, 2], "i4"),
-            directed=True, weights=np.array([2, 5, 1], "f8"),
+            np.array([0, 2, 3, 3, 3], "i4"),
+            np.array([1, 2, 2], "i4"),
+            directed=True,
+            weights=np.array([2, 5, 1], "f8"),
         )
 
     graph, other = bulk(), bulk()
@@ -61,7 +66,9 @@ def test_repeated_opaque_source_does_not_allocate_a_graph_index(calibrate):
     assert "node_index" not in graph.cache
 
 
-@pytest.mark.parametrize("node, group", [(0, [0, 1]), ("ab", ["a", "b"]), ((0, 1), [0, 1])])
+@pytest.mark.parametrize(
+    "node, group", [(0, [0, 1]), ("ab", ["a", "b"]), ((0, 1), [0, 1])]
+)
 def test_lcc_single_node_and_group(node, group, calibrate, tmp_path):
     graph = Graph()
     graph.add_nodes_from([0, 1, (0, 1), "ab", "a", "b"])
@@ -114,6 +121,8 @@ def test_passive_lookup_leaves_metric_iterator_intact(calibrate):
     metrics = ["efficiency", "constraint"]
     calibrate(graph, "ego_metrics", None, metrics=metrics)
     once = Names(metrics)
-    assert not _tuning._lookup(graph, "ego_metrics", {"metrics": once}, True, inventory())
+    assert not _tuning._lookup(
+        graph, "ego_metrics", {"metrics": once}, True, inventory()
+    )
     assert once == metrics
     assert timings(graph, "ego_metrics", metrics=once) == {(0, 1): 3}

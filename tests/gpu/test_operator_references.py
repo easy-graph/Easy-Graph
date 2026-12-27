@@ -7,8 +7,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from easygraph.gpu import Run, StepResult, _prepared_graph
-from scripts.gpu import verify_paired_snapshot, verify_queue_spill
+from scripts.gpu import verify_paired_snapshot
+from scripts.gpu import verify_queue_spill
+
+from easygraph.gpu import Run
+from easygraph.gpu import StepResult
+from easygraph.gpu import _prepared_graph
 
 
 @pytest.mark.parametrize("directed", [False, True])
@@ -53,17 +57,31 @@ def test_paired_traversal_accounting(devices, route, monkeypatch):
     hops = np.arange(65573, dtype="i4")
     peer = route == "peer"
     bfs = StepResult(
-        "bfs", 0, 0, hops, 1.0, "cooperative", devices, 0,
-        solver="paired_device_csr", peer_payload_bytes=hops.nbytes if peer else 0,
+        "bfs",
+        0,
+        0,
+        hops,
+        1.0,
+        "cooperative",
+        devices,
+        0,
+        solver="paired_device_csr",
+        peer_payload_bytes=hops.nbytes if peer else 0,
         staged_payload_bytes=0,
     )
     wcc = replace(
-        bfs, operation="wcc", peer_payload_bytes=16 if peer else None,
+        bfs,
+        operation="wcc",
+        peer_payload_bytes=16 if peer else None,
         staged_payload_bytes=0 if peer else 32,
     )
     sssp = replace(
-        bfs, operation="sssp", shared_with="bfs", value=hops[None, :].astype(float),
-        peer_payload_bytes=None, staged_payload_bytes=None,
+        bfs,
+        operation="sssp",
+        shared_with="bfs",
+        value=hops[None, :].astype(float),
+        peer_payload_bytes=None,
+        staged_payload_bytes=None,
     )
 
     def check(path, shared):
@@ -80,7 +98,9 @@ def test_paired_traversal_accounting(devices, route, monkeypatch):
         check(bfs, replace(sssp, staged_payload_bytes=0))
     missing = replace(bfs, peer_payload_bytes=None, staged_payload_bytes=None)
     pair = SimpleNamespace()
-    monkeypatch.setattr(_prepared_graph, "_native", lambda: SimpleNamespace(_CompactPair=pair))
+    monkeypatch.setattr(
+        _prepared_graph, "_native", lambda: SimpleNamespace(_CompactPair=pair)
+    )
     assert check(missing, sssp)[0] == route
     pair._device_allocations = ()
     with pytest.raises(AssertionError):
@@ -111,7 +131,8 @@ def test_lease_detects_swapped_equal_length_partitions(monkeypatch):
     base = SimpleNamespace(partition_array=lambda rank, name: columns[rank])
     rows = [
         dict(device_id=device, algorithm=op, values=columns[1 - device])
-        for device in (0, 1) for op in ("pr", "sssp")
+        for device in (0, 1)
+        for op in ("pr", "sssp")
     ]
     checked_views(rows, base, (1, 0))
     with pytest.raises(AssertionError):

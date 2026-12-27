@@ -28,7 +28,7 @@ def sample(n):
 
 
 def iterate(ptr, ids, scale, leak, x, steps, compact):
-    alpha = .875
+    alpha = 0.875
     n = x.size
     history = [x]
     masses = [x[leak].sum()]
@@ -52,17 +52,26 @@ def iterate(ptr, ids, scale, leak, x, steps, compact):
 
 
 def check(cp, device, require):
-    from easygraph.gpu import _resident_rank, _rank_rows
     from easygraph.gpu import _bundled_paths as bundle
+    from easygraph.gpu import _rank_rows
+    from easygraph.gpu import _resident_rank
 
     cases = bundled = sweeps = 0
     for compact in (True, False):
         wrapper = _resident_rank._kernel(
-            True, True, True, separate=True, projected=True, compact_gather=compact,
+            True,
+            True,
+            True,
+            separate=True,
+            projected=True,
+            compact_gather=compact,
         )
         source = getattr(wrapper, "source", wrapper)
         kernels = [source]
-        if isinstance(wrapper, bundle._SelectedKernel) and wrapper._current() is not source:
+        if (
+            isinstance(wrapper, bundle._SelectedKernel)
+            and wrapper._current() is not source
+        ):
             kernels.append(wrapper)
             bundled += 1
         assert not require or len(kernels) == 2
@@ -81,25 +90,47 @@ def check(cp, device, require):
                 steps = 1 if stop else 7
                 alpha, expected, reductions, mass = iterate(*graph, steps, compact)
                 for kernel in kernels:
-                    history = cp.full((10, n), -17., dtype=cp.float64)
+                    history = cp.full((10, n), -17.0, dtype=cp.float64)
                     history[1].set(x)
-                    stats = cp.full((2 * blocks + 7, 2), -13., dtype=cp.float64)
+                    stats = cp.full((2 * blocks + 7, 2), -13.0, dtype=cp.float64)
                     first = cp.asarray((x * scale).astype(dtype))
                     second = cp.empty_like(first)
-                    kernel((blocks,), (128,), (
-                        row, col, factors, sinks, hubs, np.int32(len(hubs)),
-                        starts, owners, np.int32(tiles), partial, history[1],
-                        first, second, np.int32(n), np.float64(alpha), np.float64(mass),
-                        np.int32(7), np.float64(3.0 if stop else 0.0), stats,
-                        np.int32(0), np.int32(n), history[2], np.float64(0.),
-                    ))
+                    kernel(
+                        (blocks,),
+                        (128,),
+                        (
+                            row,
+                            col,
+                            factors,
+                            sinks,
+                            hubs,
+                            np.int32(len(hubs)),
+                            starts,
+                            owners,
+                            np.int32(tiles),
+                            partial,
+                            history[1],
+                            first,
+                            second,
+                            np.int32(n),
+                            np.float64(alpha),
+                            np.float64(mass),
+                            np.int32(7),
+                            np.float64(3.0 if stop else 0.0),
+                            stats,
+                            np.int32(0),
+                            np.int32(n),
+                            history[2],
+                            np.float64(0.0),
+                        ),
+                    )
                     values = history.get()
-                    data = stats.get()[2 * blocks:]
-                    np.testing.assert_array_equal(values[0], -17.)
-                    np.testing.assert_array_equal(values[steps + 2:], -17.)
-                    np.testing.assert_array_equal(data[steps:], -13.)
+                    data = stats.get()[2 * blocks :]
+                    np.testing.assert_array_equal(values[0], -17.0)
+                    np.testing.assert_array_equal(values[steps + 2 :], -17.0)
+                    np.testing.assert_array_equal(data[steps:], -13.0)
                     np.testing.assert_allclose(
-                        values[1:steps + 2], expected, rtol=5e-13, atol=2e-15
+                        values[1 : steps + 2], expected, rtol=5e-13, atol=2e-15
                     )
                     np.testing.assert_allclose(
                         data[:steps], reductions, rtol=5e-13, atol=2e-14

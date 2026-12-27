@@ -3,6 +3,7 @@
 import json
 import os
 import re
+
 from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import fields as record_fields
@@ -10,7 +11,11 @@ from operator import attrgetter
 from operator import is_
 from pathlib import Path
 
-from ._inventory import Device, Inventory, Link, _idle
+from ._inventory import Device
+from ._inventory import Inventory
+from ._inventory import Link
+from ._inventory import _idle
+
 
 _MAX_BYTES = 4 << 20
 _MAX_CARDS = 64
@@ -71,8 +76,17 @@ _LIMITS = (
 # only frozen values already in canonical form. Any field outside this
 # allowlist must retain its exact default, including future device fields.
 _PLACEMENT = {
-    "id", "name", "capability", "sm_count", "total_bytes", "supported",
-    "reserved_bytes", "free_bytes", "used_bytes", "upload_gbs", "download_gbs",
+    "id",
+    "name",
+    "capability",
+    "sm_count",
+    "total_bytes",
+    "supported",
+    "reserved_bytes",
+    "free_bytes",
+    "used_bytes",
+    "upload_gbs",
+    "download_gbs",
     *(key for key, _ in _LIMITS),
 }
 _DEVICE_FIELDS = frozenset(f.name for f in record_fields(Device))
@@ -119,7 +133,8 @@ def _device(row, installed, item=None):
             fields.get("utilization"),
             fields.get("memory_utilization"),
             fields.get("compute_processes"),
-        ) is True
+        )
+        is True
         and not row.get("process_memory_bytes")
     )
     number = _integer(row.get("id"), "id", 65535)
@@ -137,7 +152,13 @@ def _device(row, installed, item=None):
     ):
         return item
     return Device(
-        number, name, "", "", cc, sms, total,
+        number,
+        name,
+        "",
+        "",
+        cc,
+        sms,
+        total,
         upload_gbs=up,
         download_gbs=down,
         supported=eligible,
@@ -172,11 +193,7 @@ def _link(row, ids, seen, item=None):
             raise ValueError("inconsistent switch ports in GPU snapshot")
     peer = _flag(row.get("peer"), "peer")
     rate = _rate(row.get("transfer_gbs"))
-    if (
-        type(item) is Link
-        and rate is item.transfer_gbs
-        and _LINK_FIELDS == row.keys()
-    ):
+    if type(item) is Link and rate is item.transfer_gbs and _LINK_FIELDS == row.keys():
         return item
     return Link(a, b, peer, path, lanes, rate, ports)
 
@@ -212,7 +229,9 @@ def read_snapshot(value):
         cards = tuple(_device(vars(d), installed, d) for d in devices)
     else:
         if not isinstance(value, Mapping):
-            raise TypeError("snapshot must be an Inventory, a mapping or a JSON file path")
+            raise TypeError(
+                "snapshot must be an Inventory, a mapping or a JSON file path"
+            )
         installed = _flag(value.get("cupy", True), "cupy")
         devices = _rows(value.get("devices"), _MAX_CARDS, "devices")
         cards = tuple(_device(row, installed) for row in devices)
@@ -243,7 +262,9 @@ def check_steps(inventory, steps, peaks=None):
         required = peaks.get(position) if peaks else None
         for j, device in enumerate(step.devices):
             if device not in free:
-                raise ValueError("Explicit IDs must be compatible idle GPUs in the snapshot")
+                raise ValueError(
+                    "Explicit IDs must be compatible idle GPUs in the snapshot"
+                )
             need = required[j] if required else step.memory_per_device
             if free[device] is None or free[device] < need:
                 raise _SnapshotCapacity(
@@ -260,8 +281,11 @@ def preview_scope(inventory, devices, count, cache_bytes, limit, retention):
     token = engine._reservation.set((inventory, None))
     try:
         with engine.use(
-            devices, count=count, cache_bytes=cache_bytes,
-            per_device_limit=limit, retention="demand" if retention is None else retention,
+            devices,
+            count=count,
+            cache_bytes=cache_bytes,
+            per_device_limit=limit,
+            retention="demand" if retention is None else retention,
         ):
             yield
     finally:

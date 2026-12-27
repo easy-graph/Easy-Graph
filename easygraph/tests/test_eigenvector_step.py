@@ -4,8 +4,9 @@ from math import hypot
 from math import sqrt
 from types import SimpleNamespace
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 from easygraph.classes._native_graphs import _cpp
 

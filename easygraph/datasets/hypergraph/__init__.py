@@ -8,6 +8,7 @@ from .senate_committees import *
 from .trivago_clicks import *
 from .walmart_trips import *
 
+
 if _HAS_TORCH:
     from .coauthorship import *
     from .cocitation import *

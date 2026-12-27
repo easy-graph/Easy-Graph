@@ -1,10 +1,11 @@
 """A committed byte column can cross translation units built in different C++ modes."""
 
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+
+from pathlib import Path
 
 import pytest
 
@@ -73,9 +74,18 @@ def test_mixed_dialect_byte_readers(tmp_path):
     for name, dialect in (("older", "11"), ("newer", "17"), ("main", "11")):
         (tmp_path / (name + ".cpp")).write_text(MAIN if name == "main" else READER)
         run(
-            compiler, "-std=c++" + dialect, "-O2", "-pthread", "-fPIC",
-            "-I", (root / header).parent, "-DNAME=" + name,
-            "-c", name + ".cpp", "-o", name + ".o",
+            compiler,
+            "-std=c++" + dialect,
+            "-O2",
+            "-pthread",
+            "-fPIC",
+            "-I",
+            (root / header).parent,
+            "-DNAME=" + name,
+            "-c",
+            name + ".cpp",
+            "-o",
+            name + ".o",
         )
     for first, second in (("older", "newer"), ("newer", "older")):
         run(compiler, first + ".o", second + ".o", "main.o", "-pthread", "-o", "reader")

@@ -2,8 +2,9 @@ import unittest
 
 from importlib.util import find_spec
 
-import easygraph as eg
 import numpy as np
+
+import easygraph as eg
 
 
 @unittest.skipIf(find_spec("torch") is None, "Hypergraph requires PyTorch")
@@ -38,14 +39,17 @@ class TestHypergraphSCentrality(unittest.TestCase):
         with self.assertWarnsRegex(UserWarning, "Source hyperedge"):
             self.assertTrue(np.isnan(eg.s_eccentricity(self.hg, source=(999, 888))))
         with self.assertWarnsRegex(UserWarning, "Source node"):
-            self.assertTrue(np.isnan(eg.s_eccentricity(self.hg, source=-1, edges=False)))
+            self.assertTrue(
+                np.isnan(eg.s_eccentricity(self.hg, source=-1, edges=False))
+            )
 
     def test_zero_id_and_vertex_projection(self):
         self.assertEqual(eg.s_eccentricity(self.hg, source=0), 2)
         self.assertEqual(eg.s_eccentricity(self.hg, edges=False, source=0), 3)
         self.assertEqual(eg.s_eccentricity(self.hg), {0: 2, 1: 1, 2: 2})
-        self.assertEqual(eg.s_eccentricity(self.hg, edges=False),
-                         {0: 3, 1: 2, 2: 2, 3: 2, 4: 3})
+        self.assertEqual(
+            eg.s_eccentricity(self.hg, edges=False), {0: 3, 1: 2, 2: 2, 3: 2, 4: 3}
+        )
 
     def test_threshold_counts_hops_and_retains_isolates(self):
         h = eg.Hypergraph(num_v=4, e_list=[(0, 1, 2), (1, 2, 3)])

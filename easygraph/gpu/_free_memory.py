@@ -67,7 +67,11 @@ class InputStorage:
             for item in row["allocations"]:
                 if views.isdisjoint(item["owners"]):
                     continue
-                key = row["device_id"], item["allocation_id"], item.get("allocation_generation")
+                key = (
+                    row["device_id"],
+                    item["allocation_id"],
+                    item.get("allocation_generation"),
+                )
                 if key in self._previous:
                     reused += int(item["bytes"])
                 else:

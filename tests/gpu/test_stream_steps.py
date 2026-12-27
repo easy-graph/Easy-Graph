@@ -2,6 +2,7 @@
 
 import gc
 import weakref
+
 from contextvars import ContextVar
 from dataclasses import replace
 
@@ -9,7 +10,9 @@ import numpy as np
 import pytest
 
 import easygraph as eg
-from easygraph.gpu._pipeline import StepResult, _StepConsumer
+
+from easygraph.gpu._pipeline import StepResult
+from easygraph.gpu._pipeline import _StepConsumer
 
 
 def graph():
@@ -186,7 +189,9 @@ def test_streamed_file_values_match_retained_arrays(
     assert all(step.value is None for step in streamed.steps)
     for actual, expected in zip(seen, baseline.steps):
         assert (actual.operation, actual.graph_index, actual.cycle) == (
-            expected.operation, expected.graph_index, expected.cycle
+            expected.operation,
+            expected.graph_index,
+            expected.cycle,
         )
         assert actual.value.dtype == expected.value.dtype
         np.testing.assert_array_equal(actual.value, expected.value)
@@ -208,7 +213,10 @@ def test_history_preserves_delivery_order_and_costs(monkeypatch, keep):
     for i, step in enumerate(run.steps):
         delivered = seen[i]
         assert (step.operation, step.cycle, step.elapsed_ms, step.devices) == (
-            delivered.operation, delivered.cycle, delivered.elapsed_ms, delivered.devices
+            delivered.operation,
+            delivered.cycle,
+            delivered.elapsed_ms,
+            delivered.devices,
         )
         retain = keep == "all" or (keep == "last" and i == 7)
         assert delivered.value is not None
@@ -233,7 +241,9 @@ def test_releasing_values_keeps_all_three_steps_without_implicit_copies():
     sink.publish(history, final=True)
     for rows in (seen, history):
         assert [(s.operation, s.elapsed_ms, list(s.devices)) for s in rows] == [
-            ("pr", 1, [2]), ("sssp", 2, [2, 1]), ("pr", 3, [1])
+            ("pr", 1, [2]),
+            ("sssp", 2, [2, 1]),
+            ("pr", 3, [1]),
         ]
     assert all(s.value is value for s, value in zip(seen, values))
     assert all(s.value is None for s in history)
@@ -250,8 +260,17 @@ def _q3_devices(inventory, width):
 
 def test_q3_devices_avoid_busy_cards_and_reuse_own_context():
     idle = eg.gpu.Device(
-        1, "GPU", "1", "", (8, 0), 40, 8 << 30,
-        supported=True, free_bytes=8 << 30, utilization=0, compute_processes=0,
+        1,
+        "GPU",
+        "1",
+        "",
+        (8, 0),
+        40,
+        8 << 30,
+        supported=True,
+        free_bytes=8 << 30,
+        utilization=0,
+        compute_processes=0,
     )
     busy = replace(idle, id=0, uuid="0", free_bytes=0, compute_processes=1)
     peer = replace(idle, id=2, uuid="2")

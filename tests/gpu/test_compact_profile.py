@@ -5,7 +5,9 @@ import numpy as np
 import pytest
 
 import easygraph as eg
-from easygraph.gpu import _planner, _prepared_graph
+
+from easygraph.gpu import _planner
+from easygraph.gpu import _prepared_graph
 
 
 @pytest.mark.parametrize("directed", [False, True])

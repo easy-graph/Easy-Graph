@@ -7,13 +7,17 @@ import argparse
 import json
 import os
 import tempfile
+
 from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
-from verify_bucket_queue import dijkstra, graph_for
+
+from verify_bucket_queue import dijkstra
+from verify_bucket_queue import graph_for
 
 import easygraph as eg
+
 from easygraph.gpu.io import write_partitioned_csr
 
 
@@ -113,22 +117,27 @@ def check_graph(graph, rows, case, devices, compact, require):
                         assert active["grid_blocks"] > 0
                         if case == "tiles":
                             assert active["tile_edges"] in (128, 256, 512)
-                            assert data["sssp_sync_version"] == "cooperative_grid_delta16_tiles_v1"
+                            assert (
+                                data["sssp_sync_version"]
+                                == "cooperative_grid_delta16_tiles_v1"
+                            )
                         future = data["sssp_two_bucket"]
                         assert future["used"] and future["additional_device_bytes"] == 0
                         assert 0 <= future["vertices_promoted"] < len(rows)
                         assert data["bucket_rounds"] == expected_buckets
                         if case in ("boundary", "checkpoints") and not src:
                             assert batches >= 4
-                    records.append({
-                        "case": case,
-                        "device": devices[0],
-                        "compact": compact,
-                        "src": src,
-                        "enabled": enabled,
-                        "batches": batches,
-                        "buckets": data["bucket_rounds"],
-                    })
+                    records.append(
+                        {
+                            "case": case,
+                            "device": devices[0],
+                            "compact": compact,
+                            "src": src,
+                            "enabled": enabled,
+                            "batches": batches,
+                            "buckets": data["bucket_rounds"],
+                        }
+                    )
     return records
 
 

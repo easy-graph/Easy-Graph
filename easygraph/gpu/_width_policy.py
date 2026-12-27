@@ -5,6 +5,7 @@ from contextvars import ContextVar
 from math import isfinite
 from numbers import Real
 
+
 DEFAULT = 0.05
 current = ContextVar("eggpu_max_slowdown", default=DEFAULT)
 

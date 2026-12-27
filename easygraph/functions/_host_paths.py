@@ -1,6 +1,7 @@
 """One immutable CPU layout for path queries and centrality."""
 from collections import namedtuple
 
+
 _VIEW = "__eggpu_cpu_centrality"
 _NO_TOPOLOGY = "__eggpu_cpu_no_topology"
 _Layout = namedtuple("_Layout", "generation weight index view labels")
@@ -24,7 +25,8 @@ class _Positions:
 def _snapshot(graph, weight, *, create=True, topology_only=False):
     """Share one checked CSR view between centrality and path queries."""
     from easygraph.classes.directed_graph import DiGraph
-    from easygraph.classes.graph import Graph, _CacheAwareEdgeAttrDict
+    from easygraph.classes.graph import Graph
+    from easygraph.classes.graph import _CacheAwareEdgeAttrDict
 
     if (
         type(graph) not in (Graph, DiGraph)

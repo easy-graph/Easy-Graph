@@ -1,13 +1,19 @@
 """Price the row ranges and label exchanges of partitioned native WCC."""
 
 import os
+
 from bisect import bisect_right
-from itertools import accumulate, chain, combinations
+from itertools import accumulate
+from itertools import chain
+from itertools import combinations
 
 import numpy as np
 
 from ._frozen_run import FrozenGraph
-from ._planner import _pair, _speed, _subsets
+from ._planner import _pair
+from ._planner import _speed
+from ._planner import _subsets
+
 
 _MAX_ARCS = (1 << 31) - 1
 
@@ -30,7 +36,9 @@ class Layout:
             # Match PreparedGraph's label order, including isolates and loops.
             adj = self.graph.adj
             degrees = (len(adj[u]) for u in self.graph.nodes)
-            self.offsets = np.fromiter(chain((0,), degrees), dtype=np.int64, count=p.nodes + 1)
+            self.offsets = np.fromiter(
+                chain((0,), degrees), dtype=np.int64, count=p.nodes + 1
+            )
             np.cumsum(self.offsets, out=self.offsets)
         if small and self.columns is None:
             if p.compact:
@@ -49,7 +57,9 @@ class Layout:
                 self.offsets = list(accumulate(map(len, rows), initial=0))
                 self.columns = list(chain.from_iterable(rows))
         cuts = _partition_cuts(self.offsets, width, self.partition)
-        arcs = [int(self.offsets[b]) - int(self.offsets[a]) for a, b in zip(cuts, cuts[1:])]
+        arcs = [
+            int(self.offsets[b]) - int(self.offsets[a]) for a, b in zip(cuts, cuts[1:])
+        ]
         return cuts, arcs
 
     def _routes(self, cuts, payload):
@@ -58,7 +68,7 @@ class Layout:
         sends = [0] * (len(cuts) - 1)
         traffic = {}
         for i, (a, b) in enumerate(zip(cuts, cuts[1:])):
-            columns = self.columns[self.offsets[a]:self.offsets[b]]
+            columns = self.columns[self.offsets[a] : self.offsets[b]]
             remote = [v for v in columns if not a <= v < b]
             crossing.append(len(remote))
             targets = set(remote)
@@ -165,7 +175,10 @@ class Layout:
         }
         direct = {pair: route[1] for pair, route in routes.items()}
         staged = {
-            (a, b): (rate if path == "host staging" else _pair(cards[a], cards[b], None)[1]) / 2
+            (a, b): (
+                rate if path == "host staging" else _pair(cards[a], cards[b], None)[1]
+            )
+            / 2
             for (a, b), (path, rate, _) in routes.items()
         }
         ordered = sorted(cards, key=lambda k: (-speed[k], k))

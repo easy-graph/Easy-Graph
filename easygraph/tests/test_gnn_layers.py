@@ -1,7 +1,8 @@
 from unittest.mock import patch
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 
 torch = pytest.importorskip("torch")
@@ -92,7 +93,12 @@ def test_setgnn_attention_weights_and_mask():
     with torch.random.fork_rng(devices=[]):
         torch.random.default_generator.manual_seed(7)
         model = _setgnn(
-            2, MLP_hidden=8, heads=2, LearnMask=True, norm=torch.ones(2), self_loop=False
+            2,
+            MLP_hidden=8,
+            heads=2,
+            LearnMask=True,
+            norm=torch.ones(2),
+            self_loop=False,
         )
     x = torch.tensor([[1.0], [3.0], [5.0], [7.0]])
     data = {"features": x, "edge_list": [[0, 2]]}

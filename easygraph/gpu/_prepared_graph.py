@@ -12,6 +12,7 @@ from easygraph._state_tracking import subscribe
 from . import _lazy_exports
 from ._cooperative_cuda import UnsupportedInput
 
+
 # DeviceViews never applies a sparse patch larger than 2**20 int32 positions.
 _PATCH_BYTES = 4 << 20
 
@@ -84,12 +85,16 @@ def _double_weight(value, order):
         1, order
     ):
         return float(value)
-    raise _UnsupportedWeight("Edge weights require arithmetic outside the GPU FP64 range")
+    raise _UnsupportedWeight(
+        "Edge weights require arithmetic outside the GPU FP64 range"
+    )
 
 
 def _bulk_adjacency(graph):
     if getattr(graph, "_eggpu_bulk_csr", False):
-        from easygraph.classes._csr_view import BulkDiGraph, BulkGraph, _Adjacency
+        from easygraph.classes._csr_view import BulkDiGraph
+        from easygraph.classes._csr_view import BulkGraph
+        from easygraph.classes._csr_view import _Adjacency
         from easygraph.classes.eggpu_bulk_graph import EGGPUBulkGraph
 
         # Subclasses may supply different labels or public edge mappings.
@@ -141,7 +146,8 @@ class PreparedGraph:
             self._patches = bytearray() if storage is not None else None
         if not self.native:
             subscribe(
-                original, self._observe,
+                original,
+                self._observe,
                 group_limit=None if self.compact else self._edit_limit,
             )
         self._set_nodes()
@@ -316,7 +322,9 @@ class PreparedGraph:
 
     def _refresh_columns(self, dirty, patches, *, byte_rank=False):
         if self.storage is not None:
-            self.storage.invalidate_weights(self.key, dirty, patches, byte_rank=byte_rank)
+            self.storage.invalidate_weights(
+                self.key, dirty, patches, byte_rank=byte_rank
+            )
         self._host = {k: v for k, v in self._host.items() if k[0] not in dirty}
         # Do not modify an array returned by an earlier request. For a sparse
         # edit a contiguous copy is cheaper than gathering every CSR weight.
@@ -559,7 +567,9 @@ class PreparedGraph:
                 key = (weight, "native_edge_values")
                 if key not in self._host:
                     column = (
-                        np.broadcast_to(1.0, u.shape) if weight is None else values[keep]
+                        np.broadcast_to(1.0, u.shape)
+                        if weight is None
+                        else values[keep]
                     )
                     column.setflags(write=False)
                     self._host[key] = column
@@ -571,7 +581,8 @@ class PreparedGraph:
             if weight is None:
                 column = np.broadcast_to(1.0, self._u.shape)
             else:
-                from easygraph.classes.graph import _CacheAwareEdgeAttrDict, _plain_attr_keys
+                from easygraph.classes.graph import _CacheAwareEdgeAttrDict
+                from easygraph.classes.graph import _plain_attr_keys
 
                 native = _native()
                 column = (
@@ -586,10 +597,10 @@ class PreparedGraph:
 
                     def values():
                         for i, data in enumerate(self._attrs):
-                            if (
-                                type(data) not in (_CacheAwareEdgeAttrDict, dict)
-                                or not _plain_attr_keys(dict.__iter__(data))
-                            ):
+                            if type(data) not in (
+                                _CacheAwareEdgeAttrDict,
+                                dict,
+                            ) or not _plain_attr_keys(dict.__iter__(data)):
                                 live.append(i)
                             yield _double_weight(data.get(weight, 1), self.n)
 
@@ -626,7 +637,8 @@ class PreparedGraph:
                 self._check_live_weights(weight)
             costs = (
                 self._weights.get(weight)
-                if ordered else self._csr_weights.get((weight, (False, False)))
+                if ordered
+                else self._csr_weights.get((weight, (False, False)))
             )
             if costs is None:
                 return None
@@ -653,7 +665,9 @@ class PreparedGraph:
             if group is None:
                 return None
             costs = None if weight is None else values
-            incoming = group(cols, self._native_sources(ptr), self.n, True, False, costs)
+            incoming = group(
+                cols, self._native_sources(ptr), self.n, True, False, costs
+            )
             if incoming is None:
                 return None
             ptr, cols, values = incoming
@@ -680,8 +694,12 @@ class PreparedGraph:
 
                 # Keep public tie order intact. Re-sort on the first weighted
                 # request instead of retaining costs or a permutation for BFS.
-                data = adj.costs.copy() if weighted else np.zeros(adj.col.size, np.uint8)
-                matrix = csr_matrix((data, adj.col.copy(), adj.row), shape=(self.n, self.n))
+                data = (
+                    adj.costs.copy() if weighted else np.zeros(adj.col.size, np.uint8)
+                )
+                matrix = csr_matrix(
+                    (data, adj.col.copy(), adj.row), shape=(self.n, self.n)
+                )
                 matrix.sort_indices()
                 matrix.indices.flags.writeable = matrix.data.flags.writeable = False
                 if cols is None:
@@ -836,8 +854,10 @@ class RequestGraph:
         weight = self._weight if dependency is ... else dependency
         graph = self._graph
         if (
-            weight is not None and weight is not self._sampled_weight
-            and getattr(graph, "_live_attrs", ()) and weight in graph._weights
+            weight is not None
+            and weight is not self._sampled_weight
+            and getattr(graph, "_live_attrs", ())
+            and weight in graph._weights
         ):
             graph._check_live_weights(weight)
         return weight

@@ -43,7 +43,7 @@ def test_named_source_and_representatives_survive_plan_and_run(named_table):
 
 def test_preserve_embedded_punctuation_and_distinct_ids():
     original = (
-        '\ufeff# note\n\nsource|target|weight\n'
+        "\ufeff# note\n\nsource|target|weight\n"
         '"#a"|a|2\na|A|3\nA|" a "|4\n" a "|"x""y"|7\n'
     )
     for stream in (io.StringIO(original), io.BytesIO(original.encode())):
@@ -90,11 +90,19 @@ def test_named_array_writes_across_multiple_blocks(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "rows",
     [
-        [("x", 1)], [("", "x")], [("x", "  ")], [("x", "a\x00")],
-        [("x", "a\n")], [("x", "a", -1), ("x", "a", 1)],
-        [("a", "b", np.nan)], [("a", "b", np.inf)], [("a", "b", True)],
-        [("a", "b", 2**53)], [("a", "b", 1), ("b", "a")],
-        np.empty((0, 4)), np.ma.array([["x", "y"]], mask=[[1, 0]]),
+        [("x", 1)],
+        [("", "x")],
+        [("x", "  ")],
+        [("x", "a\x00")],
+        [("x", "a\n")],
+        [("x", "a", -1), ("x", "a", 1)],
+        [("a", "b", np.nan)],
+        [("a", "b", np.inf)],
+        [("a", "b", True)],
+        [("a", "b", 2**53)],
+        [("a", "b", 1), ("b", "a")],
+        np.empty((0, 4)),
+        np.ma.array([["x", "y"]], mask=[[1, 0]]),
     ],
 )
 def test_bad_named_inputs_are_rejected(rows):
@@ -142,12 +150,14 @@ def test_reused_row_has_value_semantics():
 
 
 def test_block_boundaries_mixed_weights_and_native_parity(monkeypatch):
-    from easygraph.gpu import _prepared_graph, _text_labels
+    from easygraph.gpu import _prepared_graph
+    from easygraph.gpu import _text_labels
 
     native = _prepared_graph._native()
     fast = getattr(native, "_graph_text_columns", None)
     calls = []
     if fast is not None:
+
         def observe(*args):
             answer = fast(*args)
             calls.append(answer is not None)
@@ -155,9 +165,12 @@ def test_block_boundaries_mixed_weights_and_native_parity(monkeypatch):
 
         monkeypatch.setattr(native, "_graph_text_columns", observe)
     raw = (
-        'source,target,weight\n' + 'é,"a,b",255\n' * 8192
-        + 'e\u0301,é,3e-1\n' * 8191 + '"a,b",é,1.5\n'
-        + 'e\u0301,x, +02\n' + 'x,𠮷,4\n'
+        "source,target,weight\n"
+        + 'é,"a,b",255\n' * 8192
+        + "e\u0301,é,3e-1\n" * 8191
+        + '"a,b",é,1.5\n'
+        + "e\u0301,x, +02\n"
+        + "x,𠮷,4\n"
     )
 
     def parse():
@@ -187,9 +200,17 @@ def test_block_boundaries_mixed_weights_and_native_parity(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "last", [
-        "a,b,1e999", "a,b,-1", "a,b,nan", "a,b,9007199254740992",
-        "a,b,3.4.2", "a,b", "a,\u3000,1", "a,\0,1", '"a\nb",c,2',
+    "last",
+    [
+        "a,b,1e999",
+        "a,b,-1",
+        "a,b,nan",
+        "a,b,9007199254740992",
+        "a,b,3.4.2",
+        "a,b",
+        "a,\u3000,1",
+        "a,\0,1",
+        '"a\nb",c,2',
     ],
 )
 def test_error_in_later_block_is_not_hidden(last):

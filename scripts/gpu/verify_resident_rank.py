@@ -9,8 +9,9 @@ import json
 import os
 
 import cpp_easygraph as cpp
-import easygraph as eg
 import numpy as np
+
+import easygraph as eg
 
 
 def verify(devices, policy):

@@ -2,8 +2,9 @@
 
 import math
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 
 torch = pytest.importorskip("torch")

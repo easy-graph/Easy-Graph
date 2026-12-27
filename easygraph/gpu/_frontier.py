@@ -8,23 +8,27 @@ The caller retains the partitioned solver for large or signed inputs.
 """
 
 import os
+
 from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 
-from ._cooperative_cuda import (
-    _SOURCE_ARG,
-    cooperative_blocks,
-    cooperative_grid,
-    drain,
-    host_result,
-    output_array,
-    replicas,
-    upload_vector,
-)
-from ._operations import dense_path_matrix, frontier_workspace, path_depth, source_batch
-from ._transpose import forward, forward_copies
+from ._cooperative_cuda import _SOURCE_ARG
+from ._cooperative_cuda import cooperative_blocks
+from ._cooperative_cuda import cooperative_grid
+from ._cooperative_cuda import drain
+from ._cooperative_cuda import host_result
+from ._cooperative_cuda import output_array
+from ._cooperative_cuda import replicas
+from ._cooperative_cuda import upload_vector
+from ._operations import dense_path_matrix
+from ._operations import frontier_workspace
+from ._operations import path_depth
+from ._operations import source_batch
+from ._transpose import forward
+from ._transpose import forward_copies
+
 
 # Match the CUDA struct with 17 naturally aligned 32-bit signed integers.
 _SOURCES = np.dtype([("count", "i4"), ("ids", "i4", (16,))])
@@ -66,8 +70,13 @@ def _kernel(
         enable_cooperative_groups=True,
     )
     if (
-        integer and weighted and narrow and not (wide or packed or batch)
-        and not bitmap and not direction and lanes == edge_bits == 8
+        integer
+        and weighted
+        and narrow
+        and not (wide or packed or batch)
+        and not bitmap
+        and not direction
+        and lanes == edge_bits == 8
     ):
         from ._bundled_paths import named
 
@@ -481,7 +490,8 @@ def _submit(
     import cupy as cp
 
     n, width = graph.n, len(devices)
-    from . import _bounded_paths, _buckets
+    from . import _bounded_paths
+    from . import _buckets
 
     widen = (
         len(sources) == 1
@@ -503,8 +513,11 @@ def _submit(
     bias = bounds[0] if packed else 0
     pull = None
     local_bfs = (
-        weight is None and dtype == "u4" and not device_rows
-        and len(sources) == width == 1 and n >= 1 << 20
+        weight is None
+        and dtype == "u4"
+        and not device_rows
+        and len(sources) == width == 1
+        and n >= 1 << 20
     )
     group_depth = source_batch(n, len(cols), len(sources), width, weight is not None)
     grouped = group_depth > 1 and min(limits) >= 16

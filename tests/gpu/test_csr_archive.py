@@ -6,6 +6,7 @@ import zipfile
 
 import numpy as np
 import pytest
+
 from scipy import sparse
 
 import easygraph as eg
@@ -237,7 +238,10 @@ def test_w2_updates_on_archives_with_text_and_numeric_ids(local, keep):
         assert len(steps) == 4 and all(s.value is None for s in steps)
         steps = delivered
     assert [(s.graph_index, s.operation, s.generation) for s in steps] == [
-        (0, "bfs", 0), (0, "sssp", 1), (1, "bfs", 0), (0, "sssp", 1)
+        (0, "bfs", 0),
+        (0, "sssp", 1),
+        (1, "bfs", 0),
+        (0, "sssp", 1),
     ]
     np.testing.assert_array_equal(steps[0].value, [0, 1, 1])
     np.testing.assert_array_equal(steps[2].value, [-1, 0])
@@ -251,9 +255,7 @@ def test_w2_updates_on_archives_with_text_and_numeric_ids(local, keep):
 
 def test_archive_preserves_direction_duplicates_and_trailing_isolates(local):
     (local / "edges").write_text("1 2 1\n2 1 3\n")
-    g = eg.gpu.from_edgelist(
-        "edges", directed=False, duplicates="last", num_nodes=5
-    )
+    g = eg.gpu.from_edgelist("edges", directed=False, duplicates="last", num_nodes=5)
     g.save_npz("g.npz")
     h = eg.gpu.from_npz("g.npz")
     assert len(h) == 5 and not h.is_directed() and h.number_of_edges() == 1
@@ -325,12 +327,14 @@ def test_invalid_array_header_is_rejected_before_payload(local):
 def test_save_allows_background_updates_and_discards_stale_file(local, monkeypatch):
     import copy
     import pickle
+
     from concurrent.futures import ThreadPoolExecutor
 
     original = graph()
     g = pickle.loads(pickle.dumps(copy.copy(original)))
     out = local / "snapshot.npz"
     with ThreadPoolExecutor(max_workers=1) as pool:
+
         def edit():
             pool.submit(g.update_weights, [(0, 1, 2.25)]).result(timeout=5)
 

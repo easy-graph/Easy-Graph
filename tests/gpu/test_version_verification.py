@@ -5,9 +5,10 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-import easygraph as eg
 from scripts.gpu import verify_version_storage as versions
 from scripts.gpu import verify_workflows as workflows
+
+import easygraph as eg
 
 
 def ranges(*cuts):
@@ -43,7 +44,9 @@ def test_native_commit_prefixes(csr, monkeypatch):
     base = eg.gpu.from_csr(*csr).prepare(devices=(2, 1, 0))
     layout = versions.partitions(ptr, columns, base.document["partitions"], False)
     edits = [(0, 1, 3.0), (32769, 32770, 4.25), (65535, 19012, 7.6)]
-    actual = cpp.cpp_egmgpu_commit_weights_memory(base._native, "v1", base.updates(edits))
+    actual = cpp.cpp_egmgpu_commit_weights_memory(
+        base._native, "v1", base.updates(edits)
+    )
     expected = weights.copy()
     expected[[0, 524304, -3]] = [3.0, 4.25, 7.6]
     for rank, part in enumerate(layout):
@@ -97,7 +100,11 @@ def test_edited_columns_after_release(csr, digest, route):
         assert v1["weight_overlay_bytes"] == (0 if dense else 36)
         assert v5["weight_overlay_bytes"] == (0 if dense else 84)
         if len(layout) == 4 and digest == "overlay":
-            assert v1["weight_overlay_identity_columns"] == v5["weight_overlay_identity_columns"] == 3
+            assert (
+                v1["weight_overlay_identity_columns"]
+                == v5["weight_overlay_identity_columns"]
+                == 3
+            )
         assert rank["overlay_bytes"] == 84
         replay = len(layout) <= 2 and route == "lease_sparse"
         assert reload["base_and_full_bytes"] == 16 * mib
@@ -109,7 +116,7 @@ def test_edited_columns_after_release(csr, digest, route):
 def test_weighted_update_cannot_report_unit_paths():
     pairs = [workflows.case(True, True, i) for i in range(2)]
     hops = np.array([[0, 1, 1, 2] + [np.inf] * 4])
-    step = eg.gpu.StepResult("sssp", 0, 0, hops, 0., "native", (0,), 1, solver="bfs")
+    step = eg.gpu.StepResult("sssp", 0, 0, hops, 0.0, "native", (0,), 1, solver="bfs")
     workflows.check_step("custom", 1, step, pairs, True)
     with pytest.raises(AssertionError):
         workflows.check_step("w2", 1, step, pairs, True)
@@ -123,9 +130,11 @@ def test_weighted_update_cannot_report_unit_paths():
 def test_wrong_graph_with_matching_distances():
     pairs = [workflows.case(True, True, i) for i in range(3)]
     hops = np.array([0, 1, 1, 2, -1, -1, -1, -1], dtype=np.int32)
-    step = eg.gpu.StepResult("bfs", 0, 0, hops, 0., "native", (0,), 0, solver="bfs")
+    step = eg.gpu.StepResult("bfs", 0, 0, hops, 0.0, "native", (0,), 0, solver="bfs")
     workflows.check_step("w3", 0, step, pairs, True)
     with pytest.raises(AssertionError):
         workflows.check_step("w3", 2, step, pairs, True)
     isolated = np.array([0] + [-1] * 7, dtype=np.int32)
-    workflows.check_step("w3", 2, replace(step, graph_index=1, value=isolated), pairs, True)
+    workflows.check_step(
+        "w3", 2, replace(step, graph_index=1, value=isolated), pairs, True
+    )

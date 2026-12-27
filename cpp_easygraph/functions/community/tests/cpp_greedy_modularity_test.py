@@ -57,7 +57,9 @@ class TestGreedyModularity(unittest.TestCase):
         self.assertSetEqual(flat, set(self.G_simple.nodes))
 
     def test_greedy_weighted(self):
-        communities = cpeg.cpp_greedy_modularity_communities(self.G_weighted.cpp(), weight="weight")
+        communities = cpeg.cpp_greedy_modularity_communities(
+            self.G_weighted.cpp(), weight="weight"
+        )
         self.assertIsInstance(communities, list)
         flat = {node for comm in communities for node in comm}
         self.assertSetEqual(flat, set(self.G_weighted.nodes))
@@ -91,7 +93,9 @@ class TestGreedyModularity(unittest.TestCase):
             for w, expected in ((12, [{0}, {1}]), (12 + 1e-10, [{0, 1}])):
                 with self.subTest(scale=scale, w=w):
                     graph.add_edge(0, 1, weight=w * scale)
-                    self.assertCountEqual(cpeg.cpp_greedy_modularity_communities(graph), expected)
+                    self.assertCountEqual(
+                        cpeg.cpp_greedy_modularity_communities(graph), expected
+                    )
 
     def test_heaviest_leaf_precedes_bridge(self):
         graph = cpeg.Graph()
@@ -99,7 +103,9 @@ class TestGreedyModularity(unittest.TestCase):
         # Only leaf 0 beats the bridge (2, 3). It also becomes the new hub ID.
         for u, v, w in [(2, 0, 4), (2, 1, 1), (2, 3, 4), (3, 4, 2), (2, -1, 0)]:
             graph.add_edge(u, v, weight=w)
-        self.assertEqual(cpeg.cpp_greedy_modularity_communities(graph), [{0, 1, 2}, {3, 4}, {-1}])
+        self.assertEqual(
+            cpeg.cpp_greedy_modularity_communities(graph), [{0, 1, 2}, {3, 4}, {-1}]
+        )
 
     def test_star_scaling(self):
         times = []
@@ -108,7 +114,9 @@ class TestGreedyModularity(unittest.TestCase):
             graph = cpeg.Graph()
             graph.add_edges_from((0, i) for i in range(1, leaves + 1))
             self.assertEqual(detect(graph), [set(range(leaves + 1))])
-            samples = repeat(lambda: detect(graph), timer=process_time, number=3, repeat=3)
+            samples = repeat(
+                lambda: detect(graph), timer=process_time, number=3, repeat=3
+            )
             times.append(min(samples))
         # Eight times as many leaves would require 64x the quadratic updates.
         self.assertLess(times[1], 32 * times[0])
@@ -124,7 +132,9 @@ class TestGreedyModularity(unittest.TestCase):
 
     def test_python_cpp_consistency(self):
         communities_cpp = cpeg.cpp_greedy_modularity_communities(self.G_simple.cpp())
-        communities_py = eg.functions.community.greedy_modularity_communities(self.G_simple)
+        communities_py = eg.functions.community.greedy_modularity_communities(
+            self.G_simple
+        )
 
         self.assertEqual(len(communities_cpp), len(communities_py))
 

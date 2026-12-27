@@ -1,10 +1,11 @@
 """CPU checks for the C++ registries and host plans, without a CUDA driver."""
 
 import os
-from pathlib import Path
 import shlex
 import subprocess
 import tempfile
+
+from pathlib import Path
 
 import pytest
 
@@ -397,41 +398,71 @@ int main(int, char** argv) {
 def executable():
     runtime = Path(__file__).resolve().parents[2] / "gpu_easygraph" / "runtime"
     sources = [
-        "partitioned_device_state.cpp", "partitioned_ego_state.cpp",
-        "partitioned_ego_plan.cpp", "partitioned_host_plan_cache.cpp",
-        "runtime_types.cpp", "shared_device_array_catalog.cpp",
+        "partitioned_device_state.cpp",
+        "partitioned_ego_state.cpp",
+        "partitioned_ego_plan.cpp",
+        "partitioned_host_plan_cache.cpp",
+        "runtime_types.cpp",
+        "shared_device_array_catalog.cpp",
     ]
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         (root / "cuda_runtime_api.h").write_text(_MEMORY, encoding="utf-8")
         (root / "checks.cpp").write_text(_CHECKS, encoding="utf-8")
         if os.name == "nt":
-            command = ["cl", "/EHsc", "/O2", "/I.", "/I" + str(runtime), "/Fe:checks.exe"]
+            command = [
+                "cl",
+                "/EHsc",
+                "/O2",
+                "/I.",
+                "/I" + str(runtime),
+                "/Fe:checks.exe",
+            ]
         else:
             command = shlex.split(os.environ.get("CXX", "c++")) + [
-                "-std=c++11", "-O2", "-pthread", "-I.", "-I", str(runtime), "-o", "checks",
+                "-std=c++11",
+                "-O2",
+                "-pthread",
+                "-I.",
+                "-I",
+                str(runtime),
+                "-o",
+                "checks",
             ]
         subprocess.run(
             command + ["checks.cpp"] + [str(runtime / name) for name in sources],
-            cwd=root, env=dict(os.environ, TMPDIR=folder), check=True, timeout=120,
+            cwd=root,
+            env=dict(os.environ, TMPDIR=folder),
+            check=True,
+            timeout=120,
         )
         yield root / ("checks.exe" if os.name == "nt" else "checks")
 
 
-@pytest.mark.parametrize("case,route,capacity", [
-    ("registry", "persistent_full", "1"), ("registry", "persistent_full", None),
-    ("snapshot", "lazy_sparse_cow", "1"), ("snapshot", "lease_sparse", None),
-    ("ego", "persistent_full", "1"), ("ego", "persistent_full", None),
-    ("plans", "persistent_full", None),
-])
+@pytest.mark.parametrize(
+    "case,route,capacity",
+    [
+        ("registry", "persistent_full", "1"),
+        ("registry", "persistent_full", None),
+        ("snapshot", "lazy_sparse_cow", "1"),
+        ("snapshot", "lease_sparse", None),
+        ("ego", "persistent_full", "1"),
+        ("ego", "persistent_full", None),
+        ("plans", "persistent_full", None),
+    ],
+)
 def test_partition_state(executable, case, route, capacity):
     env = dict(
         os.environ,
-        EGMGPU_WORKSPACE_POLICY="per_view", EGMGPU_SHARED_DEVICE_CACHE_BYTES="4096",
-        EGGPU_DYNAMIC_WEIGHT_ROUTE=route, EGGPU_DENSE_WEIGHT_LEASE="0",
+        EGMGPU_WORKSPACE_POLICY="per_view",
+        EGMGPU_SHARED_DEVICE_CACHE_BYTES="4096",
+        EGGPU_DYNAMIC_WEIGHT_ROUTE=route,
+        EGGPU_DENSE_WEIGHT_LEASE="0",
     )
     if capacity is None:
         env.pop("EGMGPU_PARTITION_STATE_CACHE_ENTRIES", None)
     else:
         env["EGMGPU_PARTITION_STATE_CACHE_ENTRIES"] = capacity
-    subprocess.run([str(executable), case], cwd=executable.parent, env=env, check=True, timeout=20)
+    subprocess.run(
+        [str(executable), case], cwd=executable.parent, env=env, check=True, timeout=20
+    )

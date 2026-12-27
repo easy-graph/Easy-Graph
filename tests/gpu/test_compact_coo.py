@@ -1,10 +1,11 @@
 """Canonical edge columns, isolates, duplicate semantics and cross-backend results."""
-import easygraph as eg
 import numpy as np
 import pytest
 
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import dijkstra
+
+import easygraph as eg
 
 
 def test_endpoint_columns_take_ownership_and_keep_zero_edges():
@@ -252,9 +253,7 @@ def test_ordered_undirected_rows_match_explicit_reverse_arcs(orientation, last):
     if last:
         with pytest.raises(ValueError, match="Duplicate"):
             eg.gpu.from_coo(u, v, costs, **options)
-    g = eg.gpu.from_coo(
-        u, v, costs, duplicates="last" if last else "error", **options
-    )
+    g = eg.gpu.from_coo(u, v, costs, duplicates="last" if last else "error", **options)
     # Expand each input in place. Appending all reverse edges at
     # the end would change which weight wins on a repeated pair.
     ref = eg.gpu.from_coo(

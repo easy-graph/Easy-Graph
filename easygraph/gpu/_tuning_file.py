@@ -5,10 +5,12 @@ import json
 import math
 import os
 import sys
+
 from collections.abc import Mapping
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import time
+
 
 _FORMAT = "easygraph-tuning/1"
 _MAX_BYTES = 4 << 20
@@ -52,7 +54,8 @@ def request_key(key):
 
 def _native_key(graph, prefix):
     from easygraph.classes.directed_graph import DiGraph
-    from easygraph.classes.graph import Graph, _CacheAwareEdgeAttrDict
+    from easygraph.classes.graph import Graph
+    from easygraph.classes.graph import _CacheAwareEdgeAttrDict
     from easygraph.gpu._prepared_graph import _native
 
     if type(graph) not in (Graph, DiGraph):

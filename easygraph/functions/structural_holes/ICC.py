@@ -7,15 +7,16 @@ Reference: https://doi.org/10.1145/2806416.2806431 (Algorithms 1–3).
 """
 
 import operator
-from heapq import nlargest, nsmallest
+
+from heapq import nlargest
+from heapq import nsmallest
 
 from easygraph.functions._node_checks import warn_missing
-from easygraph.functions.structural_holes.AP_Greedy import (
-    _distances,
-    _indexed_rows,
-    _reachable_after_deletion,
-)
+from easygraph.functions.structural_holes.AP_Greedy import _distances
+from easygraph.functions.structural_holes.AP_Greedy import _indexed_rows
+from easygraph.functions.structural_holes.AP_Greedy import _reachable_after_deletion
 from easygraph.utils.decorators import not_implemented_for
+
 
 __all__ = ["ICC", "BICC", "AP_BICC"]
 
@@ -99,6 +100,7 @@ def _select(G, k, K=None, limit=None, *, cuts=False):
 
         def rank(i):
             return _sum_from(G, nodes[i]), i
+
     else:
         count, distances = _distances(rows, per_node=True)
         penalty = len(nodes) ** 3

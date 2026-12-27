@@ -8,8 +8,8 @@ import easygraph as eg
 import easygraph.convert as convert
 
 from easygraph.classes._edge_attr_factory import bind_factory_mapping
-from easygraph.classes.graph import Graph
 from easygraph.classes.graph import _EDITED_ATTRIBUTES
+from easygraph.classes.graph import Graph
 from easygraph.classes.graph import _degree_weight
 from easygraph.utils.exception import EasyGraphError
 
@@ -34,7 +34,9 @@ class _MultiDegree(Mapping):
     def _sum(rows, weight):
         if weight is None:
             return sum(map(len, rows))
-        return sum(_degree_weight(d, weight) for parallel in rows for d in parallel.values())
+        return sum(
+            _degree_weight(d, weight) for parallel in rows for d in parallel.values()
+        )
 
     def _value(self, node, weight):
         graph = self._graph
@@ -295,7 +297,9 @@ class MultiGraph(Graph):
                 self._node.pop(node, None)
             if added:
                 self.cache = cache or {}
-            if pending is not None and pending._has_owner(self._new_edge_attr_dict.__self__):
+            if pending is not None and pending._has_owner(
+                self._new_edge_attr_dict.__self__
+            ):
                 # A shared custom mapping may write one field before rejecting
                 # another. Only notify after the tentative edge is gone.
                 self._clear_cache()
@@ -309,7 +313,8 @@ class MultiGraph(Graph):
         if not data:
             return add(u, v, *key)
         if getattr(add, "__func__", None) in (
-            MultiGraph.add_edge, eg.MultiDiGraph.add_edge
+            MultiGraph.add_edge,
+            eg.MultiDiGraph.add_edge,
         ):
             return self._add_multiedge(u, v, key[0] if key else None, data)
 

@@ -6,9 +6,11 @@ import shutil
 import struct
 import subprocess
 import sys
+
 from pathlib import Path
 
 import pytest
+
 
 CHECK = r"""
 #include "egmgpu_weight_digest.h"

@@ -125,7 +125,10 @@ class PathWindow:
         row.info = info
         if isinstance(row, _PendingCosts):
             producer = row.producer
-            if self.busy.get(row.device) is not producer or producer.follower is not None:
+            if (
+                self.busy.get(row.device) is not producer
+                or producer.follower is not None
+            ):
                 raise RuntimeError("Expected the outstanding BFS traversal")
             producer.follower, row.producer = row, None
             self.followers += 1

@@ -20,7 +20,8 @@ from easygraph._state_tracking import observed as _has_edge_observer
 from easygraph.classes._edge_attr_factory import _FactoryTrackedMixin
 from easygraph.classes._edge_attr_factory import bind_factory_mapping
 from easygraph.classes._state_tracking import notify as _notify_state_mutation
-from easygraph.utils.exception import EasyGraphError, EdgeNotFound
+from easygraph.utils.exception import EasyGraphError
+from easygraph.utils.exception import EdgeNotFound
 from easygraph.utils.sparse import _sorted_coo
 from easygraph.utils.sparse import sparse_dropout
 
@@ -386,7 +387,10 @@ class Graph:
             # Pickling dict.items() would expand the whole range and replay
             # writes before the compact mapping knows its size.
             state["_implicit_nodes"] = (
-                type(self._node), len(self._node), vars(self._node), type(self._node_index)
+                type(self._node),
+                len(self._node),
+                vars(self._node),
+                type(self._node_index),
             )
             del state["_node"], state["_node_index"]
             state["cache"].pop("node_index", None)
@@ -838,7 +842,8 @@ class Graph:
                 else:
                     memo = {}
                     if type(attrs) is _CacheAwareEdgeAttrDict or (
-                        isinstance(attrs, _FactoryTrackedMixin) and isinstance(attrs, dict)
+                        isinstance(attrs, _FactoryTrackedMixin)
+                        and isinstance(attrs, dict)
                     ):
                         # Another property can hold the very same array as
                         # the weight. Only the weight key is excluded.
@@ -1360,14 +1365,21 @@ class Graph:
     def _insert_nodes(self, nodes_for_adding, attr, *, directed):
         # Iterators and observers may query the graph between records.
         stream = _has_edge_observer(self) or type(nodes_for_adding) not in (
-            list, tuple, range, dict, set
+            list,
+            tuple,
+            range,
+            dict,
+            set,
         )
         nodes, adj = self._node, self._adj
         pred = self._pred if directed else None
         inner = self.adjlist_inner_dict_factory
         attrs = self.node_attr_dict_factory
         plain = (
-            not stream and not attr and inner is dict and attrs is dict
+            not stream
+            and not attr
+            and inner is dict
+            and attrs is dict
             and type(nodes) is type(adj) is dict
             and (not directed or type(pred) is dict)
             and (type(self) is Graph or type(self) is eg.DiGraph)
@@ -1501,7 +1513,9 @@ class Graph:
         self._prepare_topology_write()
         change = None
         try:
-            change = self._add_one_edge(u_of_edge, v_of_edge, edge_attr={"weight": weight})
+            change = self._add_one_edge(
+                u_of_edge, v_of_edge, edge_attr={"weight": weight}
+            )
         finally:
             if change is not _EDITED_ATTRIBUTES:
                 self._clear_cache()
@@ -1546,7 +1560,8 @@ class Graph:
     def _build_edge_pairs(self, edges, data):
         """Use the tuple reader with a separate, optional attribute column."""
         if (
-            type(edges) not in (tuple, list) or len(edges) < 64
+            type(edges) not in (tuple, list)
+            or len(edges) < 64
             or (len(edges) < 8192 and "cpp_easygraph" not in sys.modules)
             or (data is not None and type(data) not in (tuple, list))
             or (type(self) is not Graph and type(self) is not eg.DiGraph)
@@ -1575,16 +1590,27 @@ class Graph:
             limit = _group_limit(self) if _has_edge_observer(self) else 0
             if patch is not None and limit is not None:
                 changed = patch(
-                    adj, reverse, edges, data, _CacheAwareEdgeAttrDict,
-                    weakref.ref(self), limit, (),
+                    adj,
+                    reverse,
+                    edges,
+                    data,
+                    _CacheAwareEdgeAttrDict,
+                    weakref.ref(self),
+                    limit,
+                    (),
                 )
                 if changed is not None:
                     return _EdgeChanges(changed)
         if _has_edge_observer(self) or len(edges) < 1024 or before > 4 * len(edges):
             return False
         if not build(
-            nodes, adj, reverse, edges, data,
-            factory(_CacheAwareEdgeAttrDict, weakref.ref(self)), loops,
+            nodes,
+            adj,
+            reverse,
+            edges,
+            data,
+            factory(_CacheAwareEdgeAttrDict, weakref.ref(self)),
+            loops,
         ):
             return False
         if loops:
@@ -1623,14 +1649,18 @@ class Graph:
             if type(change) is _EdgeChanges:
                 _notify_state_mutation(self, change, change.keys())
             return
-        publish_each = _has_edge_observer(self) or self.edge_attr_dict_factory is not dict
+        publish_each = (
+            _has_edge_observer(self) or self.edge_attr_dict_factory is not dict
+        )
         try:
             for i in range(len(edges_for_adding)):
                 try:
                     edge = edges_for_adding[i]
                     data = {} if edges_attr is None else edges_attr[i]
                     if len(edge) != 2:
-                        raise AssertionError("Edge tuple {} must be 2-tuple.".format(edge))
+                        raise AssertionError(
+                            "Edge tuple {} must be 2-tuple.".format(edge)
+                        )
                     change = self._add_one_edge(edge[0], edge[1], data)
                 except Exception as err:
                     print(err)
@@ -1692,7 +1722,10 @@ class Graph:
         new = attrs is None
         if new:
             factory = self.edge_attr_dict_factory
-            if factory is not dict and type(self)._new_edge_attr_dict is Graph._new_edge_attr_dict:
+            if (
+                factory is not dict
+                and type(self)._new_edge_attr_dict is Graph._new_edge_attr_dict
+            ):
                 # Reverse views use the underlying graph's bound factory.
                 owner = getattr(self._new_edge_attr_dict, "__self__", self)
                 return bind_factory_mapping(factory(), owner, *updates)
@@ -1753,7 +1786,10 @@ class Graph:
                     and type(nodes) is type(adj) is type(reverse) is dict
                 )
                 if (
-                    simple and edits and not attr and len(edges) >= 64
+                    simple
+                    and edits
+                    and not attr
+                    and len(edges) >= 64
                     and "cpp_easygraph" in sys.modules
                 ):
                     from ._native_graphs import _cpp
@@ -1762,13 +1798,21 @@ class Graph:
                     limit = _group_limit(self)
                     if patch is not None and limit is not None:
                         changed = patch(
-                            adj, reverse, edges, None, _CacheAwareEdgeAttrDict,
-                            owner, limit, weight_key,
+                            adj,
+                            reverse,
+                            edges,
+                            None,
+                            _CacheAwareEdgeAttrDict,
+                            owner,
+                            limit,
+                            weight_key,
                         )
                         if changed is not None:
                             published = True
                             invalidate()
-                            _notify_state_mutation(self, _EdgeChanges(changed), changed.keys())
+                            _notify_state_mutation(
+                                self, _EdgeChanges(changed), changed.keys()
+                            )
                             return
                 bulk = simple and not stream and not observed and len(edges) >= 1024
                 if bulk and len(nodes) <= 4 * len(edges):
@@ -1819,8 +1863,14 @@ class Graph:
                         factory = getattr(_cpp, "_GraphAttributeFactory", None)
                         if build and factory:
                             done = build(
-                                nodes, adj, reverse, tuple(edges.T), attr, weight_key,
-                                factory(_CacheAwareEdgeAttrDict, owner), loops,
+                                nodes,
+                                adj,
+                                reverse,
+                                tuple(edges.T),
+                                attr,
+                                weight_key,
+                                factory(_CacheAwareEdgeAttrDict, owner),
+                                loops,
                             )
                             if done == len(edges):
                                 return
@@ -2169,7 +2219,8 @@ class Graph:
             del self._node[node_to_remove]
         except KeyError:  # Node not exists in self
             raise EasyGraphError(
-                f"No node {node_to_remove!r} in graph. Use remove_nodes_from to ignore absent nodes."
+                f"No node {node_to_remove!r} in graph. Use remove_nodes_from to ignore"
+                " absent nodes."
             ) from None
         for neighbor in neighbors:  # Remove edges with other nodes
             del adj[neighbor][node_to_remove]
@@ -2204,7 +2255,8 @@ class Graph:
         for node in labels:
             if node not in self._node:
                 raise EasyGraphError(
-                    f"No node {node!r} in graph. Use remove_nodes_from to ignore absent nodes."
+                    f"No node {node!r} in graph. Use remove_nodes_from to ignore absent"
+                    " nodes."
                 )
         self.remove_nodes_from(labels)
 
@@ -2492,8 +2544,10 @@ class Graph:
         multi = self.is_multigraph()
         # Full copies pass dict.fromkeys(nodes). A subset or permutation
         # cannot reuse a feature matrix indexed by the original positions.
-        if not relabel and len(selection) == len(self._node) and all(
-            value is None for value in selection.values()
+        if (
+            not relabel
+            and len(selection) == len(self._node)
+            and all(value is None for value in selection.values())
         ):
             self._copy_features_to(graph)
         # Respect subclass insertion hooks, which can maintain additional state.
@@ -2504,7 +2558,8 @@ class Graph:
                 base = eg.DiGraph if directed else Graph
             cls = type(self)
             if (
-                cls.add_node is not base.add_node or cls.add_edge is not base.add_edge
+                cls.add_node is not base.add_node
+                or cls.add_edge is not base.add_edge
                 or cls._add_one_node is not base._add_one_node
                 or cls._add_one_edge is not base._add_one_edge
             ):
@@ -2561,7 +2616,6 @@ class Graph:
                     dict.update(attrs, data)
                 return attrs
 
-
         def small_row(row):
             # A selected hub can have millions of unselected neighbors.
             # With zero or one match there is no row order to recover.
@@ -2614,6 +2668,7 @@ class Graph:
 
     def _insert_selection(self, graph, selection, relabel, rows):
         """Keep insertion hooks while supporting non-keyword attribute keys."""
+
         def split(attrs, reserved):
             kwargs, rest = {}, {}
             for key, value in attrs.items():
@@ -2625,7 +2680,9 @@ class Graph:
 
         directed = self.is_directed()
         multi = self.is_multigraph()
-        avoid = ("u_for_edge", "v_for_edge", "key") if multi else ("u_of_edge", "v_of_edge")
+        avoid = (
+            ("u_for_edge", "v_for_edge", "key") if multi else ("u_of_edge", "v_of_edge")
+        )
         for u, new in selection.items():
             node = new if relabel else u
             attrs, rest = split(self._node[u], ("node_for_adding",))

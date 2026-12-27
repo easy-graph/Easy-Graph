@@ -2,8 +2,9 @@ import random
 
 from collections import defaultdict
 
-import easygraph as eg
 import numpy as np
+
+import easygraph as eg
 
 from easygraph.exception import EasyGraphAlgorithmError
 from easygraph.utils import not_implemented_for
@@ -449,7 +450,7 @@ def SelectLabels_HANP(G, node, label_dict, score_dict, degrees, m, threshod):
         neighbor_label = label_dict[neighbor]
         cnt[neighbor_label] += 1
         degree = degrees[neighbor]
-        preference = 0 if degree == 0 and m < 0 else degree ** m
+        preference = 0 if degree == 0 and m < 0 else degree**m
         count[neighbor_label] += (
             score_dict[neighbor_label]
             * preference

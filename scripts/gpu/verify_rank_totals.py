@@ -3,10 +3,14 @@
 import argparse
 import json
 import os
+
 from unittest.mock import patch
+
 import numpy as np
-import easygraph as eg
+
 from scipy.sparse import csr_matrix
+
+import easygraph as eg
 
 
 def suite(ids, route, storage):

@@ -26,11 +26,11 @@ def _host(graph, name, build):
 
 @lru_cache(maxsize=None)
 def _kernel(name):
+    from pathlib import Path
+
     import cupy as cp
 
     from ._cooperative_cuda import centrality_source
-
-    from pathlib import Path
 
     frontier = (
         Path(__file__).with_name("_centrality_frontier.cuh").read_text(encoding="utf-8")
@@ -168,7 +168,8 @@ def _binary_ties(offsets, indices, costs=None):
         # Widen before the two directions are added. A pair can sum to 510.
         data = (
             np.broadcast_to(np.uint8(1), indices.shape)
-            if costs is None else costs.astype(np.uint16)
+            if costs is None
+            else costs.astype(np.uint16)
         )
         graph = csr_matrix((data, indices, offsets), shape=(n, n))
         if graph.diagonal().any():
@@ -426,7 +427,11 @@ def _unit_ego_index(cp, graph, d, data, offsets, kernel):
 
     def build():
         threshold = 256
-        hubs = _host(graph, ("ego_hubs",), lambda: int(np.count_nonzero(np.diff(offsets) >= threshold)))
+        hubs = _host(
+            graph,
+            ("ego_hubs",),
+            lambda: int(np.count_nonzero(np.diff(offsets) >= threshold)),
+        )
         words = hubs * ((n + 31) // 32)
         place = bits = np.uint64(0)
         inverse = cp.empty(n, dtype=cp.float64)
@@ -434,8 +439,18 @@ def _unit_ego_index(cp, graph, d, data, offsets, kernel):
             place = cp.zeros(n + 1, dtype=cp.int32)
             bits = cp.zeros(words, dtype=cp.uint32)
         kernel(
-            ((n + 3) // 4,), (128,),
-            (data[0], data[1], np.int32(n), np.int32(threshold), place, bits, np.int32(hubs), inverse),
+            ((n + 3) // 4,),
+            (128,),
+            (
+                data[0],
+                data[1],
+                np.int32(n),
+                np.int32(threshold),
+                place,
+                bits,
+                np.int32(hubs),
+                inverse,
+            ),
         )
         return place, bits, inverse
 
@@ -579,7 +594,9 @@ def _ego(op, graph, devices, nodes=None, weight=None, metrics=None):
     resident = {}
     if local is None:
         if getattr(graph, "requires_neighborhood", False):
-            raise UnsupportedInput("Selected neighborhood unavailable or exceeds the upload limit")
+            raise UnsupportedInput(
+                "Selected neighborhood unavailable or exceeds the upload limit"
+            )
         if (
             getattr(graph, "compact", False)
             and graph.directed
@@ -603,7 +620,9 @@ def _ego(op, graph, devices, nodes=None, weight=None, metrics=None):
     else:
         host, ids, view_key = local
         if getattr(graph, "solver", None) not in (
-            "ego_resident_slice", "ego_staged_slice", "ego_cached_slice"
+            "ego_resident_slice",
+            "ego_staged_slice",
+            "ego_cached_slice",
         ):
             graph.solver = "ego_neighborhood"
     if ids is None:
@@ -632,12 +651,16 @@ def _ego(op, graph, devices, nodes=None, weight=None, metrics=None):
         shards = _balanced_centres(tiles[-1], devices, rates)
     for d, lo, hi in shards:
         with cp.cuda.Device(d):
-            data = resident[d] if d in resident else graph.device_cache(
-                d,
-                view_key,
-                lambda: tuple(
-                    np.uint64(0) if x is None else cp.asarray(x) for x in host
-                ),
+            data = (
+                resident[d]
+                if d in resident
+                else graph.device_cache(
+                    d,
+                    view_key,
+                    lambda: tuple(
+                        np.uint64(0) if x is None else cp.asarray(x) for x in host
+                    ),
+                )
             )
             output = cp.empty(
                 (len(fields), hi - lo) if fused else hi - lo, dtype=np.float64
@@ -666,13 +689,17 @@ def _ego(op, graph, devices, nodes=None, weight=None, metrics=None):
                     # Both kernels address the same complete selection.
                     selected_ids = cp.asarray(ids)
                     ptr, centers = cp.asarray(tiles[0]), cp.asarray(tiles[1])
-                planes = 3 if "hierarchy" in fields else 2 if "constraint" in fields else 1
+                planes = (
+                    3 if "hierarchy" in fields else 2 if "constraint" in fields else 1
+                )
                 partial = cp.empty(planes * int(groups), dtype=np.float64)
                 index = ()
                 if index_kernel is not None:
                     index = (np.uint64(0),) * 3
                     if ids is None and planes > 1:
-                        index = _unit_ego_index(cp, graph, d, data, host[0], index_kernel)
+                        index = _unit_ego_index(
+                            cp, graph, d, data, host[0], index_kernel
+                        )
                 if groups:
                     kernel(
                         ((int(groups) + 3) // 4,),
@@ -822,7 +849,8 @@ def _check_increments(wide):
 
     index = "long long" if wide else "int"
     return cp.RawKernel(
-        f"using Index = {index};\n" + r"""
+        f"using Index = {index};\n"
+        + r"""
         extern "C" __global__ void check_increments(
             const Index* ptr, const Index* col, const double* cost,
             const double* dist, long long n, int* lost) {
@@ -865,11 +893,14 @@ class _WideDistances:
         import cupy as cp
 
         if costs.dtype != np.float64 or distances.dtype != np.float64:
-            _range_error("GPU betweenness requires double precision for this weight range")
+            _range_error(
+                "GPU betweenness requires double precision for this weight range"
+            )
         if device not in self._reports:
             self._reports[device] = cp.zeros(1, dtype=cp.int32)
         _check_increments(ptr.itemsize == 8)(
-            (min(4096, (self.n + 3) // 4), count), (128,),
+            (min(4096, (self.n + 3) // 4), count),
+            (128,),
             (ptr, col, costs, distances, np.int64(self.n), self._reports[device]),
         )
 
@@ -912,6 +943,7 @@ def _centrality(
         size = n if op == "bc" else 0
         if getattr(graph, "device_output", False):
             import cupy as cp
+
             with cp.cuda.Device(devices[0]):
                 return cp.zeros(size, dtype=cp.float64)
         return np.zeros(size) if getattr(graph, "array_output", False) else [0.0] * size
@@ -951,7 +983,9 @@ def _centrality(
     return scores
 
 
-def _centrality_rows(op, graph, devices, weight, chosen, normalized, endpoints, companion):
+def _centrality_rows(
+    op, graph, devices, weight, chosen, normalized, endpoints, companion
+):
     import cupy as cp
 
     # A caller-owned native session must keep its worker lease from
@@ -1053,6 +1087,7 @@ def _centrality_rows(op, graph, devices, weight, chosen, normalized, endpoints, 
             )
             data = topology
             if not parallel_frontier:
+
                 def upload():
                     values = cp.asarray(
                         weights if weight is not None else np.ones(1), dtype=cp.float64
@@ -1206,6 +1241,7 @@ def run(op, graph, devices, **kw):
     if op in EGO_NAMES or op == "ego_metrics":
         return _ego(op, graph, devices, **kw)
     return _centrality(op, graph, devices, **kw)
+
 
 _CUDA = r"""
 extern "C" __global__ void centrality(const long long* offsets, const long long* cols,

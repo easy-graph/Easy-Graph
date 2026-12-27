@@ -1,13 +1,17 @@
 """Weight visibility across retained CSR queries, without a CUDA runtime."""
 
 import sys
+
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 import easygraph as eg
-from easygraph.gpu import _compact_workflow, _cooperative, _prepared_graph
+
+from easygraph.gpu import _compact_workflow
+from easygraph.gpu import _cooperative
+from easygraph.gpu import _prepared_graph
 
 
 @pytest.mark.parametrize("kind", [eg.Graph, eg.DiGraph])
@@ -64,7 +68,9 @@ def star(request, monkeypatch):
             return (row, 0, 0, 0) if transport else (row, 0)
 
     native = SimpleNamespace(
-        _CompactWorkflow=Layout, _CompactPair=Layout, _compact_snapshot=Layout,
+        _CompactWorkflow=Layout,
+        _CompactPair=Layout,
+        _compact_snapshot=Layout,
         _compact_cooperative=lambda d: True,
     )
     monkeypatch.delitem(sys.modules, "cupy", raising=False)
@@ -92,7 +98,10 @@ def test_overflow_refreshes_costs_without_uploading_topology(star, monkeypatch):
     np.testing.assert_array_equal(final.last("sssp")[0, :4], [0, 8, 7, 12])
     assert layouts[-1] is layouts[0]
     assert final.steps[0].new_input_bytes == 0
-    assert final.cache["patch_bytes"] - first.cache["patch_bytes"] == replicas * graph.size()
+    assert (
+        final.cache["patch_bytes"] - first.cache["patch_bytes"]
+        == replicas * graph.size()
+    )
 
 
 def test_interleaved_bfs_defers_bounded_edits_until_sssp(star):
@@ -124,8 +133,11 @@ def test_forward_and_rank_consume_pending_positions_independently():
     def read(view):
         def build():
             return SimpleNamespace(
-                _device_allocation=(id(view), 64), dtype=np.dtype("u1"), nbytes=64,
-                costs=graph._weight.copy(), factors=np.ones(len(graph)),
+                _device_allocation=(id(view), 64),
+                dtype=np.dtype("u1"),
+                nbytes=64,
+                costs=graph._weight.copy(),
+                factors=np.ones(len(graph)),
             )
 
         def patch(target, positions):

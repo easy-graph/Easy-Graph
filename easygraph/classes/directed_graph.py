@@ -6,13 +6,14 @@ from typing import List
 import easygraph as easygraph
 import easygraph.convert as convert
 
+from easygraph.classes.graph import _EDITED_ATTRIBUTES
 from easygraph.classes.graph import Graph
+from easygraph.classes.graph import _CacheAwareEdgeAttrDict
 from easygraph.classes.graph import _degree_weight
 from easygraph.classes.graph import _link_edge
 from easygraph.classes.graph import _missing_neighbors
-from easygraph.classes.graph import _EDITED_ATTRIBUTES
-from easygraph.classes.graph import _CacheAwareEdgeAttrDict
-from easygraph.utils.exception import EasyGraphError, EdgeNotFound
+from easygraph.utils.exception import EasyGraphError
+from easygraph.utils.exception import EdgeNotFound
 
 
 class DiGraph(Graph):
@@ -674,7 +675,9 @@ class DiGraph(Graph):
         """
         change = None
         try:
-            change = self._add_one_edge(u_of_edge, v_of_edge, edge_attr={"weight": weight})
+            change = self._add_one_edge(
+                u_of_edge, v_of_edge, edge_attr={"weight": weight}
+            )
         finally:
             if change is not _EDITED_ATTRIBUTES:
                 self._clear_cache()
@@ -819,7 +822,8 @@ class DiGraph(Graph):
             del self._node[node_to_remove]
         except KeyError:  # Node not exists in self
             raise EasyGraphError(
-                f"No node {node_to_remove!r} in graph. Use remove_nodes_from to ignore absent nodes."
+                f"No node {node_to_remove!r} in graph. Use remove_nodes_from to ignore"
+                " absent nodes."
             ) from None
         for succ in succs:  # Remove edges start with node_to_remove
             del self._pred[succ][node_to_remove]

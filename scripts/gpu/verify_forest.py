@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+
 from contextlib import contextmanager
 
 import numpy as np
@@ -102,8 +103,11 @@ def check(width, case):
         for name in inputs:
             iterations = None
             for new, wire in (
-                (False, "u32"), (True, "u64"), (True, "auto"),
-                (False, "u64"), (True, "u32"),
+                (False, "u32"),
+                (True, "u64"),
+                (True, "auto"),
+                (False, "u64"),
+                (True, "u32"),
             ):
                 with adaptive(new, wire):
                     answer = s.query(
@@ -126,7 +130,9 @@ def check(width, case):
                 size = 4 if narrow else 8
                 encoded = needed // 8 * size
                 staged = fields["communication_backend"] == "host_staging"
-                required_host = fields["halo_values_per_direction"] * size if staged else 0
+                required_host = (
+                    fields["halo_values_per_direction"] * size if staged else 0
+                )
                 for key, value in (
                     ("wire_format", "u32_exact" if narrow else "u64"),
                     ("wire_value_bytes", size),
@@ -144,23 +150,25 @@ def check(width, case):
                     iterations = fields["iterations"]
                 if iterations != fields["iterations"]:
                     raise AssertionError((iterations, fields["iterations"]))
-                result.append({
-                    "kind": name,
-                    "optimized": new,
-                    "wire": wire,
-                    "physical_transfer_bytes": fields["physical_transfer_bytes"],
-                    "iterations": iterations,
-                    "boundary": fields["boundary_representation"],
-                    "rows": [
-                        {
-                            "edges": row["boundary_edge_count"],
-                            "layout": row["boundary_mode"],
-                            "grouped": row["sparse_row_union"],
-                            "owner_bytes": row["implicit_owner_bytes"],
-                        }
-                        for row in fields["per_device"]
-                    ],
-                })
+                result.append(
+                    {
+                        "kind": name,
+                        "optimized": new,
+                        "wire": wire,
+                        "physical_transfer_bytes": fields["physical_transfer_bytes"],
+                        "iterations": iterations,
+                        "boundary": fields["boundary_representation"],
+                        "rows": [
+                            {
+                                "edges": row["boundary_edge_count"],
+                                "layout": row["boundary_mode"],
+                                "grouped": row["sparse_row_union"],
+                                "owner_bytes": row["implicit_owner_bytes"],
+                            }
+                            for row in fields["per_device"]
+                        ],
+                    }
+                )
     return {"width": width, "case": case, "checks": result}
 
 

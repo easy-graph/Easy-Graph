@@ -2,8 +2,10 @@
 
 import sys
 import warnings
+
 from contextlib import contextmanager
 from functools import lru_cache as _lru_cache
+
 
 __all__ = [
     "HAS_TORCH",
@@ -20,10 +22,10 @@ PYTORCH_INSTALL_URL = "https://pytorch.org/get-started/locally/"
 
 def _emit_notice(*, stacklevel=2):
     warnings.warn(
-        "EasyGraph: PyTorch is not installed for Python "
-        f"{sys.version_info.major}.{sys.version_info.minor}. Core graph "
-        "algorithms and the C++ backend remain available. For PyTorch-based "
-        f"features, install a compatible build using {PYTORCH_INSTALL_URL} and restart Python.",
+        "EasyGraph: PyTorch is not installed for Python"
+        f" {sys.version_info.major}.{sys.version_info.minor}. Core graph algorithms and"
+        " the C++ backend remain available. For PyTorch-based features, install a"
+        f" compatible build using {PYTORCH_INSTALL_URL} and restart Python.",
         UserWarning,
         stacklevel=stacklevel,
     )

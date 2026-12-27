@@ -2,12 +2,14 @@
 
 import os
 import sys
+
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.classes._csr_view import ReadOnlyCSR
 from easygraph.utils import gpu_eggpu_backend as backend
 

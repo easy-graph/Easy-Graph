@@ -1,5 +1,6 @@
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 from easygraph.tests import require_cpp
 from easygraph.tests import script_test_cpp_easygraph
@@ -12,6 +13,8 @@ def test_cpp_easygraph(name, tmp_path, monkeypatch):
     existing = tmp_path / "test.txt"
     existing.write_bytes(b"keep this file")
 
-    tester = script_test_cpp_easygraph.Tester(getattr(eg, name), getattr(eg, name + "C"))
+    tester = script_test_cpp_easygraph.Tester(
+        getattr(eg, name), getattr(eg, name + "C")
+    )
     tester.test()
     assert existing.read_bytes() == b"keep this file"

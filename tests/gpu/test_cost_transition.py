@@ -4,7 +4,10 @@ import numpy as np
 import pytest
 
 import easygraph as eg
-from easygraph.gpu import _cooperative, _native_run, _planner
+
+from easygraph.gpu import _cooperative
+from easygraph.gpu import _native_run
+from easygraph.gpu import _planner
 
 
 def _sample(weights=True):
@@ -88,7 +91,8 @@ def test_native_cost_transition_on_real_devices(stored):
     if _cooperative.cuda_devices_hidden():
         pytest.skip("CUDA devices are hidden")
     cards = [
-        d["device_id"] for d in probe()["devices"]
+        d["device_id"]
+        for d in probe()["devices"]
         if int(d["compute_capability"].split(".")[0]) >= 6
     ]
     if not cards:
@@ -259,7 +263,8 @@ def test_preload_tracks_the_edited_cost_column(monkeypatch, mode):
 def test_native_pinning_follows_the_current_cpu_set():
     from types import SimpleNamespace
 
-    from easygraph.gpu._core import _sssp_request_policy, native_policy
+    from easygraph.gpu._core import _sssp_request_policy
+    from easygraph.gpu._core import native_policy
 
     calls = []
     states = iter([False, True, False])
@@ -273,7 +278,10 @@ def test_native_pinning_follows_the_current_cpu_set():
     for local in (False, True, False):
         actual = _sssp_request_policy(extension, [1, 0], policy)
         assert actual.pinned_placement == ("numa_local" if local else "caller")
-        assert actual.delta == policy.delta and actual.weight_encoding == policy.weight_encoding
+        assert (
+            actual.delta == policy.delta
+            and actual.weight_encoding == policy.weight_encoding
+        )
         assert policy.pinned_placement == "numa_local"
         if not local:
             assert _sssp_request_policy(extension, [1, 0], actual) is actual

@@ -40,7 +40,9 @@ def test_bulk_direction_check_before_compact_dispatch(loader, monkeypatch):
 @pytest.mark.parametrize("weighted", [True, False])
 def test_snapshot_inputs_own_their_rows(loader, directed, weighted):
     row, col, w = _data(directed)
-    g = loader(row, col, directed=directed, weights=w if weighted else None, weight_key="cost")
+    g = loader(
+        row, col, directed=directed, weights=w if weighted else None, weight_key="cost"
+    )
     row[:] = col[:] = w[:] = 0
     assert len(g) == g.number_of_nodes() == 4
     assert list(g) == list(g.nodes) == [0, 1, 2, 3]
@@ -89,18 +91,32 @@ def test_snapshot_inputs_own_their_rows(loader, directed, weighted):
 
 
 @pytest.mark.parametrize("directed", [True, False])
-def test_file_queries_cannot_switch_to_a_different_generation(loader, tmp_path, directed):
+def test_file_queries_cannot_switch_to_a_different_generation(
+    loader, tmp_path, directed
+):
     row, col, w = _data(directed)
     paths = [tmp_path / name for name in ("row", "dest", "cost")]
     for data, file in zip((row, col, w), paths):
         data.tofile(file)
     meta = tmp_path / "meta.json"
-    meta.write_text(json.dumps(dict(
-        format="eggpu-csr-v1", node_labels="zero_based_contiguous",
-        num_nodes=4, num_entries=len(col), directed=directed,
-        offsets_path="row", offset_dtype="int32", indices_path="dest", index_dtype="int32",
-        weights_path="cost", weight_key="cost", weight_dtype="float64",
-    )))
+    meta.write_text(
+        json.dumps(
+            dict(
+                format="eggpu-csr-v1",
+                node_labels="zero_based_contiguous",
+                num_nodes=4,
+                num_entries=len(col),
+                directed=directed,
+                offsets_path="row",
+                offset_dtype="int32",
+                indices_path="dest",
+                index_dtype="int32",
+                weights_path="cost",
+                weight_key="cost",
+                weight_dtype="float64",
+            )
+        )
+    )
     g = eg.read_eggpu_csr(meta)
     for file in paths:
         file.unlink()
@@ -147,11 +163,13 @@ def test_ambiguous_bulk_rows_fail_before_use(loader):
         loader(np.array([0, 1, 1], "i4"), np.array([1], "i4"))
     with pytest.raises(ValueError, match="reverse weights"):
         loader(
-            np.array([0, 1, 2], "i4"), np.array([1, 0], "i4"),
+            np.array([0, 1, 2], "i4"),
+            np.array([1, 0], "i4"),
             weights=np.array([0, 1], "f8"),
         )
     g = loader(
-        np.array([0, 1, 2], "i4"), np.array([1, 0], "i4"),
+        np.array([0, 1, 2], "i4"),
+        np.array([1, 0], "i4"),
         weights=np.array([0, 0], "f8"),
     )
     with pytest.raises(TypeError):
@@ -161,15 +179,21 @@ def test_ambiguous_bulk_rows_fail_before_use(loader):
     assert g.number_of_edges() == 1 and g.size("weight") == 0
 
 
-@pytest.mark.parametrize("name", ["lower_E", "upper_E", "forward_E", "degree", "weights"])
+@pytest.mark.parametrize(
+    "name", ["lower_E", "upper_E", "forward_E", "degree", "weights"]
+)
 def test_projection_bounds_are_checked_even_without_full_validation(loader, name):
     v = np.array([0, 1, 1], "i4")
     e = np.array([1], "i4")
     proposal = dict(
         unique_edge_count=1,
         degree=np.ones(2, "i4"),
-        lower_V=np.array([0, 0, 1], "i4"), lower_E=np.array([0], "i4"),
-        upper_V=v, upper_E=e, forward_V=v, forward_E=e,
+        lower_V=np.array([0, 0, 1], "i4"),
+        lower_E=np.array([0], "i4"),
+        upper_V=v,
+        upper_E=e,
+        forward_V=v,
+        forward_E=e,
     )
     if name == "weights":
         proposal[name] = np.array([np.nan])

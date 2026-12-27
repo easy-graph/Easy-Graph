@@ -4,11 +4,16 @@ import numpy as np
 import pytest
 
 import easygraph as eg
-from easygraph.gpu import Device, Inventory
+
+from easygraph.gpu import Device
+from easygraph.gpu import Inventory
 from easygraph.gpu import _cooperative as engine
 from easygraph.gpu._native import _rank_parameters
-from easygraph.gpu._native_run import _patch, _prepare, _requests
-from easygraph.gpu._pipeline import _compile, _expand
+from easygraph.gpu._native_run import _patch
+from easygraph.gpu._native_run import _prepare
+from easygraph.gpu._native_run import _requests
+from easygraph.gpu._pipeline import _compile
+from easygraph.gpu._pipeline import _expand
 
 
 def graph(directed=True):
@@ -29,10 +34,12 @@ def test_preview_preserves_scope_and_commits_nothing(monkeypatch):
         plan = preview((g, other), "w2", updates=[[("a", "b", 9)], []], output="array")
         assert all(s.devices == (7, 4) for s in plan.steps)
         assert plan.per_device_limit == 401
-        assert (
-            [(s.graph_index, s.operation) for s in plan.steps]
-            == [(0, "bfs"), (0, "sssp"), (1, "bfs"), (0, "sssp")]
-        )
+        assert [(s.graph_index, s.operation) for s in plan.steps] == [
+            (0, "bfs"),
+            (0, "sssp"),
+            (1, "bfs"),
+            (0, "sssp"),
+        ]
         assert plan.retained_array_bytes == 2 * 4 * (4 + 8 + 4 + 8)
         assert plan.updates_per_cycle == (1, 0)
         assert preview(g, output="array", keep="last").retained_array_bytes == 32

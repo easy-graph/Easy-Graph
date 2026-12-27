@@ -8,7 +8,9 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu._manifest_signatures import sign
+
 
 cpp = pytest.importorskip("cpp_easygraph")
 pytestmark = pytest.mark.skipif(
@@ -40,11 +42,15 @@ def commit(parent, num, edits, scheme="overlay"):
 def independent(base, values):
     idx = np.flatnonzero(base.view("u8") != values.view("u8"))
     anchor = hashlib.sha256(base).hexdigest()
-    encoded = b"".join([
-        b"EGGPU-weights-f64-overlay-v1:", anchor.encode("ascii"),
-        struct.pack("<QQ", base.nbytes, len(idx)),
-        idx.astype("<i4").tobytes(), values[idx].astype("<f8").tobytes(),
-    ])
+    encoded = b"".join(
+        [
+            b"EGGPU-weights-f64-overlay-v1:",
+            anchor.encode("ascii"),
+            struct.pack("<QQ", base.nbytes, len(idx)),
+            idx.astype("<i4").tobytes(),
+            values[idx].astype("<f8").tobytes(),
+        ]
+    )
     return anchor, hashlib.sha256(encoded).hexdigest(), len(encoded)
 
 
@@ -57,7 +63,7 @@ def test_sparse_merge_restore_fork_and_signed_zero():
     for i in range(10):
         ids = rng.choice(len(base) - 2, 183, replace=False) + 1
         edits = [(0, int(j), float(j % 97 + i) + 0.5) for j in ids]
-        edits.extend([(0, 0, -0.0 if i % 2 == 0 else 0.0), (0, len(base)-1, 1.25)])
+        edits.extend([(0, 0, -0.0 if i % 2 == 0 else 0.0), (0, len(base) - 1, 1.25)])
         values[[row[1] for row in edits]] = [row[2] for row in edits]
         expected_base, digest, size = independent(base, values)
         result = commit(parent, i, edits)
@@ -72,18 +78,25 @@ def test_sparse_merge_restore_fork_and_signed_zero():
         parent = result["graph"]
         assert parent.partition(0).weight_digest_scheme == "f64-overlay-v1"
         np.testing.assert_array_equal(
-            np.asarray(parent.partition(0).weights_float64).view("u8"), values.view("u8")
+            np.asarray(parent.partition(0).weights_float64).view("u8"),
+            values.view("u8"),
         )
 
     idx = np.flatnonzero(base.view("u8") != values.view("u8"))
-    fork = commit(prepared._native, 21, [(0, int(j), float(values[j])) for j in idx[::-1]])
+    fork = commit(
+        prepared._native, 21, [(0, int(j), float(values[j])) for j in idx[::-1]]
+    )
     assert fork["view_signature"] == result["view_signature"]
     unchanged = commit(parent, 22, [(0, 0, 0.0)])
     assert unchanged["weight_overlay_identity_bytes"] == 0
     assert unchanged["weight_bytes_hashed"] == 0
     assert unchanged["view_signature"] == result["view_signature"]
     restored = commit(parent, 23, [(0, int(j), float(base[j])) for j in idx])
-    assert restored["weight_bytes_hashed"] == restored["weight_overlay_identity_bytes"] == 0
+    assert (
+        restored["weight_bytes_hashed"]
+        == restored["weight_overlay_identity_bytes"]
+        == 0
+    )
     assert restored["partitions"][0]["digest_scheme"] == "flat"
     assert restored["view_signature"] == prepared.document["view"]["signature"]
     assert parent.partition(0).weights_sha256 == digest
@@ -96,16 +109,24 @@ def test_mixed_partitions_and_mode_roundtrip(monkeypatch):
     root = p._native
     first = commit(root, 1, [(0, 8, 1.5)])
     second = commit(first["graph"], 2, [(1, 9, 2.5)])
-    assert [r["digest_scheme"] for r in first["partitions"]] == ["f64-overlay-v1", "flat"]
+    assert [r["digest_scheme"] for r in first["partitions"]] == [
+        "f64-overlay-v1",
+        "flat",
+    ]
     assert second["weight_overlay_identity_columns"] == 2
-    assert second["weight_overlay_identity_bytes"] == first["weight_overlay_identity_bytes"]
+    assert (
+        second["weight_overlay_identity_bytes"]
+        == first["weight_overlay_identity_bytes"]
+    )
     flat = cpp.cpp_egmgpu_commit_weights_memory(second["graph"], "flat", [(1, 9, 2.5)])
     assert flat["weight_bytes_hashed"] == data.nbytes
     assert flat["commit_digest"] == "flat"
     assert flat["weight_overlay_identity_columns"] == 0
     for i, part in enumerate(np.split(data, 2)):
-        part[8+i] = 1.5+i
-        assert flat["partitions"][i]["weight_sha256"] == hashlib.sha256(part).hexdigest()
+        part[8 + i] = 1.5 + i
+        assert (
+            flat["partitions"][i]["weight_sha256"] == hashlib.sha256(part).hexdigest()
+        )
     back = commit(flat["graph"], 3, [(1, 9, 2.5)])
     assert back["view_signature"] == second["view_signature"]
     monkeypatch.setenv("EGGPU_HOST_SNAPSHOT_STORAGE", "deep")
@@ -120,8 +141,8 @@ def test_dense_detach_then_new_anchor_and_invalid_packets():
     p = g.prepare(graph_id="start", devices=(0,))
     prev = commit(p._native, 1, [(0, 1, 1.5)])["graph"]
     values[1] = 1.5
-    dense = [(0, i, 4.125) for i in range(5, 5 + len(values)//256 + 1)]
-    values[5:5 + len(dense)] = 4.125
+    dense = [(0, i, 4.125) for i in range(5, 5 + len(values) // 256 + 1)]
+    values[5 : 5 + len(dense)] = 4.125
     result = commit(prev, 2, dense)
     flat = hashlib.sha256(values).hexdigest()
     assert result["partitions"][0]["weight_sha256"] == flat
@@ -129,7 +150,11 @@ def test_dense_detach_then_new_anchor_and_invalid_packets():
     anchor = result["graph"]
     with pytest.raises(ValueError, match="commit_digest"):
         commit(anchor, 3, [(0, 1, 2.5)], "other")
-    for edits in ([(0, 1, 3.), (0, 1, 2.)], [(0, len(values), 4.)], [(0, 1, np.nan)]):
+    for edits in (
+        [(0, 1, 3.0), (0, 1, 2.0)],
+        [(0, len(values), 4.0)],
+        [(0, 1, np.nan)],
+    ):
         with pytest.raises((IndexError, ValueError)):
             commit(anchor, 3, edits)
     valid = commit(anchor, 3, [(0, 1, 2.5)])
@@ -142,7 +167,9 @@ def test_dense_detach_then_new_anchor_and_invalid_packets():
     weights = doc["partitions"][0]["files"]["weights"]
     weights["sha256"] = valid["partitions"][0]["weight_sha256"]
     weights["digest_scheme"] = "f64-overlay-v1"
-    assert sign(doc) == tuple(valid[k] for k in ("topology_sha256", "weight_sha256", "view_signature"))
+    assert sign(doc) == tuple(
+        valid[k] for k in ("topology_sha256", "weight_sha256", "view_signature")
+    )
     weights["digest_scheme"] = "future"
     with pytest.raises(ValueError, match="identity"):
         sign(doc)

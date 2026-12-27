@@ -84,11 +84,18 @@ def test_each_input_resolves_the_same_spelling_in_its_own_order(stops, tmp_path)
     a, b = names.index("001"), list(labels).index(-11)
     x, y = names.index("1"), list(labels).index(1)
     run = eg.gpu.run(
-        (first, second), "w2", graph_sources=(a, b), output="array",
-        updates=[[(a, x, 0.25)]], cycles=1,
+        (first, second),
+        "w2",
+        graph_sources=(a, b),
+        output="array",
+        updates=[[(a, x, 0.25)]],
+        cycles=1,
     )
     assert [(s.graph_index, s.operation) for s in run.steps] == [
-        (0, "bfs"), (0, "sssp"), (1, "bfs"), (0, "sssp")
+        (0, "bfs"),
+        (0, "sssp"),
+        (1, "bfs"),
+        (0, "sssp"),
     ]
     before, changed, other, repeat = run.steps
     assert before.value[x] == other.value[y] == 1
@@ -102,8 +109,11 @@ def test_text_weight_changes_reach_each_callback(tmp_path):
     start = ids.index("001")
     seen = []
     graph.run(
-        "q3", source=start, updates=[[], [(start, ids.index("a"), 1)]],
-        keep="none", on_step=seen.append,
+        "q3",
+        source=start,
+        updates=[[], [(start, ids.index("a"), 1)]],
+        keep="none",
+        on_step=seen.append,
     )
     assert [s.cycle for s in seen] == [0] * 4 + [1] * 4
     assert [s.value.max() for s in seen if s.operation == "sssp"] == [3, 2]

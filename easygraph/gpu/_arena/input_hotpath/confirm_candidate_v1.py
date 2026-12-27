@@ -6,7 +6,7 @@ from easygraph.gpu._arena.sssp_ieee_session_v3 import install_device_delta
 def detach_ieee_hooks(session):
     # Instance-bound methods otherwise form a self-reference cycle. Release
     # only this installer's hooks after the normal charged session close.
-    for name in ('_query_columns', '_pre_ieee_query_columns'):
+    for name in ("_query_columns", "_pre_ieee_query_columns"):
         session.__dict__.pop(name, None)
 
 

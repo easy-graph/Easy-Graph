@@ -151,7 +151,9 @@ def hybrid(cpp_method_name):
                     return cpp_method(G, *args, **kwargs)
                 import warnings
 
-                warnings.warn(f"{cpp_method_name} is unavailable. Using Python.", stacklevel=2)
+                warnings.warn(
+                    f"{cpp_method_name} is unavailable. Using Python.", stacklevel=2
+                )
             return py_method(G, *args, **kwargs)
 
         return method

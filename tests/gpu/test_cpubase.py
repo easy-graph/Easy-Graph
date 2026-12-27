@@ -3,12 +3,14 @@
 import csv
 import io
 import math
+
 from collections import OrderedDict
 
 import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.functions._host_paths import _snapshot
 from easygraph.gpu import _prepared_graph
 
@@ -22,7 +24,7 @@ def test_rank_preserves_each_mirrored_component():
     u = np.r_[np.zeros(d + 1, "i4"), np.arange(1, side)]
     v = np.r_[np.arange(d + 1), np.repeat([d + 1, d + 2], d // 2), 0, 0]
     w = np.ones(len(u))
-    w[1:d + 1] = 2.0 ** -54
+    w[1 : d + 1] = 2.0**-54
     g = eg.gpu.from_coo(
         np.r_[u, n - 1 - u[::-1]], np.r_[v, n - 1 - v[::-1]], np.r_[w, w[::-1]]
     )
@@ -183,7 +185,9 @@ def test_integer_costs_cannot_round_a_longer_path_into_a_tie(dtype):
         chain = np.array([0, 1, 2, 2], "i4")
         costs = np.array([2**52, 2**52], dtype)
         view = build(chain, col[:2], costs, True)
-        np.testing.assert_array_equal(view.distances(0, True, False), [0, 2**52, 2**53])
+        np.testing.assert_array_equal(
+            view.distances(0, True, False), [0, 2**52, 2**53]
+        )
         costs[1] = 2**52 + 1
         with pytest.raises(ValueError, match="exact FP64"):
             build(chain, col[:2], costs, True)

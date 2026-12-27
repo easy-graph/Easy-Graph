@@ -7,7 +7,9 @@ the shortcut. Inherited updates publish ordinary PreparedState instances and
 retain their existing update/rebuild semantics.
 """
 from time import perf_counter
+
 import numpy as np
+
 from easygraph.gpu._arena.input_hotpath.csr_session_v4 import DemandState
 
 
@@ -19,15 +21,16 @@ def segmented_sums(row, values):
     if starts.size:
         # Updates also materialize sums for shortest paths. Only weighted
         # PageRank needs finite row totals and checks them before execution.
-        with np.errstate(over='ignore'):
-            result[nonempty] = np.add.reduceat(values[:int(row[-1])], starts,
-                                              dtype=np.float64)
+        with np.errstate(over="ignore"):
+            result[nonempty] = np.add.reduceat(
+                values[: int(row[-1])], starts, dtype=np.float64
+            )
     return result
 
 
 class SegmentedDemandState(DemandState):
     def __getattr__(self, name):
-        if name != 'sums':
+        if name != "sums":
             return super().__getattr__(name)
         started = perf_counter()
         value = segmented_sums(self.outgoing.row, self.values)

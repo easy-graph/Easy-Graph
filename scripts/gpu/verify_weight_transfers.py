@@ -4,10 +4,12 @@ import argparse
 import hashlib
 import json
 
-import easygraph as eg
 import numpy as np
+
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
+
+import easygraph as eg
 
 
 def require(ok, why):
@@ -203,8 +205,14 @@ def verify_workflow(ids):
     g = eg.gpu.from_csr(row, col, cost)
     expected = dijkstra(csr_matrix((cost, col, row), shape=(n, n)), indices=0)
     answer = eg.gpu.run(
-        g, ["sssp"], backend="native", devices=ids, cycles=4,
-        cache_bytes=0, transfer_cache_bytes=4 << 20, source=0,
+        g,
+        ["sssp"],
+        backend="native",
+        devices=ids,
+        cycles=4,
+        cache_bytes=0,
+        transfer_cache_bytes=4 << 20,
+        source=0,
         output="array",
     )
     require(len(answer.steps) == 4, "wrong step count")
@@ -231,7 +239,9 @@ def verify_workflow(ids):
         require(count == answer.cache.get(key), (key, count, answer.cache))
         if key == "peak_transfer_cache_bytes":
             samples = [s.transfer_cache_bytes for s in answer.steps]
-            require(samples == [0, len(col)//2, len(col)//2, len(col)//2], samples)
+            require(
+                samples == [0, len(col) // 2, len(col) // 2, len(col) // 2], samples
+            )
         else:
             require(count == sum(getattr(step, key) or 0 for step in answer.steps), key)
     return {"devices": ids, "case": "workflow", "counters": totals}
@@ -245,7 +255,10 @@ def main():
         for mode in ("off", "short", "fractional", "exact"):
             record = verify(tuple(range(count)), mode)
             print(json.dumps(record, allow_nan=False), flush=True)
-        print(json.dumps(verify_workflow(tuple(range(count))), allow_nan=False), flush=True)
+        print(
+            json.dumps(verify_workflow(tuple(range(count))), allow_nan=False),
+            flush=True,
+        )
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ import argparse
 import json
 
 import numpy as np
+
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
@@ -49,7 +50,10 @@ def reference(graph, part, total, weighted):
 
 
 def check(cp, device, require):
-    from easygraph.gpu import _bounded_paths, _buckets, _bundled_paths, _frontier
+    from easygraph.gpu import _bounded_paths
+    from easygraph.gpu import _buckets
+    from easygraph.gpu import _bundled_paths
+    from easygraph.gpu import _frontier
     from easygraph.gpu._cooperative_cuda import cooperative_grid
 
     graph = fixture()
@@ -59,7 +63,8 @@ def check(cp, device, require):
     incoming = (cp.asarray(reverse.indptr), cp.asarray(reverse.indices), np.uint64(0))
     expected = {
         (part, total, w): reference(graph, part, total, w)
-        for part, total in ((0, 1), (0, 2), (1, 2)) for w in (False, True)
+        for part, total in ((0, 1), (0, 2), (1, 2))
+        for w in (False, True)
     }
     counts = {"symbols": 0, "bundled": 0, "checks": 0, "device": device}
 
@@ -78,10 +83,20 @@ def check(cp, device, require):
                 blocks = cooperative_grid(engine, 4, 2)
                 out = cp.empty(n, dtype=cp.float64 if weighted else cp.uint32)
                 work = cp.full(words + 32, -7, dtype=cp.int32)
-                engine((blocks,), (128,), (
-                    *args, out, work[16:-16], np.int32(n), np.int32(0),
-                    np.int32(part), np.int32(total), *map(np.uint32, extra),
-                ))
+                engine(
+                    (blocks,),
+                    (128,),
+                    (
+                        *args,
+                        out,
+                        work[16:-16],
+                        np.int32(n),
+                        np.int32(0),
+                        np.int32(part),
+                        np.int32(total),
+                        *map(np.uint32, extra),
+                    ),
+                )
                 got = out.get().astype(float)
                 if not weighted:
                     got[got == 2**32 - 1] = np.inf
@@ -90,9 +105,14 @@ def check(cp, device, require):
                 counts["checks"] += 1
 
     for bitmap, lanes, bits, pull in (
-        (0, 8, 8, 0), (1, 4, 6, 0), (1, 4, 6, 1),
-        (1, 2, 6, 0), (1, 2, 6, 1), (1, 8, 7, 1),
-        (1, 4, 5, 0), (1, 8, 8, 1),
+        (0, 8, 8, 0),
+        (1, 4, 6, 0),
+        (1, 4, 6, 1),
+        (1, 2, 6, 0),
+        (1, 2, 6, 1),
+        (1, 8, 7, 1),
+        (1, 4, 5, 0),
+        (1, 8, 8, 1),
     ):
         kernel = _frontier._kernel(
             False, False, False, True, False, bitmap, lanes, False, bits, pull
@@ -111,7 +131,8 @@ def check(cp, device, require):
         if short:
             head = cp.zeros(4 * n + (n >> 4) + 1, dtype=cp.uint32)
             _buckets._pack()(
-                ((n + 255) // 256,), (256,),
+                ((n + 255) // 256,),
+                (256,),
                 (row, col, data, np.uint32(n), np.uint32(1), head),
             )
         kernel = _buckets.kernel(False, short)

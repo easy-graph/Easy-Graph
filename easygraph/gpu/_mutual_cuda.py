@@ -251,7 +251,8 @@ def _project(graph, d, weighted, force_wide=False):
 
 
 def project(graph, device, weighted, force_wide=False):
-    """Build on the selected worker. Only allocation or unsupported input can decline."""
+    """Build on the selected worker. Only allocation or unsupported input can decline.
+    """
     import cupy as cp
 
     with cp.cuda.Device(device):

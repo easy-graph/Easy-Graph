@@ -4,6 +4,7 @@ import pytest
 
 import easygraph as eg
 
+
 nx = pytest.importorskip("networkx")
 
 
@@ -100,9 +101,7 @@ def test_gpu_distances_follow_imported_weights_and_later_edits(width, directed):
         for weight in (1, 12, 0, 0.5):
             h.get_edge_data("middle", "end")["weight"] = weight
             g["middle"]["end"]["weight"] = weight
-            run = eg.gpu.run(
-                h, ["bfs", "dijkstra"], source="start", output="array"
-            )
+            run = eg.gpu.run(h, ["bfs", "dijkstra"], source="start", output="array")
             assert all(
                 s.backend == "cooperative" and s.devices == team for s in run.steps
             )
@@ -117,9 +116,7 @@ def test_gpu_distances_follow_imported_weights_and_later_edits(width, directed):
     # A new workflow sees edits on the source. It should still use the
     # requested devices when handed a NetworkX graph directly.
     g["middle"]["end"]["weight"] = 4
-    direct = eg.gpu.run(
-        g, ["dijkstra"], source="start", output="array", devices=team
-    )
+    direct = eg.gpu.run(g, ["dijkstra"], source="start", output="array", devices=team)
     assert direct.steps[0].backend == "cooperative"
     assert direct.steps[0].devices == team
     assert direct.last("dijkstra")[2] == 6
@@ -143,12 +140,15 @@ def conversions(monkeypatch):
 
 
 def test_workflow_reads_networkx_once_per_call(conversions):
-    import numpy as np
     import threading
+
+    import numpy as np
 
     g = nx.Graph()
     g.add_nodes_from(["alone", "head", "tail", "other"])
-    g.add_weighted_edges_from([("head", "tail", 9), ("head", "other", 1), ("other", "tail", 2)])
+    g.add_weighted_edges_from(
+        [("head", "tail", 9), ("head", "other", 1), ("other", "tail", 2)]
+    )
     g.graph["unrelated"] = threading.Lock()
     first = eg.gpu.run(g, ["bfs", "dijkstra"], source="head", output="array")
     assert conversions == [g]
@@ -164,7 +164,9 @@ def test_workflow_reads_networkx_once_per_call(conversions):
 
 
 @pytest.mark.parametrize("preset", ["w2", "q3"])
-def test_weight_updates_share_one_snapshot_and_leave_the_source_intact(conversions, preset):
+def test_weight_updates_share_one_snapshot_and_leave_the_source_intact(
+    conversions, preset
+):
     graph = nx.DiGraph()
     graph.add_weighted_edges_from([("A", "B", 2), ("B", "C", 1), ("A", "C", 7)])
     inputs = [graph, graph] if preset == "w2" else graph
@@ -189,7 +191,13 @@ def test_w2_reads_each_distinct_graph_once(conversions):
     )
     assert conversions == [left, right]
     assert [(s.graph_index, s.value) for s in run.steps if s.operation == "bfs"] == [
-        (0, {"A": 0, "B": 1}), (1, {"A": 0, "C": 1})
+        (0, {"A": 0, "B": 1}),
+        (1, {"A": 0, "C": 1}),
     ] * 2
-    assert [s.value["A"]["B"] for s in run.steps if s.operation == "sssp"] == [5, 5, 1, 1]
+    assert [s.value["A"]["B"] for s in run.steps if s.operation == "sssp"] == [
+        5,
+        5,
+        1,
+        1,
+    ]
     assert left["A"]["B"]["weight"] == 2 and right["A"]["C"]["weight"] == 4

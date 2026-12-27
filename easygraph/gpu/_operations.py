@@ -1,12 +1,15 @@
 """Resolve the same operator names used in EasyGraph's public dispatch."""
 
 from functools import lru_cache
+
 from easygraph._gpu_operators import DIRECT_PUBLIC_FUNCTIONS
 
 
 _NAMES = dict(DIRECT_PUBLIC_FUNCTIONS)
 _ALIASES = {name: op for op, name in DIRECT_PUBLIC_FUNCTIONS}
-_ALIASES.update(pr="pagerank", weakly_connected_components="wcc", single_source_bfs="bfs")
+_ALIASES.update(
+    pr="pagerank", weakly_connected_components="wcc", single_source_bfs="bfs"
+)
 
 
 ROW_METRICS = frozenset(
@@ -262,7 +265,12 @@ def operation(name):
             # Compare identities only. A same-named function from another
             # library must not silently switch semantics or be called.
             namespace = vars(eg)
-            for public in (*_NAMES.values(), "weakly_connected_components", "single_source_bfs", "BFS"):
+            for public in (
+                *_NAMES.values(),
+                "weakly_connected_components",
+                "single_source_bfs",
+                "BFS",
+            ):
                 if namespace.get(public) is name:
                     return operation(public)
         raise TypeError(
@@ -317,7 +325,9 @@ def validate_output(graph, op, params, output, default_weight="weight"):
         if params.get("target") is not None or (
             selected is not None and op != "ego_metrics" and op not in EGO_NAMES
         ):
-            raise ValueError("array output does not accept a node or target filter here")
+            raise ValueError(
+                "array output does not accept a node or target filter here"
+            )
         if selected is not None:
             # The public Python scores are mappings keyed by vertex. Apply
             # their first-occurrence rule before preview or device planning.

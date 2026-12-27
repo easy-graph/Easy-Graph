@@ -31,7 +31,8 @@ CUDA12 = (
     'Requires-Dist: cupy-cuda12x>=13; python_version >= "3.10" and extra == "cuda12"\n'
 )
 CUDA13 = (
-    'Requires-Dist: cupy-cuda13x>=13.6; python_version >= "3.10" and extra == "cuda13"\n'
+    'Requires-Dist: cupy-cuda13x>=13.6; python_version >= "3.10" and extra =='
+    ' "cuda13"\n'
 )
 METADATA = (
     f"Name: Python-EasyGraph\nVersion: {VERSION}\nRequires-Python: <3.16,>=3.8\n"
@@ -201,7 +202,9 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, path):
                 _release.wheel_target(wheel(self.root, files=files), VERSION)
         files = dict(DATA)
-        files[BASE + ".dist-info/entry_points.txt"] = b"[console_scripts]\nold = old:main"
+        files[
+            BASE + ".dist-info/entry_points.txt"
+        ] = b"[console_scripts]\nold = old:main"
         with self.assertRaisesRegex(ValueError, "script entry points"):
             _release.wheel_target(wheel(self.root, files=files), VERSION)
 
@@ -209,15 +212,23 @@ class ReleaseTests(unittest.TestCase):
         for family in ("manylinux_2_35", "musllinux_1_2"):
             tag = f"cp314-cp314-{family}_x86_64"
             files = {**DATA, "cpp_easygraph.so": elf(fatbin(89))}
-            with self.subTest(family=family), self.assertRaisesRegex(ValueError, "CUDA in cpp"):
+            with self.subTest(family=family), self.assertRaisesRegex(
+                ValueError, "CUDA in cpp"
+            ):
                 _release.wheel_target(wheel(self.root, tag, files=files), VERSION)
         for name in (
             "easygraph/gpu/_frontiers.fatbin",
             "easygraph/gpu/_arena/lib/libeggpu_native_bfs.so",
             "easygraph/gpu/_arena/lib/libdevice_delta_ieee_v3.so",
         ):
-            path = wheel(self.root, "cp312-cp312-manylinux_2_35_x86_64", files={**DATA, name: b"x"})
-            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "native CUDA"):
+            path = wheel(
+                self.root,
+                "cp312-cp312-manylinux_2_35_x86_64",
+                files={**DATA, name: b"x"},
+            )
+            with self.subTest(name=name), self.assertRaisesRegex(
+                ValueError, "native CUDA"
+            ):
                 _release.wheel_target(path, VERSION)
 
     def test_cuda_dependencies_follow_extra_and_python_markers(self):
@@ -293,7 +304,9 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "installed"):
                 check(policy, default, env, "glibc", installed)
         check(policy, base, env, "musl", None)
-        env.update(python_version="3.15", sys_platform="darwin", platform_system="Darwin")
+        env.update(
+            python_version="3.15", sys_platform="darwin", platform_system="Darwin"
+        )
         check(policy, default, env, "glibc", None)
         with self.assertRaisesRegex(ValueError, "Unexpected default"):
             check(policy, default + ["torch"], env, "glibc", None)

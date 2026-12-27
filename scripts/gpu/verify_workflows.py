@@ -15,7 +15,12 @@ import easygraph as eg
 # One cycle in public result order: graph, operation, native solver.
 _CYCLE = {
     "w1": ((0, "pr", "pr"), (0, "wcc", "wcc"), (0, "bfs", "bfs"), (0, "sssp", "sssp")),
-    "w2": ((0, "bfs", "bfs"), (0, "sssp", "sssp"), (1, "bfs", "bfs"), (0, "sssp", "sssp")),
+    "w2": (
+        (0, "bfs", "bfs"),
+        (0, "sssp", "sssp"),
+        (1, "bfs", "bfs"),
+        (0, "sssp", "sssp"),
+    ),
     "w3": tuple((i, op, op) for i in (0, 1, 2, 0, 1, 2) for op in ("bfs", "sssp")),
     "custom": ((0, "pr", "weighted_pr"), (0, "sssp", "bfs"), (0, "wcc", "wcc")),
 }
@@ -145,7 +150,15 @@ def check_step(key, index, step, pairs, compact):
     )
 
 
-def run(key, width, directed=True, compact=False, auto=False, partition="vertices", planned=False):
+def run(
+    key,
+    width,
+    directed=True,
+    compact=False,
+    auto=False,
+    partition="vertices",
+    planned=False,
+):
     count = {"w2": 2, "w3": 3}.get(key, 1)
     pairs = [case(directed, compact, i) for i in range(count)]
     graphs, refs = zip(*pairs)
@@ -213,7 +226,12 @@ def run(key, width, directed=True, compact=False, auto=False, partition="vertice
         require(result.cache["reused_input_bytes"] > 0, "no repeated inputs")
     last = eg.gpu.last_execution()
     for field in (
-        "backend", "operation", "solver", "devices", "new_input_bytes", "reused_input_bytes"
+        "backend",
+        "operation",
+        "solver",
+        "devices",
+        "new_input_bytes",
+        "reused_input_bytes",
     ):
         require(last[field] == getattr(result.steps[-1], field), (field, last))
     cache = result.cache
@@ -222,7 +240,8 @@ def run(key, width, directed=True, compact=False, auto=False, partition="vertice
         expected = {"w1": (0, 0), "w2": (5, 3), "w3": (23, 23), "custom": (2, 2)}
         require(cache["policy"] == "planned", cache)
         require(
-            (cache["planned_queries"], cache["max_declared_lookahead"]) == expected[key],
+            (cache["planned_queries"], cache["max_declared_lookahead"])
+            == expected[key],
             cache,
         )
     require(sum(cache["device_bytes"].values()) == cache["bytes"], cache)
@@ -255,7 +274,8 @@ def main():
     parser.add_argument("--cases", nargs="+", default=["w1", "w2", "w3", "custom"])
     parser.add_argument("--partition", choices=("vertices", "work"), default="vertices")
     parser.add_argument(
-        "--planned", action="store_true",
+        "--planned",
+        action="store_true",
         help="Use declared next-use hints and check update boundaries.",
     )
     args = parser.parse_args()
@@ -269,9 +289,18 @@ def main():
                 (False, False),
             ]:
                 rows.append(
-                    run(key, width, directed, compact, partition=args.partition, planned=args.planned)
+                    run(
+                        key,
+                        width,
+                        directed,
+                        compact,
+                        partition=args.partition,
+                        planned=args.planned,
+                    )
                 )
-        rows.append(run("w1", width, auto=True, partition=args.partition, planned=args.planned))
+        rows.append(
+            run("w1", width, auto=True, partition=args.partition, planned=args.planned)
+        )
     print(
         json.dumps(
             {"cases": rows, "checks": sum(r["checks"] for r in rows)}, sort_keys=True

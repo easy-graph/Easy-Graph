@@ -24,7 +24,7 @@ def test_spfa_rounding_depends_only_on_reachable_edges():
     assert eg.Spfa(graph, 0) == before
 
     # A negative edge reached after both rounded additions needs their low bits.
-    graph.add_edge(3, 4, weight=-2**53)
+    graph.add_edge(3, 4, weight=-(2**53))
     assert eg.Spfa(graph, 0)[4] == 2
 
 
@@ -43,7 +43,9 @@ def test_floyd_keeps_independent_components_at_their_own_precision():
     before = eg.Floyd(graph)[0]
     assert before[3] == 2**53
     # A rounded shortcut would be too cheap and survive the exact replay.
-    graph.add_weighted_edges_from([("a", "b", 1e20), ("b", "c", 0.1), ("c", "d", -1e20)])
+    graph.add_weighted_edges_from(
+        [("a", "b", 1e20), ("b", "c", 0.1), ("c", "d", -1e20)]
+    )
     rows = eg.Floyd(graph)
     assert rows[0] == before
     assert rows["a"]["d"] == 0.1

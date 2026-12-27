@@ -8,10 +8,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from zipfile import ZipFile
 
-import easygraph as eg
 import numpy as np
 import pytest
 import requests
+
+from scipy.sparse import isspmatrix_csr
+
+import easygraph as eg
 
 from easygraph._optional import HAS_TORCH
 from easygraph.datasets import ArxivHEPTHDataset
@@ -26,7 +29,6 @@ from easygraph.datasets.dynamic import load_dataset
 from easygraph.datasets.dynamic import load_dynamic_hypergraph_dataset
 from easygraph.datasets.hypergraph import cat_edge_Cooking
 from easygraph.utils.exception import EasyGraphError
-from scipy.sparse import isspmatrix_csr
 
 
 @pytest.fixture(autouse=True)

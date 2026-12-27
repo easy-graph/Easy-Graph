@@ -119,7 +119,8 @@ def _pageable(shape, dtype):
     dtype = np.dtype(dtype)
     size = prod(shape) * dtype.itemsize
     if 16 << 20 <= size <= 1 << 30 and size % 4 == 0 and dtype.kind in "iuf":
-        from ._cooperative import _retain_arrays, current
+        from ._cooperative import _retain_arrays
+        from ._cooperative import current
         from ._prepared_graph import _native
 
         # A short-lived allocation below 32 MiB can reuse warm heap pages.

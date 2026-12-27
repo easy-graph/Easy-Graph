@@ -83,7 +83,8 @@ class cat_edge_Cooking:
             number = int(value)
             if not 1 <= number <= len(names):
                 raise EasyGraphError(
-                    f"Cooking {kind} ID {number} has no matching name (expected 1..{len(names)})."
+                    f"Cooking {kind} ID {number} has no matching name (expected"
+                    f" 1..{len(names)})."
                 )
             return number - 1
 

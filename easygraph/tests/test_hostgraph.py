@@ -1,11 +1,14 @@
 """Host graph ownership, first reads and mutation visibility."""
 
 import pickle
-from collections import OrderedDict, defaultdict
 
-import easygraph as eg
+from collections import OrderedDict
+from collections import defaultdict
+
 import numpy as np
 import pytest
+
+import easygraph as eg
 
 from easygraph.classes._state_tracking import subscribe
 from easygraph.utils import gpu_eggpu_backend as backend
@@ -17,7 +20,10 @@ def array_tree():
     tree._id = 4
     tree.cache = {
         "_lazy_edge_arrays": (
-            np.array([1, 0], "i4"), np.array([2, 1], "i4"), np.array([3., 2.]), "cost"
+            np.array([1, 0], "i4"),
+            np.array([2, 1], "i4"),
+            np.array([3.0, 2.0]),
+            "cost",
         )
     }
     return tree
@@ -27,11 +33,18 @@ def test_first_tree_traversal_includes_both_arcs_and_isolates():
     # The native path adapter counts slots before it decides to run a solver.
     assert backend._graph_stamp(array_tree())[1:3] == (4, 4)
     assert eg.single_source_bfs(array_tree(), "a") == {"a": 0, 7: 1, "c": 2}
-    assert eg.single_source_dijkstra(array_tree(), "a", "cost") == {"a": 0, 7: 2, "c": 5}
+    assert eg.single_source_dijkstra(array_tree(), "a", "cost") == {
+        "a": 0,
+        7: 2,
+        "c": 5,
+    }
     directed = array_tree().to_directed()
     assert list(directed) == ["a", 7, "c", "isolated"]
     assert [(u, v, d["cost"]) for u, v, d in directed.edges] == [
-        ("a", 7, 2), (7, "c", 3), (7, "a", 2), ("c", 7, 3)
+        ("a", 7, 2),
+        (7, "c", 3),
+        (7, "a", 2),
+        ("c", 7, 3),
     ]
 
 
@@ -76,7 +89,7 @@ def test_compact_tree_can_retry_decode_and_factory_failure(monkeypatch):
 def test_directed_tensor_degrees_do_not_modify_edges(reverse):
     torch = pytest.importorskip("torch")
     graph = eg.DiGraph()
-    weights = [torch.tensor(2.), torch.tensor(3.)]
+    weights = [torch.tensor(2.0), torch.tensor(3.0)]
     for i, weight in enumerate(weights, 1):
         u, v = (i, 0) if reverse else (0, i)
         graph.add_edge(u, v, weight=weight)
@@ -96,7 +109,7 @@ def test_directed_tensor_degrees_do_not_modify_edges(reverse):
 def test_mutable_scalars_refresh_weighted_views(kind):
     torch = pytest.importorskip("torch")
     graph = kind()
-    a, b = np.array(2.), torch.tensor(3.)
+    a, b = np.array(2.0), torch.tensor(3.0)
     graph.add_weighted_edges_from([(0, 1, a), (0, 2, b)])
     for x, y in [(2, 3), (8, 3), (8, 1)]:
         a[...] = x
@@ -123,10 +136,12 @@ def test_mutable_scalars_refresh_weighted_views(kind):
 @pytest.mark.parametrize("shared", [False, True])
 @pytest.mark.parametrize("tensor", [False, True])
 @pytest.mark.parametrize("factory", [dict, OrderedDict])
-def test_edge_properties_keep_type_and_refresh_after_in_place_edit(shared, tensor, factory):
+def test_edge_properties_keep_type_and_refresh_after_in_place_edit(
+    shared, tensor, factory
+):
     graph = eg.Graph()
     graph.edge_attr_dict_factory = factory
-    cost = pytest.importorskip("torch").tensor(2.) if tensor else np.array(2.)
+    cost = pytest.importorskip("torch").tensor(2.0) if tensor else np.array(2.0)
     graph.add_edge(0, 1, weight=cost if shared else 1, cost=cost)
     properties = graph.e[3][0]
     assert isinstance(properties, factory) and "weight" not in properties
@@ -171,7 +186,7 @@ def test_factory_tensor_update_refreshes_degree_and_notifies():
     graph[0][1].update(weight=7, features=torch.ones(2))
     assert graph.degree() == {0: 7, 1: 7}
     assert seen[-1] == (generation + 1, {"weight", "features"}, {0: 7, 1: 7})
-    value = np.array(7.)
+    value = np.array(7.0)
     graph[0][1].update(weight=value, features=torch.zeros(2))
     unsubscribe()
     assert seen[-1][1] == {"weight", "features"}
@@ -183,7 +198,7 @@ def test_factory_tensor_update_refreshes_degree_and_notifies():
 def test_factory_mixed_update_reports_resubmitted_mutable_weight(use_union):
     graph = eg.Graph()
     graph.edge_attr_dict_factory = lambda: {}
-    weight = pytest.importorskip("torch").tensor(2.) if use_union else np.array(2.)
+    weight = pytest.importorskip("torch").tensor(2.0) if use_union else np.array(2.0)
     graph.add_edge(0, 1, weight=weight, label="unchanged")
     seen = []
 
@@ -239,7 +254,7 @@ def test_feature_copy_keeps_device_and_independent_data(kind, factory):
 def test_nested_feature_copy_preserves_references_and_gradients(method):
     torch = pytest.importorskip("torch")
     graph = eg.Graph()
-    x = torch.tensor([1., 2.], requires_grad=True)
+    x = torch.tensor([1.0, 2.0], requires_grad=True)
     features = graph.ndata["x"] = {"values": x * 2}
     features["refs"] = [features, features["values"]]
     copied = getattr(graph, method)().ndata["x"]
@@ -362,8 +377,13 @@ def test_bulk_selection_keeps_independent_row_order_and_weight_ownership():
 
     source = ReadOnlyCSR()
     source._bind(
-        np.array([0, 1, 3, 4, 4], "i4"), np.array([1, 2, 0, 1], "i4"),
-        np.array([7., 0., 7., 0.]), "cost", False, False, 0,
+        np.array([0, 1, 3, 4, 4], "i4"),
+        np.array([1, 2, 0, 1], "i4"),
+        np.array([7.0, 0.0, 7.0, 0.0]),
+        "cost",
+        False,
+        False,
+        0,
     )
     graph = source.py()
     assert list(graph[1]) == [2, 0] and not graph[3]
@@ -374,7 +394,13 @@ def test_bulk_selection_keeps_independent_row_order_and_weight_ownership():
 
     directed = ReadOnlyCSR()
     directed._bind(
-        np.array([0, 1, 1, 2], "i4"), np.array([1, 1], "i4"), None, None, True, True, 0,
+        np.array([0, 1, 1, 2], "i4"),
+        np.array([1, 1], "i4"),
+        None,
+        None,
+        True,
+        True,
+        0,
     )
     part = directed.nodes_subgraph([2, 1, 0])
     assert list(part) == [2, 1, 0] and list(part.pred[1]) == [0, 2]
@@ -386,7 +412,13 @@ def test_bulk_selection_uses_positions_and_keeps_first_label():
     label = pytest.importorskip("torch").tensor(0)
     source = ReadOnlyCSR()
     source._bind(
-        np.array([0, 1, 2], "i4"), np.array([1, 0], "i4"), None, None, False, True, 0,
+        np.array([0, 1, 2], "i4"),
+        np.array([1, 0], "i4"),
+        None,
+        None,
+        False,
+        True,
+        0,
     )
     graph = source.nodes_subgraph([label, 1], strict=True)
     assert graph.has_edge(label, 1) and graph.has_edge(1, label)

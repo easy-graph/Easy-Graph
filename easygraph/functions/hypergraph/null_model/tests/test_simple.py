@@ -1,8 +1,9 @@
 from importlib.util import find_spec
 from itertools import combinations
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 from easygraph.functions.hypergraph import null_model
 

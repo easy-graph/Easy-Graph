@@ -30,7 +30,6 @@ def _to_undirected_cpp(G_cpp_digraph):
 
 
 def _communities_to_membership(G, communities):
-
     if not isinstance(communities, list):
         communities = list(communities)
 
@@ -66,9 +65,7 @@ class TestModularity(unittest.TestCase):
 
         self.G_empty = eg.Graph()
 
-        self.config = type('Config', (), {
-            'is_directed': False
-        })()
+        self.config = type("Config", (), {"is_directed": False})()
 
     def test_undirected_modularity(self):
         communities = [{0, 1}, {2, 3}]
@@ -116,9 +113,20 @@ class TestModularity(unittest.TestCase):
         graph = cpeg.Graph()
         graph.add_edge(0, 1)
         for groups in (
-            [{0}], [0], [0, 1, 2], [-1, 1], [[0, 0], [1]], [{0}, {0, 1}],
-            [{0}, {1, 2}], [[0], [1, []]], [0, -1], [0.5, 1], [1, 0.5],
-            [{0}, 1], [0, {1}], 0.5,
+            [{0}],
+            [0],
+            [0, 1, 2],
+            [-1, 1],
+            [[0, 0], [1]],
+            [{0}, {0, 1}],
+            [{0}, {1, 2}],
+            [[0], [1, []]],
+            [0, -1],
+            [0.5, 1],
+            [1, 0.5],
+            [{0}, 1],
+            [0, {1}],
+            0.5,
         ):
             with self.subTest(groups=groups), self.assertWarns(UserWarning):
                 self.assertTrue(math.isnan(cpeg.cpp_modularity(graph, groups)))
@@ -149,7 +157,9 @@ class TestModularity(unittest.TestCase):
             (cpeg.cpp_greedy_modularity_communities, ()),
             (cpeg.cpp_modularity, ([{0}, {1}],)),
         ):
-            with self.subTest(method=method.__name__), self.assertRaisesRegex(ValueError, "CSR"):
+            with self.subTest(method=method.__name__), self.assertRaisesRegex(
+                ValueError, "CSR"
+            ):
                 method(graph, *args)
 
     def test_weight_selection(self):

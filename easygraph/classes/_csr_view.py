@@ -7,11 +7,12 @@ from types import MappingProxyType
 
 import numpy as np
 
+from easygraph.gpu._csr_metrics import _Row
+
 from ._native_graphs import DiGraphC
 from ._native_graphs import GraphC
 from .graph import Graph
 from .graph import _missing_neighbors
-from easygraph.gpu._csr_metrics import _Row
 
 
 class _BulkRow(_Row):
@@ -116,7 +117,11 @@ class ReadOnlyCSR:
         if adj.costs is not None and adj.costs.min(initial=0) < 0:
             return None
         return CSRGraph._from_owned(
-            adj.row, adj.col, adj.costs, directed=self._directed, mirrored=self._mirrored
+            adj.row,
+            adj.col,
+            adj.costs,
+            directed=self._directed,
+            mirrored=self._mirrored,
         )
 
     def cpp(self):

@@ -56,10 +56,14 @@ def acquire_snapshot_lease(session, snapshot):
         backend = session._backend
         if snapshot not in backend.graphs:
             raise ValueError("Unknown snapshot")
-        method = getattr(backend.cpp, "cpp_egmgpu_acquire_readonly_snapshot_lease", None)
+        method = getattr(
+            backend.cpp, "cpp_egmgpu_acquire_readonly_snapshot_lease", None
+        )
         if method is None:
             raise RuntimeError("Native DSO lacks readonly snapshot lease ABI")
-        native = method(backend.graphs[snapshot], session.session_id, devices=backend.devices)
+        native = method(
+            backend.graphs[snapshot], session.session_id, devices=backend.devices
+        )
         try:
             return ReadOnlySnapshotLease(session, snapshot, native)
         except BaseException:

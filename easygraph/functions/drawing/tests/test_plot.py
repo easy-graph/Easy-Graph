@@ -2,8 +2,10 @@ import unittest
 
 from unittest.mock import patch
 
-import easygraph as eg
 import matplotlib as mpl
+
+import easygraph as eg
+
 
 mpl.use("Agg")
 import matplotlib.pyplot as plt

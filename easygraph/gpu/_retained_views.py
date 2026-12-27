@@ -1,12 +1,16 @@
 """Bounded per-request retention of device allocations shared by graph views."""
 
 from bisect import bisect_right
-from collections import Counter, OrderedDict, deque
+from collections import Counter
+from collections import OrderedDict
+from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
-from threading import RLock, get_ident
+from threading import RLock
+from threading import get_ident
 
 import numpy as np
+
 
 _working = ContextVar("easygraph_gpu_inflight", default=None)
 
@@ -28,6 +32,7 @@ _REPEATS = tuple(
 if hasattr(int, "bit_count"):
     _popcount = int.bit_count
 else:  # Python 3.8 and 3.9
+
     def _popcount(mask):
         return bin(mask).count("1")
 
@@ -151,13 +156,17 @@ class _FutureUses:
                     from fractions import Fraction
 
                     return {
-                        k: Fraction(int(sum(entries[k][1].values())) + (16 << 20), int(d))
-                        if d else 0
+                        k: Fraction(
+                            int(sum(entries[k][1].values())) + (16 << 20), int(d)
+                        )
+                        if d
+                        else 0
                         for k, d in due.items()
                     }
         return {
             k: (int(sum(entries[k][1].values())) + (16 << 20)) * (scale // d)
-            if d else 0
+            if d
+            else 0
             for k, d in due.items()
         }
 
@@ -318,7 +327,8 @@ class DeviceViews:
         """Non-owning snapshot for staging. A later get still checks for hits."""
         with self.lock:
             return tuple(
-                d for d in devices
+                d
+                for d in devices
                 if (graph_key, weight, d, key) not in self.entries
                 or (self._retiring and (graph_key, weight, d, key) in self._retiring)
             )
@@ -350,8 +360,8 @@ class DeviceViews:
         with self.lock:
             if self._inspector is not None:
                 raise RuntimeError(_REENTRY)
-            for weight in (("weight",) if weighted else (None, "weight")):
-                for incoming in ((True,) if reverse else (False, True)):
+            for weight in ("weight",) if weighted else (None, "weight"):
+                for incoming in (True,) if reverse else (False, True):
                     ident = (graph_key, weight, device, ("compiled.csr", incoming))
                     if ident not in self.entries or (
                         self._retiring and ident in self._retiring
@@ -443,8 +453,10 @@ class DeviceViews:
         # still holds the same allocation. Include complete owner groups.
         def present(key):
             owner = key[2]
-            return device is None or owner == device or (
-                isinstance(owner, tuple) and device in owner
+            return (
+                device is None
+                or owner == device
+                or (isinstance(owner, tuple) and device in owner)
             )
 
         if self.policy == "lru":
@@ -608,11 +620,14 @@ class DeviceViews:
         limit = self.per_device_limit
         if limit is None:
             limits = [
-                (d, cap) for d, cap in self.automatic_limits.items()
+                (d, cap)
+                for d, cap in self.automatic_limits.items()
                 if self.device_bytes[d] > cap
             ]
         else:
-            limits = [(d, limit) for d, used in self.device_bytes.items() if used > limit]
+            limits = [
+                (d, limit) for d, used in self.device_bytes.items() if used > limit
+            ]
         if self.bytes > self.capacity:
             limits.append((None, self.capacity))
         if not limits:

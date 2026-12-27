@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 
+
 _LOCAL = object()
 
 
@@ -12,7 +13,9 @@ def selection(graph, items):
         return items if len(items) > 256 else tuple(items)
     if isinstance(items, Iterator) or not (
         isinstance(items, (list, tuple))
-        or isinstance(items, np.ndarray) and items.ndim == 1 and items.dtype.kind in "iu"
+        or isinstance(items, np.ndarray)
+        and items.ndim == 1
+        and items.dtype.kind in "iu"
     ):
         raise TypeError("Expected a reusable selection")
     positions = graph._index if getattr(graph, "_compact_csr", False) else None
@@ -44,7 +47,8 @@ def selection(graph, items):
     # independent of the input container. Duplicates and order both matter.
     from hashlib import sha256
 
-    from ._tuning_file import _encode, _simple
+    from ._tuning_file import _encode
+    from ._tuning_file import _simple
 
     digest = sha256()
     nodes = None

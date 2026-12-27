@@ -2,12 +2,14 @@
 
 import zipfile
 import zlib
+
 from io import BytesIO
 from pathlib import Path
 
 import numpy as np
 
 from ._compact import CSRGraph
+
 
 _REQUIRED = {"format", "shape", "indptr", "indices", "data"}
 _LIMIT = 1 << 31
@@ -33,7 +35,9 @@ def _column(archive, name, kinds, shape=None, *, unit=False):
         width = 2 if version == (1, 0) else 4
         prefix = src.read(width)
         count = int.from_bytes(prefix, "little")
-        if len(prefix) != width or not 0 < count <= min(10000, info.file_size - src.tell()):
+        if len(prefix) != width or not 0 < count <= min(
+            10000, info.file_size - src.tell()
+        ):
             raise ValueError(f"Invalid NPY header in CSR field {name!r}")
         dims, _, dtype = read(BytesIO(prefix + src.read(count)))
         size = info.file_size - src.tell()
@@ -136,7 +140,8 @@ def _ids(ids, n):
 
 
 def save(graph, path, ids):
-    from ._analysis_output import _new, write_array
+    from ._analysis_output import _new
+    from ._analysis_output import write_array
 
     path = Path(path)
     if path.suffix.lower() != ".npz":

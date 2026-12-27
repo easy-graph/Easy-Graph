@@ -9,6 +9,7 @@ import argparse
 import heapq
 import json
 import tempfile
+
 from pathlib import Path
 
 import numpy as np
@@ -90,7 +91,8 @@ def traffic(answer):
     devices = metrics["devices_used"]
     # Workers report counters lazily, but each worker must report a row.
     require(
-        delta and delta.keys() == set(devices), ("Traffic devices", tuple(delta), devices)
+        delta and delta.keys() == set(devices),
+        ("Traffic devices", tuple(delta), devices),
     )
     rows = [{k: delta[d].get(k, 0) for k in fields} for d in sorted(delta)]
     totals = _transfer_stats(patch)

@@ -4,8 +4,9 @@ import unittest
 from itertools import combinations
 from unittest.mock import patch
 
-import easygraph as eg
 import numpy as np
+
+import easygraph as eg
 
 from easygraph.exception import EasyGraphAlgorithmError
 

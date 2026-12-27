@@ -3,6 +3,7 @@ import numpy as np
 
 from . import _bundled_paths as bundle
 
+
 _NULL = np.uint64(0)
 
 
@@ -16,8 +17,11 @@ def _lookup(symbol, size, *arrays):
         if a is None:
             continue
         if (
-            a.dtype != dtype or a.ndim != 1 or len(a) != length
-            or not a.flags.c_contiguous or a.device.id != device
+            a.dtype != dtype
+            or a.ndim != 1
+            or len(a) != length
+            or not a.flags.c_contiguous
+            or a.device.id != device
             or a.data.ptr % a.dtype.itemsize
         ):
             return None
@@ -49,17 +53,27 @@ def seed(values, factors=None, scaled=None, *, prior=None, restart=None):
     if (factors is None) != (scaled is None):
         raise ValueError("Expected paired factors and gather output")
     kernel = _lookup(
-        "eg_rank_seed", n, (values, n, np.float64), (prior, n, np.float64),
-        (factors, n, np.float64), (scaled, n, np.float32 if compact else np.float64),
+        "eg_rank_seed",
+        n,
+        (values, n, np.float64),
+        (prior, n, np.float64),
+        (factors, n, np.float64),
+        (scaled, n, np.float32 if compact else np.float64),
         (restart, n, np.float64),
     )
     unit = 1.0 / n
     if kernel is not None:
         args = (values, prior, factors, scaled, restart)
-        kernel(((n + 255) // 256,), (256,), (
-            *(a if a is not None else _NULL for a in args),
-            np.float64(unit), np.int32(compact), np.int32(n),
-        ))
+        kernel(
+            ((n + 255) // 256,),
+            (256,),
+            (
+                *(a if a is not None else _NULL for a in args),
+                np.float64(unit),
+                np.int32(compact),
+                np.int32(n),
+            ),
+        )
         return
     if restart is None:
         values.fill(unit)
@@ -81,6 +95,7 @@ def normalize(values, norm):
 
     cp.divide(values, norm, out=values)
 
+
 def shard(n, owned, values, prior, factors):
     """Fill a full gather vector and only the local entries of each history."""
     import cupy as cp
@@ -90,15 +105,25 @@ def shard(n, owned, values, prior, factors):
     kernel = None
     if 0 <= owned <= n:
         kernel = _lookup(
-            "eg_rank_shard", n, (values, owned, np.float64),
-            (prior, owned, np.float64), (factors, n, np.float64),
+            "eg_rank_shard",
+            n,
+            (values, owned, np.float64),
+            (prior, owned, np.float64),
+            (factors, n, np.float64),
         )
     if kernel is not None:
         args = (values, prior, factors)
-        kernel(((n + 255) // 256,), (256,), (
-            *(a if a is not None else _NULL for a in args), x,
-            np.float64(unit), np.int32(owned), np.int32(n),
-        ))
+        kernel(
+            ((n + 255) // 256,),
+            (256,),
+            (
+                *(a if a is not None else _NULL for a in args),
+                x,
+                np.float64(unit),
+                np.int32(owned),
+                np.int32(n),
+            ),
+        )
         return x
     if values is not None:
         values.fill(unit)

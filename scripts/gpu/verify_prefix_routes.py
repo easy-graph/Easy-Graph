@@ -7,9 +7,11 @@ import argparse
 import hashlib
 import json
 import os
+
 from unittest.mock import patch
 
 import numpy as np
+
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.sparse.csgraph import shortest_path
@@ -87,7 +89,9 @@ def verify_bfs(session, expected, directed, n, width, keep):
                 truth = np.bincount(answer[np.isfinite(answer)].astype(np.int64))
                 np.testing.assert_array_equal(levels, truth)
                 prefixes.add((owners, skipped, halos))
-                dense += any(t["frontier_kind"] == "dense" for t in stats["frontier_trace"])
+                dense += any(
+                    t["frontier_kind"] == "dense" for t in stats["frontier_trace"]
+                )
                 if not checks:
                     keep.append((result.values, answer))
                 checks += 1
@@ -105,7 +109,9 @@ def verify_wcc(session, expected, directed, width, keep):
     for scan in ("scalar", "auto"):
         settings["EGGPU_WCC_CERTIFICATE_SCAN"] = scan
         with patch.dict(os.environ, settings):
-            result = session.query("graph", "wcc", {"projection": "weak"} if directed else {})
+            result = session.query(
+                "graph", "wcc", {"projection": "weak"} if directed else {}
+            )
         np.testing.assert_array_equal(result.values, expected)
         stats = result.backend_metrics
         sampled = width == 1 and n >= 65536
@@ -143,8 +149,13 @@ def run(widths, short):
         cases = cases[2:4]
     for n, tail, directed in cases:
         ptr, ids, expected, distances = fixture(n, tail, directed)
-        meta = dict(n=n, nonzero=tail, directed=directed, arcs=len(ids),
-                    sha256=hashlib.sha256(ids).hexdigest())
+        meta = dict(
+            n=n,
+            nonzero=tail,
+            directed=directed,
+            arcs=len(ids),
+            sha256=hashlib.sha256(ids).hexdigest(),
+        )
         if not widths:
             yield meta
             continue

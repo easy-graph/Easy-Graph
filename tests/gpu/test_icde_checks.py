@@ -1,10 +1,12 @@
 """Independent CPU checks for the device-output experiment drivers."""
 
 import importlib.util
+
 from pathlib import Path
 
 import numpy as np
 import pytest
+
 
 ROOT = next(
     p

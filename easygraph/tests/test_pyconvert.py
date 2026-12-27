@@ -96,7 +96,9 @@ def test_keyed_edges_and_integer_counts(kind):
         (eg.from_scipy_sparse_matrix, counts),
         (eg.from_numpy_array, counts.toarray()),
     ):
-        h = convert(values, parallel_edges=True, create_using=kind, edge_attribute="cost")
+        h = convert(
+            values, parallel_edges=True, create_using=kind, edge_attribute="cost"
+        )
         assert h.number_of_edges() == 4 and not h[2]
         assert h[0][1] == h[1][1] == {0: {"weight": 1}, 1: {"weight": 1}}
 
@@ -108,7 +110,9 @@ def test_duplicate_coordinates_keep_order_and_do_not_mutate_input():
         sp.coo_matrix((values, ([0] * 5, columns)), shape=(3, 3)),
         sp.csr_matrix((values, columns, [0, 5, 5, 5]), shape=(3, 3)),
     ):
-        g = eg.from_scipy_sparse_matrix(a, create_using=eg.DiGraph, edge_attribute="cost")
+        g = eg.from_scipy_sparse_matrix(
+            a, create_using=eg.DiGraph, edge_attribute="cost"
+        )
         assert list(g[0]) == [2, 1, 0]
         assert [g[0][i]["cost"] for i in g[0]] == [5, 0, 0]
         assert type(g[0][2]["cost"]) is np.int16

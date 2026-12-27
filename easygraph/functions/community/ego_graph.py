@@ -2,6 +2,7 @@ from easygraph.functions._node_checks import warn_missing
 from easygraph.functions.path.path import _dijkstra_cpu
 from easygraph.utils.decorators import not_implemented_for
 
+
 __all__ = ["ego_graph"]
 
 

@@ -7,6 +7,7 @@ import pytest
 
 import easygraph as eg
 
+
 cpp = pytest.importorskip("cpp_easygraph")
 pytestmark = pytest.mark.skipif(
     not hasattr(getattr(cpp, "_EGMGPUPartitionCSR", None), "_column"),
@@ -17,7 +18,7 @@ pytestmark = pytest.mark.skipif(
 @pytest.mark.parametrize("devices", [(0,), (1, 0, 3)])
 def test_read_from_snapshot(devices):
     p = eg.gpu.from_csr(
-        [0, 2, 3, 5, 5, 5], [1, 4, 2, 0, 3], [4., 3., 1., 7., 8.]
+        [0, 2, 3, 5, 5, 5], [1, 4, 2, 0, 3], [4.0, 3.0, 1.0, 7.0, 8.0]
     ).prepare(graph_id="a", devices=devices)
     for i in range(len(devices)):
         native = p._native.partition(i)
@@ -57,10 +58,10 @@ def test_read_from_snapshot(devices):
 def test_sparse_range_outlives_registered_graph(monkeypatch):
     n = 1 << 16
     g = eg.gpu.from_csr(
-        np.arange(0, 8*n+1, 8), np.tile(np.arange(8), n), np.ones(n*8)
+        np.arange(0, 8 * n + 1, 8), np.tile(np.arange(8), n), np.ones(n * 8)
     )
     p = g.prepare(graph_id="base", devices=(0,))
-    edits = [(0, 7, 11.), (0, 9, 2.), (0, 18, 3.), (0, 19, 4.)]
+    edits = [(0, 7, 11.0), (0, 9, 2.0), (0, 18, 3.0), (0, 19, 4.0)]
     monkeypatch.setenv("EGGPU_HOST_SNAPSHOT_STORAGE", "shared")
     monkeypatch.setenv("EGGPU_HOST_SPARSE_WEIGHTS", "1")
     r = cpp.cpp_egmgpu_commit_weights_memory(
@@ -79,4 +80,4 @@ def test_sparse_range_outlives_registered_graph(monkeypatch):
             session.partition_array("other", 0, "weights")
     with pytest.raises(RuntimeError, match="closed"):
         session.partition_array("base", 0, "weights")
-    np.testing.assert_array_equal(new, [2.] + [1.]*8 + [3.])
+    np.testing.assert_array_equal(new, [2.0] + [1.0] * 8 + [3.0])

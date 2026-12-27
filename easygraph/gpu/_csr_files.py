@@ -3,9 +3,12 @@
 import os
 import stat
 import sys
-from contextlib import ExitStack, suppress
 
-from easygraph._gpu_context import cuda_devices_hidden, is_gpu_suspended
+from contextlib import ExitStack
+from contextlib import suppress
+
+from easygraph._gpu_context import cuda_devices_hidden
+from easygraph._gpu_context import is_gpu_suspended
 
 
 def _open_file(path, flags):
@@ -121,7 +124,11 @@ def _read(column, dtype, count=None):
     else:
         dtype = np.dtype(dtype)
         length = size // dtype.itemsize
-    if length < 0 or length > 2**31 or size != stream.tell() + length * dtype.itemsize:
+    if (
+        length < 0
+        or length > 2**31
+        or size != stream.tell() + length * dtype.itemsize
+    ):
         raise ValueError("Invalid CSR column length or file size")
     if count is not None and count != length:
         raise ValueError("CSR column lengths disagree")
@@ -263,7 +270,9 @@ def _preload_placement():
     with suppress(ImportError, OSError):
         import pynvml  # noqa: F401
     with suppress(ImportError, OSError):
-        from . import _planner, _link_probe, _tuning  # noqa: F401
+        from . import _link_probe  # noqa: F401
+        from . import _planner
+        from . import _tuning
 
 
 def _prepare_array_runtime(options, *, automatic=False, owned=False):
@@ -303,7 +312,10 @@ def _prepare_array_runtime(options, *, automatic=False, owned=False):
     def prepare():
         nonlocal failure
         try:
-            from . import _compact, _pipeline, _cooperative, _compact_workflow  # noqa: F401
+            from . import _compact  # noqa: F401
+            from . import _compact_workflow
+            from . import _cooperative
+            from . import _pipeline
 
             if automatic:
                 _preload_placement()
@@ -360,7 +372,8 @@ def request(offsets, indices, weights, file_format, options):
             finally:
                 # An invalid file must wake the driver thread too.
                 ready.set()
-            from . import _cooperative, _pipeline  # noqa: F401
+            from . import _cooperative  # noqa: F401
+            from . import _pipeline
         except BaseException as exc:
             failure = exc
 

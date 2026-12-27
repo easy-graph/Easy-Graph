@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.gpu import _cooperative_rank as rank
 from easygraph.gpu import _rank_delta as delta
 from easygraph.gpu import _rank_exchange as exchange
@@ -123,17 +124,20 @@ def test_first_replay_write_waits_for_stream_ordered_allocation(streams, monkeyp
         return slot
 
     def record(slot, param, stream):
-        stream.end_capture.return_value.launch.side_effect = (
-            lambda stream: np.copyto(slot, param)
+        stream.end_capture.return_value.launch.side_effect = lambda stream: np.copyto(
+            slot, param
         )
 
     monkeypatch.setattr(sys.modules["cupy"], "empty", allocate)
     monkeypatch.setattr(replay, "_receive", record)
     monkeypatch.setattr(exchange, "_mapped", lambda *a, **kw: np.uint64(1))
     part = (0, 0, 1, 1, (), (), None, np.zeros((1, 2)), (), previous)
-    assert replay.execute(
-        [part], {0: []}, {0: []}, MagicMock(), (), MagicMock(), 0.5, 1e-8, 24
-    ) == 0
+    assert (
+        replay.execute(
+            [part], {0: []}, {0: []}, MagicMock(), (), MagicMock(), 0.5, 1e-8, 24
+        )
+        == 0
+    )
 
 
 @pytest.mark.parametrize("mode", ["shards", "replay", "small"])
@@ -152,7 +156,14 @@ def test_failure_drains_both_cards(streams, monkeypatch, mode, fail_launch):
         transition = (None, None, None, np.zeros(2, dtype=bool))
         with pytest.raises(RuntimeError):
             rank.distributed_ranks(
-                SimpleNamespace(n=2), (0, 1), transition, None, 1.0, 0.01, 100, lazy=True
+                SimpleNamespace(n=2),
+                (0, 1),
+                transition,
+                None,
+                1.0,
+                0.01,
+                100,
+                lazy=True,
             )
     elif mode == "replay":
         captured = [
@@ -274,9 +285,7 @@ def test_staged_path_budgets_and_certification(monkeypatch, n, tolerance):
     ptr = np.r_[0, np.repeat([1, 2, 2, 1], n // 4)].cumsum(dtype=np.int32)
     col = np.r_[b, np.column_stack((b, d)).ravel(), np.column_stack((a, c)).ravel(), c]
     graph = eg.gpu.from_csr(ptr, col, directed=False)
-    matrix = np.array(
-        [[0, 0, 0.5, 0], [0, 0, 0.5, 1], [1, 0.5, 0, 0], [0, 0.5, 0, 0]]
-    )
+    matrix = np.array([[0, 0, 0.5, 0], [0, 0, 0.5, 1], [1, 0.5, 0, 0], [0, 0.5, 0, 0]])
 
     def walk(**kw):
         step = graph.run([("pr", kw)]).steps[0]

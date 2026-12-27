@@ -25,7 +25,9 @@ def run_example(directory, devices, budgets):
     manifest = write_partitioned_graph(
         n, edges, directory / "G0", weights=np.ones(n - 1), devices=devices
     )
-    topology = write_partitioned_graph(n, edges, directory / "topology", devices=devices)
+    topology = write_partitioned_graph(
+        n, edges, directory / "topology", devices=devices
+    )
     with Session.native(
         {"G0": manifest, "topology": topology},
         devices=devices,
@@ -33,6 +35,7 @@ def run_example(directory, devices, budgets):
         budgets=budgets,
         policy="closure",
     ) as session:
+
         def query(graph, algorithm, expected):
             result = session.query(graph, algorithm, {"source": 0})
             used = result.backend_metrics["devices_used"]
@@ -58,7 +61,9 @@ def run_example(directory, devices, budgets):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--devices", default="0", help="comma-separated CUDA device IDs")
+    parser.add_argument(
+        "--devices", default="0", help="comma-separated CUDA device IDs"
+    )
     parser.add_argument("--directory", type=Path, help="keep data in a fresh directory")
     parser.add_argument("--budget-mib", type=int, help="retained-state budget per GPU")
     args = parser.parse_args()

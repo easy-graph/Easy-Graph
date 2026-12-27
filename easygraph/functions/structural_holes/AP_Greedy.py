@@ -8,10 +8,9 @@ Degree weights affect the candidate order, not the shortest-path metric.
 import math
 import operator
 
-from easygraph.utils.decorators import (
-    not_implemented_for,
-    only_implemented_for_UnDirected_graph,
-)
+from easygraph.utils.decorators import not_implemented_for
+from easygraph.utils.decorators import only_implemented_for_UnDirected_graph
+
 
 __all__ = ["AP_Greedy", "common_greedy"]
 
@@ -327,7 +326,9 @@ def procedure1(G, c=1.0):
                     stack.append(v)
         reachable += _pairs(size)
     direct = sum(map(len, rows))
-    return direct + (reachable - direct) * (n - 1) + (_pairs(n) - reachable) * c * n**3
+    return (
+        direct + (reachable - direct) * (n - 1) + (_pairs(n) - reachable) * c * n**3
+    )
 
 
 def procedure2(G, c=1.0):

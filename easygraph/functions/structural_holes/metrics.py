@@ -24,7 +24,9 @@ def _known_nodes(G, nodes):
     labels = dict.fromkeys(nodes)
     selected = [v for v in labels if v in G]
     if len(selected) != len(labels):
-        warn_missing(next(v for v in labels if v not in G), hint="Skipping missing nodes.")
+        warn_missing(
+            next(v for v in labels if v not in G), hint="Skipping missing nodes."
+        )
     return selected
 
 
@@ -215,7 +217,8 @@ def structural_hole_influence_index(
     for v in G:
         if v not in community:
             warnings.warn(
-                f"Node {v!r} has no community. Assign every node before measuring influence.",
+                f"Node {v!r} has no community. Assign every node before measuring"
+                " influence.",
                 stacklevel=2,
             )
             return {}
@@ -298,7 +301,7 @@ def _threshold(neighbors, initial, degree, rng):
             if w in active:
                 continue
             if w not in remaining:
-                remaining[w] = rng.random() + 1.e-5
+                remaining[w] = rng.random() + 1.0e-5
             if not math.isfinite(degree[w]) or degree[w] <= 0:
                 raise ValueError("The LT model needs positive finite incoming strength")
             remaining[w] -= 1.0 / degree[w]

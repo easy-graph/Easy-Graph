@@ -1,18 +1,21 @@
 from fractions import Fraction
-from math import inf, isfinite
+from math import inf
+from math import isfinite
 from sys import float_info
 from sys import modules as _modules
 
 import easygraph as _eg
+
 from easygraph.functions._node_checks import check_sources as _check_sources
 from easygraph.functions._node_checks import warn_missing as _warn_missing
-from easygraph.utils import EasyGraphError, _utility_export
-from easygraph.utils.decorators import (
-    hybrid,
-    not_implemented_for,
-    only_implemented_for_UnDirected_graph,
-)
-from easygraph.utils.gpu_runtime import gpu_runtime_enabled, gpu_strict_errors
+from easygraph.utils import EasyGraphError
+from easygraph.utils import _utility_export
+from easygraph.utils.decorators import hybrid
+from easygraph.utils.decorators import not_implemented_for
+from easygraph.utils.decorators import only_implemented_for_UnDirected_graph
+from easygraph.utils.gpu_runtime import gpu_runtime_enabled
+from easygraph.utils.gpu_runtime import gpu_strict_errors
+
 
 __getattr__ = _utility_export
 __all__ = [
@@ -109,7 +112,8 @@ def _scalar_cost(cost):
     """Accumulate fixed-width weights at Python precision without changing the graph."""
     numpy = _modules.get("numpy")
     if numpy is not None and (
-        isinstance(cost, numpy.generic) or (type(cost) is numpy.ndarray and cost.ndim == 0)
+        isinstance(cost, numpy.generic)
+        or (type(cost) is numpy.ndarray and cost.ndim == 0)
     ):
         cost = cost.item()
         # longdouble.item() can still be a NumPy scalar.
@@ -138,7 +142,9 @@ def _signed_sum(a, b):
     else:
         if not isinstance(total, float):
             # Fraction arithmetic returns the base class even for subclasses.
-            if type(total) is Fraction and (type(a) is _FloatSum or type(b) is _FloatSum):
+            if type(total) is Fraction and (
+                type(a) is _FloatSum or type(b) is _FloatSum
+            ):
                 return _FloatSum(total)
             return total
         if not _rounded(a, b, total):
@@ -153,7 +159,9 @@ def _restore_distances(row):
             try:
                 row[node] = float(value)
             except OverflowError:
-                row[node] = value.numerator if value.denominator == 1 else Fraction(value)
+                row[node] = (
+                    value.numerator if value.denominator == 1 else Fraction(value)
+                )
 
 
 def _signed_total(values):
@@ -279,7 +287,8 @@ def Prim(G, weight="weight"):
     >>> Prim(G,weight="weight")
 
     """
-    from heapq import heappop, heappush
+    from heapq import heappop
+    from heapq import heappush
 
     # Keep the historical root and tie order, even for mixed node labels.
     # As before, only the first component is grown by this entry point.
@@ -418,7 +427,8 @@ def _bfs_cpu(G, source, target):
     size = len(adj) if target is None and type(adj) is dict else 0
     promote = size
     if size >= 256:
-        from easygraph.functions._host_paths import _VIEW, ordered_hops
+        from easygraph.functions._host_paths import _VIEW
+        from easygraph.functions._host_paths import ordered_hops
 
         ready = _VIEW in (getattr(G, "cache", None) or ())
         promote = max(16, size // (128 if ready else 32))
@@ -498,12 +508,15 @@ def single_source_dijkstra(G, source, weight="weight", target=None):
 def _path_weight_flags(G, adj, weight, *, costs=None, pred=None):
     """Check unit cost, nonnegativity and eligibility for the native integer queue."""
     from easygraph.classes.directed_graph import DiGraph
-    from easygraph.classes.graph import Graph, _CacheAwareEdgeAttrDict, _plain_attr_keys
+    from easygraph.classes.graph import Graph
+    from easygraph.classes.graph import _CacheAwareEdgeAttrDict
+    from easygraph.classes.graph import _plain_attr_keys
 
     if weight is None:
         return True, True, False
     cacheable = (
-        type(G) in (Graph, DiGraph) and G.edge_attr_dict_factory is dict
+        type(G) in (Graph, DiGraph)
+        and G.edge_attr_dict_factory is dict
         and type(weight) is str
     )
     flags = None
@@ -524,7 +537,8 @@ def _path_weight_flags(G, adj, weight, *, costs=None, pred=None):
                 cost = attrs.get(weight, 1)
                 if not -inf < cost < inf:
                     raise ValueError(
-                        "Dijkstra requires finite nonnegative weights. BellmanFord requires finite weights."
+                        "Dijkstra requires finite nonnegative weights. BellmanFord"
+                        " requires finite weights."
                     )
                 if cost != 1:
                     unit = False
@@ -552,19 +566,26 @@ def _path_weight_flags(G, adj, weight, *, costs=None, pred=None):
                 if pred is not None:
                     edges = chain(edges, pred[u].items())
             for v, attrs in edges:
-                cost = _scalar_cost(weight(u, v, attrs)) if callback else attrs.get(weight, 1)
+                cost = (
+                    _scalar_cost(weight(u, v, attrs))
+                    if callback
+                    else attrs.get(weight, 1)
+                )
                 if costs is not None:
                     costs[u].append((v, cost))
                 if not -inf < cost < inf:
                     raise ValueError(
-                        "Dijkstra requires finite nonnegative weights. BellmanFord requires finite weights."
+                        "Dijkstra requires finite nonnegative weights. BellmanFord"
+                        " requires finite weights."
                     )
                 if cacheable:
                     cacheable = type(attrs) is _CacheAwareEdgeAttrDict and (
                         type(cost) in (int, float, bool)
                         or (
-                            numpy is not None and isinstance(cost, numpy.generic)
-                            and cost.dtype.kind in "iuf" and type(cost) is cost.dtype.type
+                            numpy is not None
+                            and isinstance(cost, numpy.generic)
+                            and cost.dtype.kind in "iuf"
+                            and type(cost) is cost.dtype.type
                         )
                     )
                 dynamic = cacheable and not _plain_attr_keys(attrs)
@@ -593,22 +614,32 @@ def _path_costs(G, adj, weight, pred=None):
     return costs, _path_weight_flags(G, adj, weight, costs=costs, pred=pred)
 
 
-def _dijkstra_cpu(G, source, weight, target=None, *, cutoff=None, both=False, prepared=None):
-    """Visit settled nodes in order. A radius bounds expansion, including zero-cost ties."""
+def _dijkstra_cpu(
+    G, source, weight, target=None, *, cutoff=None, both=False, prepared=None
+):
+    """Visit settled nodes in order. A radius bounds expansion, including zero-cost ties.
+    """
     if weight is None and cutoff is None and not both:
         return _bfs_cpu(G, source, target)
     if getattr(G, "cflag", False) and isinstance(weight, str) and not callable(weight):
         import cpp_easygraph
 
-        return cpp_easygraph.cpp_dijkstra_distances(G, source, weight, target, cutoff, both)
-    from heapq import heappop, heappush
-    from itertools import chain, count
+        return cpp_easygraph.cpp_dijkstra_distances(
+            G, source, weight, target, cutoff, both
+        )
+    from heapq import heappop
+    from heapq import heappush
+    from itertools import chain
+    from itertools import count
 
     adj = G.adj
     pred = G.pred if both and G.is_directed() else None
     costs, (unit, nonnegative, small) = prepared or _path_costs(G, adj, weight, pred)
     if not nonnegative:
-        raise ValueError("Dijkstra requires finite nonnegative weights. Use BellmanFord for signed weights.")
+        raise ValueError(
+            "Dijkstra requires finite nonnegative weights. Use BellmanFord for signed"
+            " weights."
+        )
     promote = None
     if cutoff is None and not both:
         if unit:
@@ -693,7 +724,8 @@ def multi_source_dijkstra(G, sources, weight="weight", target=None):
                 result[i, index[node]] = distance
         return result
     return {
-        source: _dijkstra_cpu(G, source, weight, target) for source in dict.fromkeys(sources)
+        source: _dijkstra_cpu(G, source, weight, target)
+        for source in dict.fromkeys(sources)
     }
 
 
@@ -721,7 +753,9 @@ def _bellman_ford(G, source, weight, target=None, *, total=False, prepared=None)
             target=target,
         )
         if gpu_result is not None:
-            return _signed_total(map(float, gpu_result.values())) if total else gpu_result
+            return (
+                _signed_total(map(float, gpu_result.values())) if total else gpu_result
+            )
     return _single_source_bellman_ford_cpu(
         G, source, weight, target, total=total, prepared=prepared
     )
@@ -807,7 +841,9 @@ def _relax_distances(
                         if not nonnegative and isinstance(candidate, float):
                             floating = True
                             rounded = rounded or _rounded(du, cost, candidate)
-                        retry = (signed and rounded) or (candidate == inf and v not in dist)
+                        retry = (signed and rounded) or (
+                            candidate == inf and v not in dist
+                        )
                     if retry:
                         # Replay at most once, using the original callback costs.
                         # Overflow can hide a reachable negative edge entirely.
@@ -826,7 +862,9 @@ def _relax_distances(
     return exact or (signed and floating)
 
 
-def _multi_source_dijkstra_gpu_runtime_dispatch(G, sources, weight="weight", target=None):
+def _multi_source_dijkstra_gpu_runtime_dispatch(
+    G, sources, weight="weight", target=None
+):
     return _path_gpu_runtime_dispatch(
         "multi_source_dijkstra",
         G,
@@ -846,7 +884,9 @@ def _path_gpu_runtime_dispatch(name, G, **kwargs):
         if not eggpu_backend.eggpu_backend_enabled():
             return None
         if callback:
-            raise NotImplementedError("GPU paths require an edge attribute name or None.")
+            raise NotImplementedError(
+                "GPU paths require an edge attribute name or None."
+            )
         return getattr(eggpu_backend, name)(G, **kwargs)
     except Exception:
         if callback or gpu_strict_errors() or getattr(G, "_eggpu_bulk_csr", False):

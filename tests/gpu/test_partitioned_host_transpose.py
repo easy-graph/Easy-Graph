@@ -3,9 +3,11 @@
 import os
 import shutil
 import subprocess
+
 from pathlib import Path
 
 import pytest
+
 
 _PROGRAM = r"""
 #include "partitioned_pagerank_reference.h"

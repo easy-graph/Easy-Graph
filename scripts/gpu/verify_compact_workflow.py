@@ -9,13 +9,14 @@ import hashlib
 import json
 import sys
 import time
+
 from concurrent.futures import ThreadPoolExecutor
 
+import cpp_easygraph as module
 import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.csgraph as ref
 
-import cpp_easygraph as module
 import easygraph as eg
 
 

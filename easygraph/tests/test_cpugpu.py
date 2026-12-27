@@ -1,12 +1,14 @@
 """CPU checks of the legacy CUDA adapter and its native result contracts."""
 
 import sys
+
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 import easygraph as eg
+
 from easygraph.classes._csr_view import ReadOnlyCSR
 from easygraph.classes._native_graphs import _cpp
 from easygraph.utils import gpu_eggpu_backend as backend
@@ -321,21 +323,28 @@ def test_bfs_batch_boundary_keeps_source_order_and_time(native, monkeypatch, leg
 
 @pytest.mark.parametrize("query, last", [(eg.bfs, 2), (eg.single_source_dijkstra, 1)])
 @pytest.mark.parametrize("bulk", [False, True])
-def test_dense_path_order_keeps_zero_cost_ties_and_source_alias(native, query, last, bulk):
+def test_dense_path_order_keeps_zero_cost_ties_and_source_alias(
+    native, query, last, bulk
+):
     if bulk:
         graph = ReadOnlyCSR()
         graph._bind(
             np.array([0, 2, 3, 4, 4, 4, 4], "i4"),
             np.array([2, 1, 3, 4], "i4"),
             np.array([1, 1, 0, 0], "f8"),
-            "weight", True, False, 0,
+            "weight",
+            True,
+            False,
+            0,
         )
     else:
         graph = eg.DiGraph()
         graph.add_nodes_from(range(6))
         graph.add_weighted_edges_from([(0, 2, 1), (0, 1, 1), (2, 4, 0), (1, 3, 0)])
     matrix = [[0, 1, 1, last, last, np.inf]]
-    native.cpp_gpu_dijkstra_multisource_dense = lambda *a, **kw: {"values_dense": matrix}
+    native.cpp_gpu_dijkstra_multisource_dense = lambda *a, **kw: {
+        "values_dense": matrix
+    }
     source = np.int64(0)
     row = query(graph, source)
     expected = [(0, 0), (2, 1), (1, 1), (4, last), (3, last)]
@@ -351,7 +360,9 @@ def test_dense_path_order_keeps_zero_cost_ties_and_source_alias(native, query, l
 @pytest.mark.parametrize(
     "metric", ["effective_size", "efficiency", "constraint", "hierarchy"]
 )
-def test_structural_batch_with_tuple_vertex_and_one_binding(native, monkeypatch, metric):
+def test_structural_batch_with_tuple_vertex_and_one_binding(
+    native, monkeypatch, metric
+):
     graph = eg.Graph()
     graph.add_edge(0, 1, cost=2)
     graph.add_node((0, 1))

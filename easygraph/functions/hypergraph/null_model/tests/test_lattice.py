@@ -1,7 +1,8 @@
 from importlib.util import find_spec
 
-import easygraph as eg
 import pytest
+
+import easygraph as eg
 
 from easygraph.functions.hypergraph import null_model
 from easygraph.utils.exception import EasyGraphError

@@ -4,9 +4,11 @@ import argparse
 import hashlib
 import json
 import os
+
 from unittest.mock import patch
 
 import numpy as np
+
 from scipy.sparse import csr_matrix
 
 import easygraph as eg
@@ -45,7 +47,10 @@ def check(ids, size, setting):
                 residual <= 1.001e-11 and abs(x.sum() - 1) < 1e-10 and x.min() >= 0
             ), residual
             expected = (
-                setting == "1" or setting == "auto" and size >= 2**17 and name != "base"
+                setting == "1"
+                or setting == "auto"
+                and size >= 2**17
+                and name != "base"
             )
             tracked = info["host_rank_sum_column_bytes"]
             assert tracked == 8 * n * int(expected), (name, setting, size, tracked)

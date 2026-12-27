@@ -8,8 +8,9 @@ import warnings
 
 from collections import Counter
 
-import easygraph as eg
 import numpy as np
+
+import easygraph as eg
 
 from easygraph.utils.exception import EasyGraphError
 
@@ -398,7 +399,9 @@ def uniform_erdos_renyi_hypergraph(n, m, p, p_type="degree", seed=None):
     if p_type == "degree":
         capacity = math.comb(n - 1, m - 1)
         if not 0 <= p <= capacity:
-            raise EasyGraphError("Expected degree must be between 0 and comb(n-1, m-1).")
+            raise EasyGraphError(
+                "Expected degree must be between 0 and comb(n-1, m-1)."
+            )
     elif p_type == "prob":
         capacity = 1
         if not 0 <= p <= 1:

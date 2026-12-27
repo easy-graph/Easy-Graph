@@ -4,6 +4,7 @@
 def incoming_matrix(nodes, rows, weight=None):
     """Put each edge u -> v at (v, u) in the caller's node order."""
     import numpy as np
+
     from scipy.sparse import csr_matrix
 
     n = len(nodes)

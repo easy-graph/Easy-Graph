@@ -249,9 +249,7 @@ def _find_separation_nodes(G):
     """Yield singleton SCCs separating all incoming from outgoing paths."""
     dag = condensation(G)
     candidates = {
-        v
-        for v in dag
-        if dag[v] and dag.pred[v] and len(dag.nodes[v]["member"]) == 1
+        v for v in dag if dag[v] and dag.pred[v] and len(dag.nodes[v]["member"]) == 1
     }
     if not candidates:
         return

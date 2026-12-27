@@ -6,6 +6,7 @@ validation of both outputs are excluded. No previous JIT is required.
 
 import argparse
 import json
+
 from statistics import median
 from time import perf_counter_ns
 
@@ -41,7 +42,7 @@ def measure(size, gap, repeats):
     methods = [("numpy", numpy_builder), ("native", native_builder)]
     for rep in range(repeats + 1):
         output = {}
-        for name, fn in methods[::1 if rep % 2 == 0 else -1]:
+        for name, fn in methods[:: 1 if rep % 2 == 0 else -1]:
             start = perf_counter_ns()
             output[name] = fn()
             duration = (perf_counter_ns() - start) / 1e6
@@ -52,8 +53,13 @@ def measure(size, gap, repeats):
             if any(np.shares_memory(actual, a) for a in (labels, pairs, costs)):
                 raise RuntimeError("The producer retained a caller buffer")
         del expected, actual, output
-    return dict(nodes=size, edges=len(pairs), label_stride=gap, samples_ms=timings,
-                median_ms={k: median(v) for k, v in timings.items()})
+    return dict(
+        nodes=size,
+        edges=len(pairs),
+        label_stride=gap,
+        samples_ms=timings,
+        median_ms={k: median(v) for k, v in timings.items()},
+    )
 
 
 def main():

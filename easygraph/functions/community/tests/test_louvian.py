@@ -144,7 +144,11 @@ class TestLouvainCommunityDetection(unittest.TestCase):
     def test_directed_cycle_and_contraction(self):
         for edges, expected, score in (
             ([(0, 1), (1, 2), (2, 0)], [{0, 1, 2}], 0),
-            ([(i, i + 1) for i in range(7)], [set(range(4)), set(range(4, 8))], 18 / 49),
+            (
+                [(i, i + 1) for i in range(7)],
+                [set(range(4)), set(range(4, 8))],
+                18 / 49,
+            ),
         ):
             graph = eg.DiGraph()
             graph.add_edges_from(edges)

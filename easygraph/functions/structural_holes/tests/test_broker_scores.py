@@ -5,7 +5,9 @@ import unittest
 from importlib.util import find_spec
 
 import easygraph as eg
-from easygraph.functions.structural_holes.AP_Greedy import procedure1, procedure2
+
+from easygraph.functions.structural_holes.AP_Greedy import procedure1
+from easygraph.functions.structural_holes.AP_Greedy import procedure2
 
 
 class TestBrokerScores(unittest.TestCase):

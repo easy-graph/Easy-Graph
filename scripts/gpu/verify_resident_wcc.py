@@ -8,13 +8,16 @@ device with cooperative launch to require the optimized path.
 import argparse
 import json
 import os
+
 from unittest.mock import patch
 
 import numpy as np
+
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 
 import easygraph as eg
+
 
 LOW = 4096
 HIGH = 1 << 18
