@@ -923,8 +923,10 @@ py::object byte_probabilities(const py::array& row, const py::array& values) {
     if (ptr.front() != 0 || ptr.back() != m || !std::is_sorted(ptr.begin(), ptr.end()))
         throw py::value_error("Invalid CSR probability offsets");
     const auto workers = copy_workers(m);
-#if EASYGRAPH_USE_OPENMP
+#if EASYGRAPH_USE_OPENMP && defined(_OPENMP) && _OPENMP >= 201307
 #pragma omp parallel for simd num_threads(workers) if(workers > 1)
+#elif EASYGRAPH_USE_OPENMP
+#pragma omp parallel for num_threads(workers) if(workers > 1)
 #endif
     for (Index j=0; j<m; ++j) dst[j] = double(src[j]);
     {
@@ -935,7 +937,7 @@ py::object byte_probabilities(const py::array& row, const py::array& values) {
         for (Index u=0; u<n; ++u) {
             const auto lo = ptr[u], hi = ptr[u+1];
             double sum = 0.;
-#if EASYGRAPH_USE_OPENMP
+#if EASYGRAPH_USE_OPENMP && defined(_OPENMP) && _OPENMP >= 201307
 #pragma omp simd reduction(+:sum)
 #endif
             for (Index j=lo; j<hi; ++j) sum += dst[j];
@@ -963,8 +965,10 @@ py::object copy_validated(const py::array& data, Index vertices) {
     unsigned invalid = 0, too_large = 0, nonunit = 0;
     {
         py::gil_scoped_release release;
-#if EASYGRAPH_USE_OPENMP
+#if EASYGRAPH_USE_OPENMP && defined(_OPENMP) && _OPENMP >= 201307
 #pragma omp parallel for simd num_threads(workers) if(workers > 1) reduction(|:invalid,too_large) reduction(+:nonunit)
+#elif EASYGRAPH_USE_OPENMP
+#pragma omp parallel for num_threads(workers) if(workers > 1) reduction(|:invalid,too_large) reduction(+:nonunit)
 #endif
         for (Index i = 0; i < m; ++i) {
             const Real v = src[i];
@@ -1240,7 +1244,7 @@ py::object copy_positions(const py::array& row, const py::array& col, bool wide_
                     ? easygraph_staging::copy_checked<Position, Copy>(ptr, src, dst, rows, first, last)
                     : easygraph_order::checked_copy<Position, Copy>(ptr, src, dst, rows, first, last);
                 Index peak = 0, squares = 0;
-#if EASYGRAPH_USE_OPENMP
+#if EASYGRAPH_USE_OPENMP && defined(_OPENMP) && _OPENMP >= 201307
 #pragma omp simd reduction(max:peak) reduction(+:squares)
 #endif
                 for (Index u = begin; u < end; ++u) {
@@ -3247,7 +3251,11 @@ py::object unit_path_costs(const py::array& values) {
     const double inf = std::numeric_limits<double>::infinity();
 #if EASYGRAPH_USE_OPENMP
     const int workers = copy_workers(n);
+#endif
+#if EASYGRAPH_USE_OPENMP && defined(_OPENMP) && _OPENMP >= 201307
 #pragma omp parallel for simd num_threads(workers) if(workers > 1)
+#elif EASYGRAPH_USE_OPENMP
+#pragma omp parallel for num_threads(workers) if(workers > 1)
 #endif
     for (Py_ssize_t i = 0; i < n; ++i) {
         const auto hops = eg_summary::load<std::int32_t>(bytes, i);
@@ -3268,7 +3276,7 @@ py::object bfs_distances(const py::array& values) {
     auto* result = output.mutable_data();
     const auto infinity = std::numeric_limits<double>::infinity();
     std::size_t invalid = 0;
-#if EASYGRAPH_USE_OPENMP
+#if EASYGRAPH_USE_OPENMP && defined(_OPENMP) && _OPENMP >= 201307
 #pragma omp simd reduction(+:invalid)
 #endif
     for (Py_ssize_t i = 0; i < data.size; ++i) {

@@ -52,7 +52,7 @@ inline BfsSlice distances(const std::uint64_t* ids, std::size_t size,
         double* block = output + ids[0];
         std::uint64_t unreachable = 0, invalid = 0;
         const auto start = vector_prefix<false>(input, block, size, valid, stores, unreachable, invalid);
-#if EASYGRAPH_USE_OPENMP
+#if EASYGRAPH_USE_OPENMP && defined(_OPENMP) && _OPENMP >= 201307
 #pragma omp simd reduction(+:unreachable,invalid)
 #endif
         for (std::size_t i = start; i < size; ++i) {
@@ -106,7 +106,7 @@ inline std::uint64_t labels(const std::uint64_t* ids, std::size_t size,
         double* block = output + ids[0];
         std::uint64_t missing = 0;
         const auto start = vector_prefix<true>(input, block, size, n, stores, missing, invalid);
-#if EASYGRAPH_USE_OPENMP
+#if EASYGRAPH_USE_OPENMP && defined(_OPENMP) && _OPENMP >= 201307
 #pragma omp simd reduction(+:invalid)
 #endif
         for (std::size_t i = start; i < size; ++i) {
@@ -129,7 +129,7 @@ inline std::uint64_t weighted(const std::uint64_t* ids, std::size_t size,
     std::uint64_t reached = 0;
     if (contiguous(ids, size)) {
         double* block = output + ids[0];
-#if EASYGRAPH_USE_OPENMP
+#if EASYGRAPH_USE_OPENMP && defined(_OPENMP) && _OPENMP >= 201307
 #pragma omp simd reduction(+:reached)
 #endif
         for (std::size_t i = 0; i < size; ++i) {
