@@ -43,6 +43,18 @@ def test_read_legacy_graph(tmp_path, kind):
         assert eg.single_source_dijkstra(restored, "a")["b"] == 7
 
 
+def test_read_legacy_hypergcn_projection():
+    graph = eg.Graph()
+    graph.add_edge(0, 1, weight=0.5)
+    del graph._mutation_generation
+    # In 1.6.3 the propagation loops existed only in this representation.
+    projection = ([(0, 1), (0, 0), (1, 1)], [0.5, 1.0, 1.0])
+    graph.cache["e_both_side"] = projection
+    restored = pickle.loads(pickle.dumps(graph))
+    assert restored.e_both_side == projection
+    assert restored.number_of_edges() == 1
+
+
 class TestPickle:
     @classmethod
     def setup_class(cls):
