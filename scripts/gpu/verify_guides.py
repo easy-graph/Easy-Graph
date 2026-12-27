@@ -8,6 +8,8 @@ import argparse
 import json
 import os
 import re
+import subprocess
+import sys
 import tempfile
 
 from pathlib import Path
@@ -111,6 +113,33 @@ def chapter(path, cuda, snapshot):
     return done, skipped
 
 
+def check_examples(cuda, snapshot):
+    if snapshot is not None:
+        import easygraph as eg
+
+        node = eg.gpu.read_snapshot(snapshot)
+        plan = eg.gpu.run(eg.path_graph(4), "w1", source=0, dry_run=True, snapshot=node)
+        assert plan.offline and set(plan.devices) <= set(node.available)
+        assert [s.operation for s in plan.steps] == ["pr", "wcc", "bfs", "sssp"]
+
+    python = [sys.executable]
+    if sys.flags.isolated:
+        python.append("-I")
+    examples = ROOT / "examples"
+    with tempfile.TemporaryDirectory() as cwd:
+        devices = ["--devices", "0", "1"] if cuda else []
+        subprocess.run(
+            [*python, examples / "eggpu_quickstart.py", *devices], check=True, cwd=cwd
+        )
+        subprocess.run([*python, examples / "eggpu_functions.py"], check=True, cwd=cwd)
+        if cuda:
+            subprocess.run(
+                [*python, examples / "eggpu_continuous.py", "--devices", "0,1"],
+                check=True,
+                cwd=cwd,
+            )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -124,6 +153,8 @@ def main():
         parser.error("Run without -O so the examples can check their answers")
     if not args.cuda:
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    if not DOCS.is_dir():
+        return check_examples(args.cuda, args.snapshot)
     snapshot = args.snapshot.read_bytes() if args.snapshot else None
     chapters = []
     if args.language != "zh":

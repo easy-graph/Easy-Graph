@@ -3,7 +3,6 @@ include scripts/wheel_smoke.py scripts/_release.py scripts/check_pytorch_support
 include scripts/build_cuda_wheel.py
 recursive-include scripts/tests *.py
 recursive-include scripts/gpu *.py *.cpp *.cu
-recursive-include docs/gpu *.md
 include examples/README.md examples/eggpu_quickstart.py examples/eggpu_continuous.py examples/eggpu_functions.py
 recursive-include tests/gpu *.py
 recursive-include easygraph *.py *.cuh
