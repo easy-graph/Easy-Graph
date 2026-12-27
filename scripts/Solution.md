@@ -1,28 +1,29 @@
-# Wheel troubleshooting
+# Solution Doc
 
-Follow the [local build and verification steps](README.md) for the checkout
-and Python environment you want to test.
+This doc aims to record the problem encountered during packaging.
 
-## The build cannot find pybind11 or a build tool
+## pip
 
-Check that `cpp_easygraph/pybind11/CMakeLists.txt` exists in the checkout.
-The CMake build uses the pinned submodule. The local scripts use the active
-Python environment, so check its build requirements against
-[pyproject.toml](../pyproject.toml).
+### Windows
 
-## Pip cannot find a compatible wheel
 
-Run `python -m pip debug --verbose` in the fresh test environment. Compare
-its supported tags with the wheel's Python, ABI and platform tags. Check the
-distribution version in [`_version.py`](../easygraph/_version.py) and the
-Python range in [setup.py](../setup.py).
+### Mac
 
-On Linux, use `auditwheel show <wheel>` to inspect the native dependencies
-and compatible platform tags. Renaming a wheel cannot change its ABI.
-On macOS, check `python -c "import platform; print(platform.machine())"`
-to confirm the selected interpreter's architecture.
+* Q: ERROR: Package 'python-easygraph' requires a different Python: 3.9.10 not in '<=3.9,>=3.6'
 
-## Windows reports a locked Conda archive
+  A : you might need to update dependencies to compatibility: https://stackoverflow.com/questions/66593103/why-does-pip-claim-that-a-version-of-python-is-not-in-a-given-range
 
-If Conda reports `Could not remove or rename`, close programs using the
-environment and see the [Conda file lock discussion](https://stackoverflow.com/questions/62215850/warning-conda-gateways-diskunlink-or-rename-to-trash140).
+### Linux
+
+## conda
+
+### Windows
+
+* Q: WARNING:conda.gateways.disk.delete:Could not remove or rename ....\cudnn-8.2.1.32-h754d62a_0.tar.bz2.  Please remove this file manually (you may need to reboot to free file handles)
+
+  A: https://stackoverflow.com/questions/62215850/warning-conda-gateways-diskunlink-or-rename-to-trash140
+
+### Mac
+
+
+### Linux
