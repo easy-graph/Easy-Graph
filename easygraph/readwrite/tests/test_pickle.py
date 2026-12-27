@@ -5,7 +5,54 @@ pickle read / write tests
 
 import pickle
 
+import pytest
+
 import easygraph as eg
+
+
+@pytest.mark.parametrize("kind", [eg.Graph, eg.DiGraph, eg.MultiGraph, eg.MultiDiGraph])
+def test_read_legacy_graph(tmp_path, kind):
+    graph = kind()
+    graph.add_edge("a", "b", weight=3)
+    graph.add_node("isolated")
+    if kind is eg.Graph:
+        # Reading edges before saving also cached the old plain dictionaries.
+        graph["a"]["b"] = graph["b"]["a"] = {"weight": 3}
+        assert graph.edges[0][-1] is graph["a"]["b"]
+    # 1.6.3 predates mutation tracking and omitted device on directed graphs.
+    del graph._mutation_generation
+    if graph.is_directed():
+        del graph.device
+    path = tmp_path / "legacy.pkl"
+    eg.write_pickle(path, graph)
+    restored = eg.read_pickle(path)
+
+    assert restored.device == "cpu" and "isolated" in restored
+    edge = restored["a"]["b"]
+    reverse = restored.pred["b"]["a"] if restored.is_directed() else restored["b"]["a"]
+    assert edge is reverse
+    if restored.is_multigraph():
+        edge = edge[0]
+    else:
+        assert eg.single_source_dijkstra(restored, "a")["b"] == 3
+        assert restored.edges[0][-1] is edge
+    assert restored.degree()["a"] == 3
+    edge["weight"] = 7
+    assert restored.degree()["a"] == 7
+    if not restored.is_multigraph():
+        assert eg.single_source_dijkstra(restored, "a")["b"] == 7
+
+
+def test_read_legacy_hypergcn_projection():
+    graph = eg.Graph()
+    graph.add_edge(0, 1, weight=0.5)
+    del graph._mutation_generation
+    # In 1.6.3 the propagation loops existed only in this representation.
+    projection = ([(0, 1), (0, 0), (1, 1)], [0.5, 1.0, 1.0])
+    graph.cache["e_both_side"] = projection
+    restored = pickle.loads(pickle.dumps(graph))
+    assert restored.e_both_side == projection
+    assert restored.number_of_edges() == 1
 
 
 class TestPickle:
