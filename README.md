@@ -235,6 +235,8 @@ print(scores)
 - [11-04-2023] [EasyGraph：多功能、跨平台、高效率的跨学科网络分析库 (in Chinese)](https://swarma.org/?p=46252)
 
 ## 🚀 Releases & Milestones
+- [12-27-2026] EasyGraph **v1.7.0** integrates [EGGPU](https://github.com/easy-graph/Easy-Graph/blob/HEAD/docs/gpu/README.md) with 16 graph algorithms, reusable graph snapshots and multi-GPU workflows.
+- [10-12-2026] EasyGraph **v1.6.3** adds Python 3.15 support and updates PyTorch installation.
 - [06-07-2026] EasyGraph **v1.6.2** released (Community functions upgraded)
 - [05-07-2026] EasyGraph **v1.6.1** released (Add OpenMP-powered path-based functions)
 - [02-01-2026] EasyGraph **v1.6** released (OpenMP-powered functions for large network analysis)

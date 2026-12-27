@@ -4,10 +4,10 @@
 
 ## 安装与设备检查
 
-EasyGraph 1.7 支持标准 Python 3.8–3.15。默认安装包带 CPU 扩展。要使用 CuPy，请先确认当前 Python、驱动和 CUDA 版本有[兼容的 CuPy 包](https://docs.cupy.dev/en/stable/install.html)。例如，在支持的 Python 3.10 及以上环境中，可在 1.7 源码根目录运行以下命令安装 CUDA 12 对应的依赖。CUDA 13 则改用 `cuda13`。
+EasyGraph 1.7 支持标准 Python 3.8–3.15。默认安装包带 CPU 扩展。要使用 CuPy，请先确认当前 Python、驱动和 CUDA 版本有[兼容的 CuPy 包](https://docs.cupy.dev/en/stable/install.html)。例如，在支持的 Python 3.10 及以上环境中，可直接安装 EasyGraph 和 CUDA 12 对应的依赖。CUDA 13 则改用 `cuda13`。
 
 ```sh
-python -m pip install '.[cuda12]'
+python -m pip install -U 'Python-EasyGraph[cuda12]'
 ```
 
 `backend="native"` 和 `Session.native` 需要单独构建的 Linux CUDA 扩展。安装 CuPy 不会改变已有扩展的编译选项。源码构建需要 C++ 编译器、CMake 和 pybind11，详见[构建与升级说明](../../scripts/PYTHON_RELEASE.md)。从 1.6.3 迁移时，可查阅[返回值与异常变化](compatibility.md)。

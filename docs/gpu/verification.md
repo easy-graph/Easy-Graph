@@ -513,7 +513,7 @@ rounding, from the contraction inequality. Results are recorded in
 | Q6, successive requests | Run two cycles of W1 on IN and OR separately, W2 on IN and UK with 1e-4 of IN weights changed per cycle, and W3 on IN, UK and OR. The native W2/W3 budget uses beta 0.25. Keep starting graphs and update batches identical across runs. |
 | Q7, extended application | Use the simple undirected unweighted EP projection. Compute effective size and constraint, select 32 candidates, rank by Wasserman–Faust closeness, then run BFS from the winner and compute components. Check ties, selected labels and the final outputs. |
 
-The published scaling experiment uses eight RTX 4090D GPUs. A two-device
+The eight-GPU scaling experiment uses RTX 4090D GPUs. A two-device
 run tests local behavior and cannot establish four- or eight-device
 scaling. Keep cold process, first request, warm median and whole workflow
 measurements separate. Report failed validations and unavailable cells.
