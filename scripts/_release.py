@@ -26,17 +26,21 @@ from scripts.wheel_smoke import check_files
 from scripts.wheel_smoke import check_metadata
 
 
-# Match auto64 on the four runners and the legacy musllinux skip in pyproject.toml.
-CPYTHON = {f"cp3{minor}" for minor in range(8, 16)}
-TARGETS = {
-    "cibw-wheels-ubuntu-latest": {
-        "manylinux": CPYTHON,
-        "musllinux": {"cp314", "cp315"},
-    },
-    "cibw-wheels-windows-latest": {"win_amd64": CPYTHON},
-    "cibw-wheels-macos-15": {"macosx_arm64": CPYTHON},
-    "cibw-wheels-macos-15-intel": {"macosx_x86_64": CPYTHON},
+# Each artifact belongs to one runner and one CPython minor.
+RUNNERS = {
+    "ubuntu-latest": "manylinux",
+    "windows-latest": "win_amd64",
+    "macos-15": "macosx_arm64",
+    "macos-15-intel": "macosx_x86_64",
 }
+TARGETS = {
+    f"cibw-wheels-{runner}-cp3{minor}": {(platform, f"cp3{minor}")}
+    for runner, platform in RUNNERS.items()
+    for minor in range(8, 16)
+}
+for abi in ("cp314", "cp315"):
+    TARGETS[f"cibw-wheels-ubuntu-latest-{abi}"].add(("musllinux", abi))
+
 # The native CUDA build also needs these sources. The packaged Arena
 # libraries use their own device_delta_shared.cuh in RESOURCES.
 SDIST_RESOURCES = RESOURCES | {
@@ -147,8 +151,8 @@ def validate(incoming, version):
         check_metadata(BytesParser().parse(metadata), version)
 
     files = [source]
-    for artifact, platforms in TARGETS.items():
-        expected = {(p, cp) for p, versions in platforms.items() for cp in versions}
+    for artifact, targets in TARGETS.items():
+        expected = targets.copy()
         for wheel in sorted((incoming / artifact).iterdir()):
             target = wheel_target(wheel, version)
             if target not in expected:

@@ -66,11 +66,11 @@ when building and installing the corresponding platform wheel.
 3. Check `python_requires` and the Python classifiers in `setup.py`. The
    release covers standard CPython 3.8 through 3.15 (`>=3.8,<3.16`).
    Update the corresponding range in `scripts/wheel_smoke.py` when support changes.
-4. Compare `[tool.cibuildwheel]` in `pyproject.toml` with **both** overrides
-   in `wheel_publish.yml`. The first `CIBW_BUILD` selects `cp38-*` through
-   `cp313-*` and the second selects `cp314-*` and `cp315-*`. Keep a builder
-   that supports each older interpreter. Match the runner architectures and
-   `skip` rules to the expected targets in `scripts/_release.py`.
+4. Match the runner and Python matrix in `wheel_publish.yml` to the
+   `[tool.cibuildwheel]` settings in `pyproject.toml` and the expected
+   targets in `scripts/_release.py`. Each of the 32 jobs builds one Python
+   minor on one runner. Linux 3.14 and 3.15 each include both manylinux
+   and musllinux wheels in the same artifact.
 
 ## Check the archives locally
 

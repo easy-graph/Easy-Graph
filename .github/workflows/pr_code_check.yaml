@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [windows-latest, ubuntu-latest, macos-15-intel, macos-15]
+        platform: [windows-latest, ubuntu-24.04, macos-15-intel, macos-15]
         python-version: ["3.9", "3.12", "3.14", "3.15"]
 
     runs-on: ${{ matrix.platform }}

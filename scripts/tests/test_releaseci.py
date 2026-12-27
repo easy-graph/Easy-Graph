@@ -112,7 +112,7 @@ class ReleaseTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
 
-    def test_release_requires_every_runner_and_abi(self):
+    def make_release(self):
         source = self.root / "cibw-sdist"
         source.mkdir()
         sdist(source)
@@ -122,16 +122,38 @@ class ReleaseTests(unittest.TestCase):
             ("macos-15-intel", "macosx_10_13_x86_64"),
             ("windows-latest", "win_amd64"),
         ]:
-            folder = self.root / ("cibw-wheels-" + runner)
-            folder.mkdir()
             for minor in range(8, 16):
+                folder = self.root / f"cibw-wheels-{runner}-cp3{minor}"
+                folder.mkdir()
                 abi = f"cp3{minor}-cp3{minor}-"
                 wheel(folder, abi + platform)
                 if runner == "ubuntu-latest" and minor >= 14:
                     wheel(folder, abi + "musllinux_1_2_x86_64")
 
+    def test_linux_shard_requires_both_libc_families(self):
+        self.make_release()
+        linux = self.root / "cibw-wheels-ubuntu-latest-cp315"
+        (linux / f"{BASE}-cp315-cp315-musllinux_1_2_x86_64.whl").unlink()
+        with self.assertRaisesRegex(ValueError, "Missing wheels.*musllinux"):
+            _release.validate(self.root, VERSION)
+        wheel(linux, "cp315-cp315-manylinux_2_28_x86_64")
+        with self.assertRaisesRegex(ValueError, "Unexpected or duplicate wheel"):
+            _release.validate(self.root, VERSION)
+
+    def test_swapped_interpreter_artifacts_are_rejected(self):
+        self.make_release()
+        windows = self.root / "cibw-wheels-windows-latest-cp312"
+        other = self.root / "cibw-wheels-windows-latest-cp313"
+        windows.rename(self.root / "tmp")
+        other.rename(windows)
+        (self.root / "tmp").rename(other)
+        with self.assertRaisesRegex(ValueError, "Unexpected or duplicate wheel"):
+            _release.validate(self.root, VERSION)
+
+    def test_release_requires_every_runner_and_abi(self):
+        self.make_release()
         self.assertEqual(len(_release.validate(self.root, VERSION)), 35)
-        windows = self.root / "cibw-wheels-windows-latest"
+        windows = self.root / "cibw-wheels-windows-latest-cp312"
         (windows / (BASE + "-cp312-cp312-win_amd64.whl")).unlink()
         with self.assertRaisesRegex(ValueError, "cp312"):
             _release.validate(self.root, VERSION)

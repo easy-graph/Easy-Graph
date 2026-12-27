@@ -78,14 +78,19 @@ jobs:
       sdist_run_id: ${{ needs.build_sdist.outputs.run_id }}
 
   build_wheels:
-    name: Build wheels on ${{ matrix.os }}
+    name: Build CPython 3.${{ matrix.minor }} on ${{ matrix.os }}
     if: inputs.artifact_run_id == ''
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        # Start the two Linux jobs that also build musllinux wheels early.
+        minor: [15, 14, 8, 9, 10, 11, 12, 13]
         os: [ubuntu-latest, windows-latest, macos-15, macos-15-intel]
     env:
-      CIBW_ENVIRONMENT_PASS_LINUX: CUDA_VISIBLE_DEVICES EASYGRAPH_ENABLE_GPU MPLBACKEND
+      CIBW_BUILD: "cp3${{ matrix.minor }}-*"
+      CMAKE_BUILD_PARALLEL_LEVEL: "2"
+      CIBW_ENVIRONMENT_PASS_LINUX: CUDA_VISIBLE_DEVICES EASYGRAPH_ENABLE_GPU MPLBACKEND CMAKE_BUILD_PARALLEL_LEVEL
       CIBW_TEST_COMMAND: 'python -m pip check && python -I "{project}/scripts/wheel_smoke.py"'
       CIBW_TEST_REQUIRES: packaging
     steps:
@@ -101,22 +106,20 @@ jobs:
 
       # cibuildwheel 4 supports Python 3.15 but no longer supports Python 3.8.
       - name: Build Python 3.8-3.13 wheels
+        if: matrix.minor < 14
         uses: pypa/cibuildwheel@v2.23.3
-        env:
-          CIBW_BUILD: "cp38-* cp39-* cp310-* cp311-* cp312-* cp313-*"
         with:
           output-dir: dist/
 
       - name: Build Python 3.14-3.15 wheels
+        if: matrix.minor >= 14
         uses: pypa/cibuildwheel@v4.3.0
-        env:
-          CIBW_BUILD: "cp314-* cp315-*"
         with:
           output-dir: dist/
 
       - uses: actions/upload-artifact@v4
         with:
-          name: cibw-wheels-${{ matrix.os }}
+          name: cibw-wheels-${{ matrix.os }}-cp3${{ matrix.minor }}
           path: dist/*.whl
           if-no-files-found: error
 
