@@ -70,6 +70,8 @@ It bridges the gap between EasyGraph and higher-order relationships. EasyHypergr
 - [11-04-2023] [EasyGraph：多功能、跨平台、高效率的跨学科网络分析库 (in Chinese)](https://swarma.org/?p=46252)
 
 ## 🚀 Releases & Milestones
+- [12-28-2026] EasyGraph **v1.7.0** released（EGGPU upgraded with 16 GPU-accelerated algorithms for large-scale network analysis）
+- [10-12-2026] EasyGraph **v1.6.3** released (Python 3.15 supported)
 - [06-07-2026] EasyGraph **v1.6.2** released (Community functions upgraded)
 - [05-07-2026] EasyGraph **v1.6.1** released (Add OpenMP-powered path-based functions)
 - [02-01-2026] EasyGraph **v1.6** released (OpenMP-powered functions for large network analysis)
